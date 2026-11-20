@@ -12,7 +12,7 @@ use std::{env, fs, path::PathBuf, process::ExitCode, sync::Arc};
 use anyhow::{Context, Result, bail};
 use soil_host::records_host::RecordsBookHost;
 use soil_wasi_host::{
-    HttpPolicy, HttpService, NetworkPolicy, UnibusBus, WasiHostBuilder, WasiHostPolicy,
+    HttpPolicy, HttpService, Namespace, NetworkPolicy, UnibusBus, WasiHostBuilder, WasiHostPolicy,
 };
 use tokio::net::TcpListener;
 use wasmtime_wasi::FsPerms;
@@ -46,7 +46,11 @@ async fn run() -> Result<()> {
     for (host, guest, perms) in options.preopens {
         builder = builder.preopen_dir(host, guest, perms);
     }
-    if let Some((root, book, collection)) = options.records {
+    if let Some(root) = options.records_root {
+        builder = builder
+            .records_namespaces(&root, options.records_namespaces)
+            .with_context(|| format!("open records namespaces in {}", root.display()))?;
+    } else if let Some((root, book, collection)) = options.records {
         let records = RecordsBookHost::open(&root, book, collection)
             .with_context(|| format!("open records book in {}", root.display()))?;
         builder = builder.records_book(records);
@@ -77,6 +81,8 @@ struct Options {
     inherit_stdio: bool,
     preopens: Vec<(PathBuf, String, FsPerms)>,
     records: Option<(PathBuf, String, String)>,
+    records_root: Option<PathBuf>,
+    records_namespaces: Vec<Namespace>,
     unibus: Option<PathBuf>,
 }
 
@@ -154,6 +160,13 @@ impl Options {
                     let value = next(&mut args, "--records")?;
                     options.records = Some(parse_records(&value)?);
                 }
+                "--records-root" => {
+                    options.records_root = Some(PathBuf::from(next(&mut args, "--records-root")?));
+                }
+                "--records-namespace" => {
+                    let value = next(&mut args, "--records-namespace")?;
+                    options.records_namespaces.push(parse_namespace(&value)?);
+                }
                 "--unibus" => {
                     let value = next(&mut args, "--unibus")?;
                     options.unibus = Some(PathBuf::from(value));
@@ -173,6 +186,12 @@ impl Options {
         }
         if options.component.as_os_str().is_empty() {
             bail!("missing COMPONENT.wasm\n\n{USAGE}");
+        }
+        if !options.records_namespaces.is_empty() && options.records_root.is_none() {
+            bail!("--records-namespace requires --records-root");
+        }
+        if options.records.is_some() && options.records_root.is_some() {
+            bail!("use either --records or --records-root/--records-namespace");
         }
         Ok(options)
     }
@@ -202,6 +221,27 @@ fn parse_records(value: &str) -> Result<(PathBuf, String, String)> {
         book.to_string(),
         collection.to_string(),
     ))
+}
+
+fn parse_namespace(value: &str) -> Result<Namespace> {
+    let mut parts = value.splitn(4, ':');
+    let name = parts
+        .next()
+        .filter(|part| !part.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("--records-namespace requires NAME:BOOK:COLLECTION[:ro|rw]"))?;
+    let book = parts
+        .next()
+        .filter(|part| !part.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("--records-namespace requires NAME:BOOK:COLLECTION[:ro|rw]"))?;
+    let collection = parts
+        .next()
+        .filter(|part| !part.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("--records-namespace requires NAME:BOOK:COLLECTION[:ro|rw]"))?;
+    match parts.next() {
+        None | Some("ro") => Ok(Namespace::read(name, book, collection)),
+        Some("rw") => Ok(Namespace::write(name, book, collection)),
+        Some(other) => bail!("--records-namespace mode must be ro or rw, got {other}"),
+    }
 }
 
 fn parse_dir(value: &str) -> Result<(PathBuf, String, FsPerms)> {
@@ -245,6 +285,10 @@ usage: soil-wasi-http [OPTIONS] COMPONENT.wasm
                               Spore that imports it can store run state. Without
                               this flag the interface is unlinked and such a
                               component fails to instantiate.
+  --records-root DIR          root for named records namespaces
+  --records-namespace NAME:BOOK:COLLECTION[:ro|rw]
+                              link one named records namespace (repeatable).
+                              A Spore names only NAME in scan/get/upsert.
   --unibus CONFIG.json       connect the Unibus hub named by an unibus-sdk
                               `ClientConfig` and link soil:unibus, so a Spore
                               that imports it can poll and publish frames. The

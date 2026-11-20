@@ -9,7 +9,8 @@ use std::{
 use anyhow::Result;
 use http_body_util::BodyExt;
 use soil_host::http_host::HttpTransport;
-use soil_host::records_host::{RecordsBookHost, records};
+pub use soil_host::records_host::Namespace;
+use soil_host::records_host::{NamespacedRecordsHost, RecordsBookHost, records};
 use wasmtime::component::ResourceTable;
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{
@@ -62,7 +63,7 @@ pub struct WasiHostBuilder {
     bus: Option<Arc<dyn Bus>>,
     /// Shared across requests on purpose: one SQLite store per process, not one
     /// per invocation.
-    records: Option<Arc<Mutex<RecordsBookHost>>>,
+    records: Option<Arc<Mutex<RecordsBackend>>>,
     /// `soil:http` policy and route. Absent means the interface is not linked.
     http: Option<Arc<HttpCapability>>,
 }
@@ -140,8 +141,22 @@ impl WasiHostBuilder {
     /// interface without a book configured fails at instantiation, naming the
     /// import, rather than answering `unsupported` on the first call.
     pub fn records_book(mut self, book: RecordsBookHost) -> Self {
-        self.records = Some(Arc::new(Mutex::new(book)));
+        self.records = Some(Arc::new(Mutex::new(RecordsBackend::Book(book))));
         self
+    }
+
+    /// Link `soil:records` with named read/write namespaces.
+    ///
+    /// A Spore names only the namespace (`thread`, `draft`); the host maps it to
+    /// a book and enforces read/write per namespace.
+    pub fn records_namespaces(
+        mut self,
+        root: impl AsRef<Path>,
+        namespaces: Vec<Namespace>,
+    ) -> Result<Self> {
+        let host = NamespacedRecordsHost::open(root, namespaces)?;
+        self.records = Some(Arc::new(Mutex::new(RecordsBackend::Namespaced(host))));
+        Ok(self)
     }
 
     pub fn has_records(&self) -> bool {
@@ -209,7 +224,7 @@ pub struct WasiHost {
     context: Option<HttpContext>,
     credentials: Option<Arc<dyn CredentialProvider>>,
     bus: Option<Arc<dyn Bus>>,
-    records: Option<Arc<Mutex<RecordsBookHost>>>,
+    records: Option<Arc<Mutex<RecordsBackend>>>,
     soil_http: Option<Arc<HttpCapability>>,
 }
 
@@ -259,13 +274,89 @@ impl WasiHost {
     /// blocked writer delays the next request instead of deadlocking the runtime.
     fn with_records<T>(
         &mut self,
-        call: impl FnOnce(&mut RecordsBookHost) -> std::result::Result<T, records::Error>,
+        call: impl FnOnce(&mut RecordsBackend) -> std::result::Result<T, records::Error>,
     ) -> std::result::Result<T, records::Error> {
         let Some(records) = &self.records else {
             return Err(records::Error::Unsupported);
         };
         let mut book = records.lock().map_err(|_| records::Error::Io)?;
         call(&mut book)
+    }
+}
+
+enum RecordsBackend {
+    Book(RecordsBookHost),
+    Namespaced(NamespacedRecordsHost),
+}
+
+impl records::Host for RecordsBackend {
+    fn get(&mut self, key: records::Key) -> std::result::Result<records::Entry, records::Error> {
+        match self {
+            Self::Book(host) => records::Host::get(host, key),
+            Self::Namespaced(host) => records::Host::get(host, key),
+        }
+    }
+
+    fn scan(
+        &mut self,
+        collection: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> std::result::Result<records::Page, records::Error> {
+        match self {
+            Self::Book(host) => records::Host::scan(host, collection, cursor, limit),
+            Self::Namespaced(host) => records::Host::scan(host, collection, cursor, limit),
+        }
+    }
+
+    fn upsert(
+        &mut self,
+        entry: records::Entry,
+    ) -> std::result::Result<records::Entry, records::Error> {
+        match self {
+            Self::Book(host) => records::Host::upsert(host, entry),
+            Self::Namespaced(host) => records::Host::upsert(host, entry),
+        }
+    }
+
+    fn compare_and_swap(
+        &mut self,
+        key: records::Key,
+        expected: Option<records::Version>,
+        entry: records::Entry,
+    ) -> std::result::Result<records::CasResult, records::Error> {
+        match self {
+            Self::Book(host) => records::Host::compare_and_swap(host, key, expected, entry),
+            Self::Namespaced(host) => records::Host::compare_and_swap(host, key, expected, entry),
+        }
+    }
+
+    fn delete(&mut self, key: records::Key) -> std::result::Result<(), records::Error> {
+        match self {
+            Self::Book(host) => records::Host::delete(host, key),
+            Self::Namespaced(host) => records::Host::delete(host, key),
+        }
+    }
+
+    fn changes(
+        &mut self,
+        since: Option<String>,
+        limit: u32,
+    ) -> std::result::Result<records::Page, records::Error> {
+        match self {
+            Self::Book(host) => records::Host::changes(host, since, limit),
+            Self::Namespaced(host) => records::Host::changes(host, since, limit),
+        }
+    }
+
+    fn apply(
+        &mut self,
+        entries: Vec<records::Entry>,
+    ) -> std::result::Result<records::ApplyResult, records::Error> {
+        match self {
+            Self::Book(host) => records::Host::apply(host, entries),
+            Self::Namespaced(host) => records::Host::apply(host, entries),
+        }
     }
 }
 
