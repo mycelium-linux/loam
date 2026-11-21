@@ -81,6 +81,10 @@ impl HttpService {
         if builder.has_records() {
             soil_host::records_host::add_to_linker(&mut linker).context("link soil:records")?;
         }
+        if builder.has_appdata() {
+            soil_appdata_host::add_to_linker::<super::host::WasiHost>(&mut linker)
+                .context("link soil:appdata")?;
+        }
         if builder.has_http() {
             soil_host::http_host::api::add_to_linker::<
                 super::host::WasiHost,

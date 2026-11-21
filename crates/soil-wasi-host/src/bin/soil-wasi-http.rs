@@ -12,6 +12,7 @@ use std::{env, fs, path::PathBuf, process::ExitCode, sync::Arc};
 use anyhow::{Context, Result, bail};
 use soil_host::records_host::RecordsBookHost;
 use soil_wasi_host::{
+    AppDataHost,
     HttpPolicy, HttpService, Namespace, NetworkPolicy, UnibusBus, WasiHostBuilder, WasiHostPolicy,
 };
 use tokio::net::TcpListener;
@@ -55,6 +56,15 @@ async fn run() -> Result<()> {
             .with_context(|| format!("open records book in {}", root.display()))?;
         builder = builder.records_book(records);
     }
+    if let Some(root) = options.appdata_root {
+        let app = options
+            .appdata_app
+            .as_deref()
+            .context("--appdata-root requires --appdata-app")?;
+        let appdata = AppDataHost::new(&root, app, options.appdata_user.as_deref())
+            .with_context(|| format!("open appdata in {}", root.display()))?;
+        builder = builder.appdata(appdata);
+    }
     if let Some(path) = &options.unibus {
         let bus = UnibusBus::from_config_file(path)
             .with_context(|| format!("connect the Unibus hub for {}", path.display()))?;
@@ -83,6 +93,9 @@ struct Options {
     records: Option<(PathBuf, String, String)>,
     records_root: Option<PathBuf>,
     records_namespaces: Vec<Namespace>,
+    appdata_root: Option<PathBuf>,
+    appdata_app: Option<String>,
+    appdata_user: Option<String>,
     unibus: Option<PathBuf>,
 }
 
@@ -167,6 +180,15 @@ impl Options {
                     let value = next(&mut args, "--records-namespace")?;
                     options.records_namespaces.push(parse_namespace(&value)?);
                 }
+                "--appdata-root" => {
+                    options.appdata_root = Some(PathBuf::from(next(&mut args, "--appdata-root")?));
+                }
+                "--appdata-app" => {
+                    options.appdata_app = Some(next(&mut args, "--appdata-app")?);
+                }
+                "--appdata-user" => {
+                    options.appdata_user = Some(next(&mut args, "--appdata-user")?);
+                }
                 "--unibus" => {
                     let value = next(&mut args, "--unibus")?;
                     options.unibus = Some(PathBuf::from(value));
@@ -192,6 +214,9 @@ impl Options {
         }
         if options.records.is_some() && options.records_root.is_some() {
             bail!("use either --records or --records-root/--records-namespace");
+        }
+        if options.appdata_root.is_some() && options.appdata_app.is_none() {
+            bail!("--appdata-root requires --appdata-app");
         }
         Ok(options)
     }
@@ -289,6 +314,9 @@ usage: soil-wasi-http [OPTIONS] COMPONENT.wasm
   --records-namespace NAME:BOOK:COLLECTION[:ro|rw]
                               link one named records namespace (repeatable).
                               A Spore names only NAME in scan/get/upsert.
+  --appdata-root DIR          root for private soil:appdata storage
+  --appdata-app ID            signed Spore app id for appdata isolation
+  --appdata-user USER         optional user id for synced appdata
   --unibus CONFIG.json       connect the Unibus hub named by an unibus-sdk
                               `ClientConfig` and link soil:unibus, so a Spore
                               that imports it can poll and publish frames. The

@@ -10,8 +10,9 @@ use anyhow::Result;
 use http_body_util::BodyExt;
 use soil_host::http_host::HttpTransport;
 pub use soil_host::records_host::Namespace;
+use soil_appdata_host::{AppDataHost, AppDataStore, appdata};
 use soil_host::records_host::{NamespacedRecordsHost, RecordsBookHost, records};
-use wasmtime::component::ResourceTable;
+use wasmtime::component::{Resource, ResourceTable};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{
     DEFAULT_FORBIDDEN_HEADERS, Error, ForbiddenHeaderFilter, RequestOptions, WasiBody, WasiHttpCtx,
@@ -64,6 +65,7 @@ pub struct WasiHostBuilder {
     /// Shared across requests on purpose: one SQLite store per process, not one
     /// per invocation.
     records: Option<Arc<Mutex<RecordsBackend>>>,
+    appdata: Option<Arc<Mutex<AppDataHost>>>,
     /// `soil:http` policy and route. Absent means the interface is not linked.
     http: Option<Arc<HttpCapability>>,
 }
@@ -163,6 +165,16 @@ impl WasiHostBuilder {
         self.records.is_some()
     }
 
+    /// Link `soil:appdata` for this Spore.
+    pub fn appdata(mut self, host: AppDataHost) -> Self {
+        self.appdata = Some(Arc::new(Mutex::new(host)));
+        self
+    }
+
+    pub fn has_appdata(&self) -> bool {
+        self.appdata.is_some()
+    }
+
     /// Link `soil:http` for this host.
     ///
     /// The capability decides what may be reached and how; without it the
@@ -205,6 +217,7 @@ impl WasiHostBuilder {
             credentials: self.credentials.clone(),
             bus: self.bus.clone(),
             records: self.records.clone(),
+            appdata: self.appdata.clone(),
             soil_http: self.http.clone(),
         })
     }
@@ -225,6 +238,7 @@ pub struct WasiHost {
     credentials: Option<Arc<dyn CredentialProvider>>,
     bus: Option<Arc<dyn Bus>>,
     records: Option<Arc<Mutex<RecordsBackend>>>,
+    appdata: Option<Arc<Mutex<AppDataHost>>>,
     soil_http: Option<Arc<HttpCapability>>,
 }
 
@@ -407,6 +421,130 @@ impl records::Host for WasiHost {
         entries: Vec<records::Entry>,
     ) -> std::result::Result<records::ApplyResult, records::Error> {
         self.with_records(|book| records::Host::apply(book, entries))
+    }
+}
+
+impl appdata::Host for WasiHost {
+    fn open(
+        &mut self,
+        scope: appdata::Scope,
+    ) -> std::result::Result<Resource<AppDataStore>, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::Host::open(&mut *host, scope)
+    }
+}
+
+impl appdata::HostStore for WasiHost {
+    fn get(
+        &mut self,
+        handle: Resource<AppDataStore>,
+        key: String,
+    ) -> std::result::Result<Option<Vec<u8>>, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::get(&mut *host, handle, key)
+    }
+
+    fn get_meta(
+        &mut self,
+        handle: Resource<AppDataStore>,
+        key: String,
+    ) -> std::result::Result<Option<appdata::Meta>, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::get_meta(&mut *host, handle, key)
+    }
+
+    fn set(
+        &mut self,
+        handle: Resource<AppDataStore>,
+        key: String,
+        value: Vec<u8>,
+    ) -> std::result::Result<u64, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::set(&mut *host, handle, key, value)
+    }
+
+    fn set_if_generation(
+        &mut self,
+        handle: Resource<AppDataStore>,
+        key: String,
+        value: Vec<u8>,
+        generation: u64,
+    ) -> std::result::Result<u64, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::set_if_generation(&mut *host, handle, key, value, generation)
+    }
+
+    fn delete(
+        &mut self,
+        handle: Resource<AppDataStore>,
+        key: String,
+    ) -> std::result::Result<(), appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::delete(&mut *host, handle, key)
+    }
+
+    fn list_keys(
+        &mut self,
+        handle: Resource<AppDataStore>,
+        prefix: String,
+        limit: u32,
+    ) -> std::result::Result<Vec<appdata::Meta>, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::list_keys(&mut *host, handle, prefix, limit)
+    }
+
+    fn generation(
+        &mut self,
+        handle: Resource<AppDataStore>,
+    ) -> std::result::Result<u64, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::generation(&mut *host, handle)
+    }
+
+    fn sync_state(
+        &mut self,
+        handle: Resource<AppDataStore>,
+    ) -> std::result::Result<appdata::SyncState, appdata::Error> {
+        let Some(host) = &self.appdata else {
+            return Err(appdata::Error::Denied);
+        };
+        let mut host = host.lock().map_err(|_| appdata::Error::Io)?;
+        appdata::HostStore::sync_state(&mut *host, handle)
+    }
+
+    fn drop(
+        &mut self,
+        handle: Resource<AppDataStore>,
+    ) -> std::result::Result<(), wasmtime::Error> {
+        let Some(host) = &self.appdata else {
+            return Ok(());
+        };
+        let mut host = host.lock().map_err(|_| wasmtime::Error::from_anyhow(anyhow::anyhow!("appdata lock poisoned")))?;
+        appdata::HostStore::drop(&mut *host, handle)
     }
 }
 

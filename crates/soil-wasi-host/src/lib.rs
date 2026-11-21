@@ -32,6 +32,7 @@ pub use gateway::{
     GatewayRoute, GatewayVhost, HttpGateway, HttpGatewayBuilder, IngressError, OriginAuth,
 };
 pub use host::{HttpCapability, Namespace, Preopen, WasiHost, WasiHostBuilder};
+pub use soil_appdata_host::AppDataHost;
 pub use policy::{HttpPolicy, NetworkPolicy, WasiHostPolicy};
 pub use service::HttpService;
 pub use unibus::{
