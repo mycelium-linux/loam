@@ -252,7 +252,13 @@ fn handle(
 
     let mut relative = path.trim_start_matches('/');
     if relative.is_empty() {
-        relative = "index.html";
+        // The surface entry is the page at `/`; a package may name a file other
+        // than index.html. Assets still resolve from the entry's directory.
+        relative = site
+            .entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("index.html");
     }
     if relative.split('/').any(|part| part == ".." || part == ".") {
         return respond(&mut stream, 400, "text/plain", b"invalid path", origin);
@@ -385,9 +391,29 @@ fn vfs_api(
         let desktop = desktop_id(query, web);
         let desktop_root = match (desktop.is_empty(), web.vfs_root.is_empty()) {
             (true, _) => web.vfs_root.clone(),
-            (false, true) => desktop,
+            (false, true) => desktop.clone(),
             (false, false) => format!("{desktop}/{}", web.vfs_root),
         };
+        if desktop.is_empty() && web.vfs_root.is_empty() {
+            return json_response(
+                stream,
+                400,
+                &json!({"error": "desktop is required for a workspace-root surface"}),
+                origin,
+            );
+        }
+        if web.vfs_root.is_empty()
+            && !configured_desktops()
+                .iter()
+                .any(|item| item["id"].as_str() == Some(desktop.as_str()))
+        {
+            return json_response(
+                stream,
+                400,
+                &json!({"error": "unknown desktop"}),
+                origin,
+            );
+        }
         let Some(vfs_path) = scoped_path(&desktop_root, &requested) else {
             return json_response(
                 stream,
@@ -398,42 +424,30 @@ fn vfs_api(
         };
         match (method, path) {
             ("GET", "/api/vfs/list") => {
-                let entries = match vfs.list(&vfs_path) {
-                    Ok(entries) => entries,
+                if !vfs_path.is_empty() && !vfs.is_directory(&vfs_path).unwrap_or(false) {
+                    return json_response(
+                        stream,
+                        404,
+                        &json!({"error": "not a directory"}),
+                        origin,
+                    );
+                }
+                let (entries, truncated) = match vfs_children(&vfs, &vfs_path, &desktop_root) {
+                    Ok(children) => children,
                     Err(error) => {
-                        return json_response(
-                            stream,
-                            500,
-                            &json!({"error": error.to_string()}),
-                            origin,
-                        );
+                        return json_response(stream, 500, &json!({"error": error}), origin);
                     }
                 };
-                let entries = entries
-                    .into_iter()
-                    .take(5000)
-                    .map(|entry| {
-                        let relative = entry
-                            .path
-                            .strip_prefix(&format!("{}/", desktop_root.trim_end_matches('/')))
-                            .unwrap_or(&entry.path)
-                            .trim_start_matches('/')
-                            .to_owned();
-                        json!({
-                            "path": entry.path,
-                            "relative": relative,
-                            "name": entry.path.rsplit('/').next().unwrap_or(&entry.path),
-                            "size": entry.size,
-                            "media_type": entry.media_type,
-                            "version": entry.version,
-                            "updated_at_ms": entry.updated_at_ms,
-                        })
-                    })
-                    .collect::<Vec<_>>();
                 json_response(
                     stream,
                     200,
-                    &json!({"root": web.vfs_root, "path": requested, "entries": entries}),
+                    &json!({
+                        "root": web.vfs_root,
+                        "desktop": desktop,
+                        "path": requested,
+                        "entries": entries,
+                        "truncated": truncated,
+                    }),
                     origin,
                 )
             }
@@ -476,6 +490,70 @@ fn vfs_api(
                     json_response(stream, 404, &json!({"error": error.to_string()}), origin)
                 }
             },
+            ("POST" | "PUT", "/api/vfs/mkdir") if site.writable => {
+                if vfs_path.is_empty() || vfs_path == desktop_root {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "a folder path is required"}),
+                        origin,
+                    );
+                }
+                match vfs.mkdir(&vfs_path) {
+                    Ok(()) => json_response(
+                        stream,
+                        200,
+                        &json!({"created": vfs_path, "relative": relative_name(&vfs_path, &desktop_root)}),
+                        origin,
+                    ),
+                    Err(error) => {
+                        json_response(stream, 409, &json!({"error": error.to_string()}), origin)
+                    }
+                }
+            }
+            ("POST", "/api/vfs/rename") if site.writable => {
+                let from = query_value(query, "from").unwrap_or_default();
+                let to = query_value(query, "to").unwrap_or_default();
+                let Some(from_path) = scoped_path(&desktop_root, &from) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "source escapes the web vfs root"}),
+                        origin,
+                    );
+                };
+                let Some(to_path) = scoped_path(&desktop_root, &to) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "target escapes the web vfs root"}),
+                        origin,
+                    );
+                };
+                if from_path.is_empty()
+                    || to_path.is_empty()
+                    || from_path == desktop_root
+                    || to_path == desktop_root
+                {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                match vfs.rename(&from_path, &to_path) {
+                    Ok(entry) => json_response(
+                        stream,
+                        200,
+                        &json!({"path": entry.path, "relative": relative_name(&entry.path, &desktop_root), "version": entry.version}),
+                        origin,
+                    ),
+                    Err(error) => {
+                        json_response(stream, 409, &json!({"error": error.to_string()}), origin)
+                    }
+                }
+            }
             ("PUT", "/api/vfs/write") if site.writable => {
                 let expected = query_value(query, "expected_version")
                     .and_then(|value| value.parse().ok())
@@ -512,6 +590,131 @@ fn vfs_api(
             _ => json_response(stream, 404, &json!({"error": "unknown vfs api"}), origin),
         }
     }
+}
+
+#[cfg(feature = "vfs")]
+fn relative_name(path: &str, scope: &str) -> String {
+    path.strip_prefix(&format!("{}/", scope.trim_end_matches('/')))
+        .unwrap_or(path)
+        .trim_start_matches('/')
+        .to_owned()
+}
+
+/// Collapse a VFS subtree into the immediate children a file browser needs.
+///
+/// `fungos_vfs::Vfs::list` is a prefix query: it returns every descendant, not
+/// one directory's children. The host keeps the namespace as the only store and
+/// derives the browser view here; it does not create a second index.
+#[cfg(feature = "vfs")]
+fn vfs_children(
+    vfs: &Vfs,
+    prefix: &str,
+    desktop_root: &str,
+) -> std::result::Result<(Vec<Value>, bool), String> {
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Child {
+        directory: bool,
+        size: u64,
+        items: u64,
+        file: Option<fungos_vfs::FileEntry>,
+        updated_at_ms: i64,
+    }
+
+    let prefix_with = format!("{}/", prefix.trim_end_matches('/'));
+    let relative_part = |path: &str| -> Option<String> {
+        let relative = path
+            .strip_prefix(&prefix_with)
+            .or_else(|| (path == prefix).then_some(""))?
+            .trim_start_matches('/');
+        if relative.is_empty() {
+            None
+        } else {
+            Some(relative.to_owned())
+        }
+    };
+
+    let mut children: BTreeMap<String, Child> = BTreeMap::new();
+    for entry in vfs.list(prefix).map_err(|error| error.to_string())? {
+        let Some(relative) = relative_part(&entry.path) else {
+            continue;
+        };
+        let Some((head, rest)) = relative.split_once('/') else {
+            let child = children.entry(relative.clone()).or_default();
+            child.size = entry.size;
+            child.items = 1;
+            child.updated_at_ms = entry.updated_at_ms;
+            child.file = Some(entry);
+            continue;
+        };
+        if rest.is_empty() {
+            continue;
+        }
+        let child = children.entry(head.to_owned()).or_default();
+        child.directory = true;
+        child.size = child.size.saturating_add(entry.size);
+        child.items = child.items.saturating_add(1);
+        child.updated_at_ms = child.updated_at_ms.max(entry.updated_at_ms);
+    }
+    for directory in vfs.directories(prefix).map_err(|error| error.to_string())? {
+        let Some(relative) = relative_part(&directory) else {
+            continue;
+        };
+        let head = relative.split('/').next().unwrap_or_default();
+        if head.is_empty() {
+            continue;
+        }
+        children.entry(head.to_owned()).or_default().directory = true;
+    }
+
+    let truncated = children.len() > 5000;
+    let mut entries = Vec::with_capacity(children.len().min(5000));
+    for (name, child) in children.into_iter().take(5000) {
+        let path = if prefix.trim_end_matches('/').is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{}", prefix.trim_end_matches('/'), name)
+        };
+        let relative = relative_name(&path, desktop_root);
+        let Some(file) = child.file else {
+            entries.push(json!({
+                "path": path,
+                "relative": relative,
+                "name": name,
+                "kind": "directory",
+                "items": child.items,
+                "size": child.size,
+                "media_type": "inode/directory",
+                "updated_at_ms": child.updated_at_ms,
+                "version": null,
+            }));
+            continue;
+        };
+        entries.push(json!({
+            "path": file.path,
+            "relative": relative,
+            "name": name,
+            "kind": "file",
+            "items": 1,
+            "size": file.size,
+            "media_type": file.media_type,
+            "version": file.version,
+            "updated_at_ms": file.updated_at_ms,
+        }));
+    }
+    entries.sort_by(|left, right| {
+        let left_dir = left["kind"] == "directory";
+        let right_dir = right["kind"] == "directory";
+        right_dir.cmp(&left_dir).then_with(|| {
+            left["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .cmp(&right["name"].as_str().unwrap_or_default().to_lowercase())
+        })
+    });
+    Ok((entries, truncated))
 }
 
 #[cfg(feature = "vfs")]
@@ -988,6 +1191,58 @@ mod tests {
                 .expect("discover")
                 .is_empty()
         );
+    }
+
+    #[cfg(feature = "vfs")]
+    #[test]
+    fn vfs_children_are_immediate_and_include_empty_directories() {
+        let temp = tempfile::tempdir().expect("temp");
+        let mut vfs = Vfs::open_with_role(temp.path(), NodeRole::Full).expect("vfs");
+        vfs.put(
+            "personal/Documents/Invoices/one.pdf",
+            b"invoice",
+            "application/pdf",
+            Expect::Any,
+        )
+        .expect("nested file");
+        vfs.put(
+            "personal/Documents/notes.md",
+            b"notes",
+            "text/markdown",
+            Expect::Any,
+        )
+        .expect("file");
+        vfs.put(
+            "personal/Projects/hello.txt",
+            b"hello",
+            "text/plain",
+            Expect::Any,
+        )
+        .expect("file");
+        vfs.mkdir("personal/EmptyFolder").expect("empty folder");
+
+        let (children, truncated) = vfs_children(&vfs, "personal", "personal").expect("children");
+        assert!(!truncated);
+        let names = children
+            .iter()
+            .map(|child| child["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Documents", "EmptyFolder", "Projects"]);
+        assert!(children.iter().all(|child| child["kind"] == "directory"));
+        let documents = children
+            .iter()
+            .find(|child| child["name"] == "Documents")
+            .unwrap();
+        assert_eq!(documents["items"], 2);
+        assert_eq!(documents["size"], 12);
+        assert_eq!(documents["relative"], "Documents");
+
+        let (documents, _) = vfs_children(&vfs, "personal/Documents", "personal").expect("documents");
+        assert_eq!(documents[0]["name"], "Invoices");
+        assert_eq!(documents[0]["kind"], "directory");
+        assert_eq!(documents[1]["name"], "notes.md");
+        assert_eq!(documents[1]["kind"], "file");
+        assert_eq!(documents[1]["relative"], "Documents/notes.md");
     }
 
     #[cfg(feature = "vfs")]
