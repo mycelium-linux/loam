@@ -826,7 +826,7 @@ impl CommandRunner {
     /// request, which is the useful default for provider composition probes.
     pub fn with_http_origins(mut self, origins: Vec<String>) -> Result<Self> {
         let policy =
-            crate::http_host::HttpPolicy::new(origins, 1024 * 1024, Duration::from_secs(15))?;
+            crate::http_host::HttpPolicy::new(origins, 16 * 1024 * 1024, Duration::from_secs(120))?;
         self.http = Some(Arc::new(crate::host::HttpCapability::new(
             policy,
             Arc::new(crate::http_host::DirectTransport),
@@ -916,8 +916,8 @@ impl CommandRunner {
                 None => Arc::new(crate::host::HttpCapability::new(
                     crate::http_host::HttpPolicy::new(
                         Vec::new(),
-                        1024 * 1024,
-                        Duration::from_secs(15),
+                        16 * 1024 * 1024,
+                        Duration::from_secs(120),
                     )?,
                     Arc::new(crate::http_host::DirectTransport),
                 )),
