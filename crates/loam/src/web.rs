@@ -16,7 +16,7 @@ use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 #[cfg(all(feature = "vfs", feature = "principal"))]
@@ -333,7 +333,28 @@ struct FilesAcl {
     editors: BTreeSet<String>,
     #[serde(default)]
     readers: BTreeSet<String>,
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    audit: Vec<FilesAclAudit>,
 }
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct FilesAclAudit {
+    schema: String,
+    id: String,
+    actor: String,
+    action: String,
+    target: String,
+    role: String,
+    at_ms: i64,
+    acl_revision_before: u64,
+    acl_revision_after: u64,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+static FILES_ACL_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(all(feature = "vfs", feature = "principal"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,6 +443,17 @@ struct ShareRequest {
     role: String,
 }
 
+#[cfg(all(feature = "vfs", feature = "principal"))]
+impl ShareRequest {
+    fn action(&self) -> &'static str {
+        if self.role == "none" {
+            "revoke"
+        } else {
+            "share"
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn vfs_api(
     site: &StaticSurface,
@@ -457,6 +489,24 @@ fn vfs_api(
         if method == "OPTIONS" {
             return respond(stream, 204, "text/plain", b"", origin);
         }
+        // One canary process serializes ACL and file operations so a revoke
+        // cannot interleave between an authorization check and its write.
+        // Multi-process coordination is a separate follow-up.
+        let _files_acl_guard = if files_oidc_enabled() {
+            match FILES_ACL_LOCK.lock() {
+                Ok(guard) => Some(guard),
+                Err(_) => {
+                    return json_response(
+                        stream,
+                        503,
+                        &json!({"error": "files ACL lock poisoned"}),
+                        origin,
+                    );
+                }
+            }
+        } else {
+            None
+        };
         if path == "/api/vfs/roots" {
             return json_response(
                 stream,
@@ -616,22 +666,42 @@ fn vfs_api(
                     }
                 }
                 let acl_path = files_acl_path(&desktop_root);
-                let expected = vfs
-                    .file(&acl_path)
-                    .ok()
-                    .flatten()
-                    .map(|entry| Expect::Version(entry.version))
-                    .unwrap_or(Expect::Any);
+                let Some(current) = vfs.file(&acl_path).ok().flatten() else {
+                    return json_response(stream, 403, &json!({"error": "no files ACL"}), origin);
+                };
+                let before = acl.revision;
+                let after = before.saturating_add(1);
+                acl.revision = after;
+                let at_ms = now_ms();
+                let audit_id = format!("{}-{at_ms}", share.action());
+                acl.audit.push(FilesAclAudit {
+                    schema: "fungos.files.acl.audit.v1".into(),
+                    id: audit_id.clone(),
+                    actor: principal.actor.clone(),
+                    action: share.action().into(),
+                    target: share.actor.clone(),
+                    role: share.role.clone(),
+                    at_ms,
+                    acl_revision_before: before,
+                    acl_revision_after: after,
+                });
                 match vfs.put(
                     &acl_path,
                     &serde_json::to_vec_pretty(&acl)?,
                     "application/json",
-                    expected,
+                    Expect::Version(current.version),
                 ) {
                     Ok(entry) => json_response(
                         stream,
                         200,
-                        &json!({"shared": share.actor, "role": share.role, "version": entry.version}),
+                        &json!({
+                            "shared": share.actor,
+                            "role": share.role,
+                            "version": entry.version,
+                            "revision": acl.revision,
+                            "audit": audit_id,
+                            "audit_path": acl_path,
+                        }),
                         origin,
                     ),
                     Err(error) => {
