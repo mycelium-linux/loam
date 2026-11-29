@@ -63,6 +63,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut records_root = None;
     let mut vfs_root = None;
+    let mut http_origins = Vec::new();
     let mut book = None;
     let mut collection = None;
     let mut unibus_config: Option<PathBuf> = None;
@@ -117,6 +118,10 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
             }
             "--vfs-root" => {
                 vfs_root = Some(PathBuf::from(args.get(i + 1).context("--vfs-root DIR")?));
+                i += 2;
+            }
+            "--http-origin" => {
+                http_origins.push(args.get(i + 1).context("--http-origin URL")?.clone());
                 i += 2;
             }
             "--book" => {
@@ -258,6 +263,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     if let Some(root) = vfs_root {
         runner = runner.with_vfs_root(root);
     }
+    runner = runner.with_http_origins(http_origins)?;
     let output = runner.run(
         &entry,
         &RunRequest {

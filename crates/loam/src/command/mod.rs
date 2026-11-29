@@ -152,6 +152,7 @@ pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:records",
     "soil:vfs",
     "soil:vfs-mut",
+    "soil:http",
     "soil:time",
     "soil:unibus",
     "soil:mcp",
@@ -778,6 +779,8 @@ pub struct CommandRunner {
     records: Option<RecordsBinding>,
     /// A VFS root for commands that declare soil:vfs or soil:vfs-mut.
     vfs_root: Option<PathBuf>,
+    /// A bounded `soil:http` capability for commands that declare it.
+    http: Option<Arc<crate::host::HttpCapability>>,
     /// The bus a command may publish on. Linked (possibly as an unavailable
     /// bus) for a command that declares `soil:unibus`, so a missing hub costs
     /// a publish, not the command run.
@@ -799,6 +802,7 @@ impl CommandRunner {
             plugins: None,
             records,
             vfs_root: None,
+            http: None,
             bus,
             streams: None,
             components: Mutex::new(BTreeMap::new()),
@@ -815,6 +819,19 @@ impl CommandRunner {
     pub fn with_vfs_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.vfs_root = Some(root.into());
         self
+    }
+
+    /// Link a bounded `soil:http` capability. Origins are the only hosts the
+    /// command may reach; an empty set links the interface but denies every
+    /// request, which is the useful default for provider composition probes.
+    pub fn with_http_origins(mut self, origins: Vec<String>) -> Result<Self> {
+        let policy =
+            crate::http_host::HttpPolicy::new(origins, 1024 * 1024, Duration::from_secs(15))?;
+        self.http = Some(Arc::new(crate::host::HttpCapability::new(
+            policy,
+            Arc::new(crate::http_host::DirectTransport),
+        )));
+        Ok(self)
     }
 
     /// Use a scanned plugin registry when resolving a command's imports.
@@ -893,6 +910,26 @@ impl CommandRunner {
         } else {
             None
         };
+        let http = if entry.requires.iter().any(|cap| cap == "soil:http") {
+            let capability = match self.http.clone() {
+                Some(capability) => capability,
+                None => Arc::new(crate::host::HttpCapability::new(
+                    crate::http_host::HttpPolicy::new(
+                        Vec::new(),
+                        1024 * 1024,
+                        Duration::from_secs(15),
+                    )?,
+                    Arc::new(crate::http_host::DirectTransport),
+                )),
+            };
+            crate::http_host::api::add_to_linker::<Host, wasmtime::component::HasSelf<Host>>(
+                &mut linker,
+                |state| state,
+            )?;
+            Some(capability)
+        } else {
+            None
+        };
         if entry.requires.iter().any(|cap| cap == "soil:time") {
             crate::time::add_to_linker::<Host>(&mut linker)?;
         }
@@ -962,6 +999,7 @@ impl CommandRunner {
                 limits: store_limits,
                 records,
                 vfs,
+                http,
                 bus,
                 ipc,
             },
@@ -1017,6 +1055,7 @@ struct Host {
     limits: StoreLimits,
     records: Option<RecordsBookHost>,
     vfs: Option<VfsHost>,
+    http: Option<Arc<crate::host::HttpCapability>>,
     /// `soil:unibus`, when the command declared it and the caller supplied a
     /// bus. The command publishes through this; the records host never learns
     /// the bus exists, which is what keeps the two capabilities independent.
@@ -1205,6 +1244,150 @@ impl crate::command::plugin_ipc::ipc::Host for Host {
         payload: Vec<u8>,
     ) -> Result<Vec<u8>, crate::command::plugin_ipc::ipc::Error> {
         crate::command::plugin_ipc::handle(&mut self.ipc, &method, &payload)
+    }
+}
+
+impl crate::http_host::api::Host for Host {
+    fn fetch(
+        &mut self,
+        request: crate::http_host::api::Request,
+    ) -> std::result::Result<crate::http_host::api::Response, crate::http_host::api::Error> {
+        let Some(capability) = self.http.as_ref() else {
+            return Err(crate::http_host::api::Error::Unsupported);
+        };
+        crate::http_host::fetch(
+            &capability.policy,
+            capability.credentials.as_ref(),
+            capability.transport.as_ref(),
+            request,
+        )
+    }
+
+    fn open(
+        &mut self,
+        request: crate::http_host::api::Request,
+    ) -> std::result::Result<
+        wasmtime::component::Resource<crate::http_host::ResponseStream>,
+        crate::http_host::api::Error,
+    > {
+        let Some(capability) = self.http.as_ref() else {
+            return Err(crate::http_host::api::Error::Unsupported);
+        };
+        let stream = crate::http_host::open_stream(
+            &capability.policy,
+            capability.credentials.as_ref(),
+            capability.transport.as_ref(),
+            crate::http_host::Request {
+                url: request.url,
+                method: match request.method {
+                    crate::http_host::api::Method::Get => crate::http_host::Method::Get,
+                    crate::http_host::api::Method::Head => crate::http_host::Method::Head,
+                    crate::http_host::api::Method::Post => crate::http_host::Method::Post,
+                    crate::http_host::api::Method::Put => crate::http_host::Method::Put,
+                    crate::http_host::api::Method::Patch => crate::http_host::Method::Patch,
+                    crate::http_host::api::Method::Delete => crate::http_host::Method::Delete,
+                },
+                headers: request
+                    .headers
+                    .into_iter()
+                    .map(|header| (header.name, header.value))
+                    .collect(),
+                body: request.body,
+                credential: request.credential,
+                max_bytes: request.max_bytes,
+                timeout_ms: request.timeout_ms,
+            },
+        )
+        .map_err(http_error)?;
+        self.table
+            .push(stream)
+            .map_err(|_| crate::http_host::api::Error::OverBudget)
+    }
+}
+
+impl crate::http_host::api::HostResponseStream for Host {
+    fn status(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> u16 {
+        self.table
+            .get(&stream)
+            .map(crate::http_host::ResponseStream::status)
+            .unwrap_or_default()
+    }
+
+    fn final_url(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> String {
+        self.table
+            .get(&stream)
+            .map(|stream| stream.final_url().to_string())
+            .unwrap_or_default()
+    }
+
+    fn headers(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> Vec<crate::http_host::api::Header> {
+        self.table
+            .get(&stream)
+            .map(|stream| {
+                stream
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| crate::http_host::api::Header {
+                        name: name.clone(),
+                        value: value.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn read(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+        max: u32,
+    ) -> std::result::Result<Option<Vec<u8>>, crate::http_host::api::Error> {
+        self.table
+            .get_mut(&stream)
+            .map_err(|_| crate::http_host::api::Error::Invalid)?
+            .read(max)
+            .map_err(http_error)
+    }
+
+    fn close(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> std::result::Result<(), crate::http_host::api::Error> {
+        self.table
+            .get_mut(&stream)
+            .map_err(|_| crate::http_host::api::Error::Invalid)?
+            .close()
+            .map_err(http_error)
+    }
+
+    fn drop(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> std::result::Result<(), wasmtime::Error> {
+        let _ = self.table.delete(stream);
+        Ok(())
+    }
+}
+
+fn http_error(error: crate::http_host::Error) -> crate::http_host::api::Error {
+    match error {
+        crate::http_host::Error::Denied => crate::http_host::api::Error::Denied,
+        crate::http_host::Error::Invalid => crate::http_host::api::Error::Invalid,
+        crate::http_host::Error::OverBudget => crate::http_host::api::Error::OverBudget,
+        crate::http_host::Error::Timeout => crate::http_host::api::Error::Timeout,
+        crate::http_host::Error::Unavailable => crate::http_host::api::Error::Unavailable,
+        crate::http_host::Error::Tls => crate::http_host::api::Error::Tls,
+        crate::http_host::Error::Http => crate::http_host::api::Error::Http,
+        crate::http_host::Error::Io => crate::http_host::api::Error::Io,
+        crate::http_host::Error::Unsupported => crate::http_host::api::Error::Unsupported,
     }
 }
 
