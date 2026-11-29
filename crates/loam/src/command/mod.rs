@@ -14,6 +14,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use wasmtime::component::Resource;
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{
     WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
@@ -24,6 +25,7 @@ use wasmtime_wasi::{
 };
 
 use crate::records_host::RecordsBookHost;
+use crate::vfs_host::{VfsHost, VfsWriter, cid, index, vfs, vfs_mut};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,6 +150,9 @@ pub mod plugin_ipc;
 /// else is refused by the registry instead of failing at instantiation.
 pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:records",
+    "soil:vfs",
+    "soil:vfs-mut",
+    "soil:http",
     "soil:time",
     "soil:unibus",
     "soil:mcp",
@@ -772,6 +777,10 @@ pub struct CommandRunner {
     /// Installed Spore exports this runner can link into a command.
     plugins: Option<Arc<crate::command::plugin::PluginRegistry>>,
     records: Option<RecordsBinding>,
+    /// A VFS root for commands that declare soil:vfs or soil:vfs-mut.
+    vfs_root: Option<PathBuf>,
+    /// A bounded `soil:http` capability for commands that declare it.
+    http: Option<Arc<crate::host::HttpCapability>>,
     /// The bus a command may publish on. Linked (possibly as an unavailable
     /// bus) for a command that declares `soil:unibus`, so a missing hub costs
     /// a publish, not the command run.
@@ -792,6 +801,8 @@ impl CommandRunner {
             engine,
             plugins: None,
             records,
+            vfs_root: None,
+            http: None,
             bus,
             streams: None,
             components: Mutex::new(BTreeMap::new()),
@@ -802,6 +813,25 @@ impl CommandRunner {
     pub fn with_streams(mut self, hub: crate::stream::StreamHub) -> Self {
         self.streams = Some(Arc::new(hub));
         self
+    }
+
+    /// Open the declared VFS root for a command that requires soil:vfs.
+    pub fn with_vfs_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.vfs_root = Some(root.into());
+        self
+    }
+
+    /// Link a bounded `soil:http` capability. Origins are the only hosts the
+    /// command may reach; an empty set links the interface but denies every
+    /// request, which is the useful default for provider composition probes.
+    pub fn with_http_origins(mut self, origins: Vec<String>) -> Result<Self> {
+        let policy =
+            crate::http_host::HttpPolicy::new(origins, 1024 * 1024, Duration::from_secs(15))?;
+        self.http = Some(Arc::new(crate::host::HttpCapability::new(
+            policy,
+            Arc::new(crate::http_host::DirectTransport),
+        )));
+        Ok(self)
     }
 
     /// Use a scanned plugin registry when resolving a command's imports.
@@ -862,6 +892,44 @@ impl CommandRunner {
         if records.is_some() {
             crate::records_host::add_to_linker::<Host>(&mut linker)?;
         }
+        let needs_vfs = entry
+            .requires
+            .iter()
+            .any(|cap| cap == "soil:vfs" || cap == "soil:vfs-mut");
+        let vfs = if needs_vfs {
+            let root = self.vfs_root.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("command requires soil:vfs but no --vfs-root was supplied")
+            })?;
+            let host = VfsHost::open(root).context("open VFS for command")?;
+            crate::vfs_host::add_to_linker::<Host>(&mut linker).context("link soil:vfs")?;
+            if entry.requires.iter().any(|cap| cap == "soil:vfs-mut") {
+                crate::vfs_host::add_mutation_to_linker::<Host>(&mut linker)
+                    .context("link soil:vfs-mut")?;
+            }
+            Some(host)
+        } else {
+            None
+        };
+        let http = if entry.requires.iter().any(|cap| cap == "soil:http") {
+            let capability = match self.http.clone() {
+                Some(capability) => capability,
+                None => Arc::new(crate::host::HttpCapability::new(
+                    crate::http_host::HttpPolicy::new(
+                        Vec::new(),
+                        1024 * 1024,
+                        Duration::from_secs(15),
+                    )?,
+                    Arc::new(crate::http_host::DirectTransport),
+                )),
+            };
+            crate::http_host::api::add_to_linker::<Host, wasmtime::component::HasSelf<Host>>(
+                &mut linker,
+                |state| state,
+            )?;
+            Some(capability)
+        } else {
+            None
+        };
         if entry.requires.iter().any(|cap| cap == "soil:time") {
             crate::time::add_to_linker::<Host>(&mut linker)?;
         }
@@ -930,6 +998,8 @@ impl CommandRunner {
                 table: wasmtime::component::ResourceTable::new(),
                 limits: store_limits,
                 records,
+                vfs,
+                http,
                 bus,
                 ipc,
             },
@@ -984,6 +1054,8 @@ struct Host {
     table: wasmtime::component::ResourceTable,
     limits: StoreLimits,
     records: Option<RecordsBookHost>,
+    vfs: Option<VfsHost>,
+    http: Option<Arc<crate::host::HttpCapability>>,
     /// `soil:unibus`, when the command declared it and the caller supplied a
     /// bus. The command publishes through this; the records host never learns
     /// the bus exists, which is what keeps the two capabilities independent.
@@ -996,6 +1068,175 @@ struct Host {
     ipc: Option<Box<dyn crate::command::plugin_ipc::Backend>>,
 }
 
+impl vfs::Host for Host {
+    fn ls(
+        &mut self,
+        parent: String,
+        offset: u64,
+        limit: u32,
+    ) -> std::result::Result<vfs::Page, vfs::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs::Error::Denied)?
+            .ls(parent, offset, limit)
+    }
+    fn stat(&mut self, path: String) -> std::result::Result<vfs::Entry, vfs::Error> {
+        self.vfs.as_mut().ok_or(vfs::Error::Denied)?.stat(path)
+    }
+    fn read(
+        &mut self,
+        path: String,
+        offset: u64,
+        length: u32,
+    ) -> std::result::Result<vfs::Chunk, vfs::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs::Error::Denied)?
+            .read(path, offset, length)
+    }
+}
+
+impl cid::Host for Host {
+    fn find(
+        &mut self,
+        content_id: String,
+        offset: u64,
+        limit: u32,
+    ) -> std::result::Result<cid::Page, cid::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(cid::Error::Denied)?
+            .find(content_id, offset, limit)
+    }
+}
+
+impl index::Host for Host {
+    fn browse(
+        &mut self,
+        parent: String,
+        order: index::Order,
+        offset: u64,
+        limit: u32,
+    ) -> std::result::Result<index::Page, index::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(index::Error::Denied)?
+            .browse(parent, order, offset, limit)
+    }
+    fn search(&mut self, query: index::Query) -> std::result::Result<index::Page, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.search(query)
+    }
+    fn knn(&mut self, query: index::KnnQuery) -> std::result::Result<index::Page, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.knn(query)
+    }
+    fn state(&mut self) -> std::result::Result<index::IndexState, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.state()
+    }
+    fn refresh(&mut self) -> std::result::Result<index::IndexState, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.refresh()
+    }
+}
+
+impl vfs_mut::Host for Host {
+    fn begin_write(
+        &mut self,
+        path: String,
+        media_type: String,
+        expected_size: Option<u64>,
+        expected_version: Option<u64>,
+        mode: Option<u32>,
+    ) -> std::result::Result<Resource<VfsWriter>, vfs_mut::Error> {
+        let writer = self
+            .vfs
+            .as_ref()
+            .ok_or(vfs_mut::Error::Denied)?
+            .begin_writer(path, media_type, expected_size, expected_version, mode)?;
+        self.table
+            .push(writer)
+            .map_err(|_| vfs_mut::Error::OverBudget)
+    }
+    fn write(
+        &mut self,
+        path: String,
+        data: Vec<u8>,
+        media_type: String,
+        expected_version: Option<u64>,
+        mode: Option<u32>,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.vfs.as_mut().ok_or(vfs_mut::Error::Denied)?.write(
+            path,
+            data,
+            media_type,
+            expected_version,
+            mode,
+        )
+    }
+    fn chmod(
+        &mut self,
+        path: String,
+        mode: u32,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs_mut::Error::Denied)?
+            .chmod(path, mode)
+    }
+    fn remove(&mut self, path: String) -> std::result::Result<(), vfs_mut::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs_mut::Error::Denied)?
+            .remove(path)
+    }
+    fn mkdir(&mut self, path: String) -> std::result::Result<(), vfs_mut::Error> {
+        self.vfs.as_mut().ok_or(vfs_mut::Error::Denied)?.mkdir(path)
+    }
+    fn rmdir(&mut self, path: String) -> std::result::Result<(), vfs_mut::Error> {
+        self.vfs.as_mut().ok_or(vfs_mut::Error::Denied)?.rmdir(path)
+    }
+    fn rename(
+        &mut self,
+        source: String,
+        target: String,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs_mut::Error::Denied)?
+            .rename(source, target)
+    }
+}
+
+impl vfs_mut::HostWriter for Host {
+    fn write(
+        &mut self,
+        writer: Resource<VfsWriter>,
+        data: Vec<u8>,
+    ) -> std::result::Result<u64, vfs_mut::Error> {
+        self.table
+            .get_mut(&writer)
+            .map_err(|_| vfs_mut::Error::Invalid)?
+            .write(&data)
+    }
+    fn finish(
+        &mut self,
+        writer: Resource<VfsWriter>,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.table
+            .get_mut(&writer)
+            .map_err(|_| vfs_mut::Error::Invalid)?
+            .finish()
+    }
+    fn abort(&mut self, writer: Resource<VfsWriter>) -> std::result::Result<(), vfs_mut::Error> {
+        self.table
+            .get_mut(&writer)
+            .map_err(|_| vfs_mut::Error::Invalid)?
+            .abort()
+    }
+    fn drop(&mut self, writer: Resource<VfsWriter>) -> std::result::Result<(), wasmtime::Error> {
+        let _ = self.table.delete(writer);
+        Ok(())
+    }
+}
+
 impl crate::command::plugin_ipc::ipc::Host for Host {
     fn request(
         &mut self,
@@ -1003,6 +1244,150 @@ impl crate::command::plugin_ipc::ipc::Host for Host {
         payload: Vec<u8>,
     ) -> Result<Vec<u8>, crate::command::plugin_ipc::ipc::Error> {
         crate::command::plugin_ipc::handle(&mut self.ipc, &method, &payload)
+    }
+}
+
+impl crate::http_host::api::Host for Host {
+    fn fetch(
+        &mut self,
+        request: crate::http_host::api::Request,
+    ) -> std::result::Result<crate::http_host::api::Response, crate::http_host::api::Error> {
+        let Some(capability) = self.http.as_ref() else {
+            return Err(crate::http_host::api::Error::Unsupported);
+        };
+        crate::http_host::fetch(
+            &capability.policy,
+            capability.credentials.as_ref(),
+            capability.transport.as_ref(),
+            request,
+        )
+    }
+
+    fn open(
+        &mut self,
+        request: crate::http_host::api::Request,
+    ) -> std::result::Result<
+        wasmtime::component::Resource<crate::http_host::ResponseStream>,
+        crate::http_host::api::Error,
+    > {
+        let Some(capability) = self.http.as_ref() else {
+            return Err(crate::http_host::api::Error::Unsupported);
+        };
+        let stream = crate::http_host::open_stream(
+            &capability.policy,
+            capability.credentials.as_ref(),
+            capability.transport.as_ref(),
+            crate::http_host::Request {
+                url: request.url,
+                method: match request.method {
+                    crate::http_host::api::Method::Get => crate::http_host::Method::Get,
+                    crate::http_host::api::Method::Head => crate::http_host::Method::Head,
+                    crate::http_host::api::Method::Post => crate::http_host::Method::Post,
+                    crate::http_host::api::Method::Put => crate::http_host::Method::Put,
+                    crate::http_host::api::Method::Patch => crate::http_host::Method::Patch,
+                    crate::http_host::api::Method::Delete => crate::http_host::Method::Delete,
+                },
+                headers: request
+                    .headers
+                    .into_iter()
+                    .map(|header| (header.name, header.value))
+                    .collect(),
+                body: request.body,
+                credential: request.credential,
+                max_bytes: request.max_bytes,
+                timeout_ms: request.timeout_ms,
+            },
+        )
+        .map_err(http_error)?;
+        self.table
+            .push(stream)
+            .map_err(|_| crate::http_host::api::Error::OverBudget)
+    }
+}
+
+impl crate::http_host::api::HostResponseStream for Host {
+    fn status(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> u16 {
+        self.table
+            .get(&stream)
+            .map(crate::http_host::ResponseStream::status)
+            .unwrap_or_default()
+    }
+
+    fn final_url(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> String {
+        self.table
+            .get(&stream)
+            .map(|stream| stream.final_url().to_string())
+            .unwrap_or_default()
+    }
+
+    fn headers(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> Vec<crate::http_host::api::Header> {
+        self.table
+            .get(&stream)
+            .map(|stream| {
+                stream
+                    .headers()
+                    .iter()
+                    .map(|(name, value)| crate::http_host::api::Header {
+                        name: name.clone(),
+                        value: value.clone(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn read(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+        max: u32,
+    ) -> std::result::Result<Option<Vec<u8>>, crate::http_host::api::Error> {
+        self.table
+            .get_mut(&stream)
+            .map_err(|_| crate::http_host::api::Error::Invalid)?
+            .read(max)
+            .map_err(http_error)
+    }
+
+    fn close(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> std::result::Result<(), crate::http_host::api::Error> {
+        self.table
+            .get_mut(&stream)
+            .map_err(|_| crate::http_host::api::Error::Invalid)?
+            .close()
+            .map_err(http_error)
+    }
+
+    fn drop(
+        &mut self,
+        stream: wasmtime::component::Resource<crate::http_host::ResponseStream>,
+    ) -> std::result::Result<(), wasmtime::Error> {
+        let _ = self.table.delete(stream);
+        Ok(())
+    }
+}
+
+fn http_error(error: crate::http_host::Error) -> crate::http_host::api::Error {
+    match error {
+        crate::http_host::Error::Denied => crate::http_host::api::Error::Denied,
+        crate::http_host::Error::Invalid => crate::http_host::api::Error::Invalid,
+        crate::http_host::Error::OverBudget => crate::http_host::api::Error::OverBudget,
+        crate::http_host::Error::Timeout => crate::http_host::api::Error::Timeout,
+        crate::http_host::Error::Unavailable => crate::http_host::api::Error::Unavailable,
+        crate::http_host::Error::Tls => crate::http_host::api::Error::Tls,
+        crate::http_host::Error::Http => crate::http_host::api::Error::Http,
+        crate::http_host::Error::Io => crate::http_host::api::Error::Io,
+        crate::http_host::Error::Unsupported => crate::http_host::api::Error::Unsupported,
     }
 }
 
