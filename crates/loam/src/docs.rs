@@ -21,7 +21,6 @@ use fungos_vfs::{DocFile, NodeRole, Vfs};
 
 use crate::principal_host::{Principal, PrincipalKind, VerifiedOidc};
 
-
 /// Convert the existing verified OIDC projection into the principal this ACL
 /// evaluates. The host must call `OidcVerifier` first; this function never
 /// accepts a token or a claim set.
@@ -160,8 +159,7 @@ impl DocumentEditor {
     pub fn materialize(&mut self) -> Result<String> {
         let text = self.render();
         if let Some(parent) = self.view.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         fs::write(&self.view, &text).with_context(|| format!("writing {}", self.view.display()))?;
         // A new replica has no local base. The first reconcile establishes it
@@ -174,17 +172,22 @@ impl DocumentEditor {
     /// the bytes are read or written.
     pub fn save(&mut self, markdown: &str) -> Result<String> {
         if !self.acl.permits(&self.principal, DocAction::Edit) {
-            bail!("principal {} may not edit this document", self.principal.actor);
+            bail!(
+                "principal {} may not edit this document",
+                self.principal.actor
+            );
         }
         if let Some(parent) = self.view.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
         }
         fs::write(&self.view, markdown)
             .with_context(|| format!("writing {}", self.view.display()))?;
         let report = self.file.reconcile(&mut self.vfs)?;
         if report.deferred > 0 {
-            bail!("document has {} deferred op(s); refusing to claim a clean save", report.deferred);
+            bail!(
+                "document has {} deferred op(s); refusing to claim a clean save",
+                report.deferred
+            );
         }
         Ok(self.render())
     }
@@ -197,7 +200,7 @@ impl DocumentEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::principal_host::{PrincipalKind, StaticPrincipalProvider, PrincipalProvider};
+    use crate::principal_host::{PrincipalKind, PrincipalProvider, StaticPrincipalProvider};
 
     fn principal(actor: &str) -> Principal {
         Principal {
@@ -285,7 +288,9 @@ mod tests {
             Some(&cas),
         )
         .unwrap();
-        let initial = alice.save("# Program notes\n\nAlice starts the page.").unwrap();
+        let initial = alice
+            .save("# Program notes\n\nAlice starts the page.")
+            .unwrap();
         assert!(initial.contains("Alice starts"));
 
         let mut bob = DocumentEditor::open(
@@ -298,7 +303,9 @@ mod tests {
         )
         .unwrap();
         bob.materialize().unwrap();
-        let bob_text = bob.save("# Program notes\n\nAlice starts the page.\n\nBob adds the budget.").unwrap();
+        let bob_text = bob
+            .save("# Program notes\n\nAlice starts the page.\n\nBob adds the budget.")
+            .unwrap();
         assert!(bob_text.contains("Bob adds the budget"));
 
         alice.materialize().unwrap();
