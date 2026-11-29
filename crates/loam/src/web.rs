@@ -387,6 +387,11 @@ fn files_acl_path(desktop_root: &str) -> String {
 }
 
 #[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_acl_path_visible(path: &str, acl_path: &str, is_owner: bool) -> bool {
+    is_owner || path != acl_path
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
 fn files_oidc_enabled() -> bool {
     std::env::var("LOAM_FILES_OIDC")
         .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
@@ -596,6 +601,13 @@ fn vfs_api(
             files_principal_value = Some(principal);
             files_acl_value = Some(acl);
         }
+        let files_acl_path_value = files_acl_path(&desktop_root);
+        let files_is_owner = files_principal_value
+            .as_ref()
+            .zip(files_acl_value.as_ref())
+            .map(|(principal, acl)| principal.actor == acl.owner)
+            .unwrap_or(false);
+        let files_acl_protected = files_oidc_enabled();
         let Some(vfs_path) = scoped_path(&desktop_root, &requested) else {
             return json_response(
                 stream,
@@ -604,6 +616,25 @@ fn vfs_api(
                 origin,
             );
         };
+        if files_acl_protected && vfs_path == files_acl_path_value {
+            if matches!(method, "GET" | "HEAD") {
+                if !files_is_owner {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL audit is owner-only"}),
+                        origin,
+                    );
+                }
+            } else {
+                return json_response(
+                    stream,
+                    403,
+                    &json!({"error": "files ACL is managed by the share endpoint"}),
+                    origin,
+                );
+            }
+        }
         match (method, path) {
             ("POST", "/api/vfs/share") if site.writable => {
                 let (Some(principal), Some(mut acl)) =
@@ -718,12 +749,23 @@ fn vfs_api(
                         origin,
                     );
                 }
-                let (entries, truncated) = match vfs_children(&vfs, &vfs_path, &desktop_root) {
+                let (mut entries, truncated) = match vfs_children(&vfs, &vfs_path, &desktop_root) {
                     Ok(children) => children,
                     Err(error) => {
                         return json_response(stream, 500, &json!({"error": error}), origin);
                     }
                 };
+                if files_acl_protected {
+                    entries.retain(|entry| {
+                        entry
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .map(|path| {
+                                files_acl_path_visible(path, &files_acl_path_value, files_is_owner)
+                            })
+                            .unwrap_or(true)
+                    });
+                }
                 json_response(
                     stream,
                     200,
@@ -826,6 +868,22 @@ fn vfs_api(
                         stream,
                         400,
                         &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                if files_acl_protected && to_path == files_acl_path_value {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL is managed by the share endpoint"}),
+                        origin,
+                    );
+                }
+                if files_acl_protected && from_path == files_acl_path_value {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL audit is owner-only"}),
                         origin,
                     );
                 }
@@ -940,6 +998,14 @@ fn vfs_api(
                         results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "source and target are required"}));
                         continue;
                     }
+                    if files_acl_protected && to_path == files_acl_path_value {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "files ACL is managed by the share endpoint"}));
+                        continue;
+                    }
+                    if files_acl_protected && from_path == files_acl_path_value {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "files ACL audit is owner-only"}));
+                        continue;
+                    }
                     let result = match kind {
                         "move" => vfs_move(&mut vfs, &from_path, &to_path, policy).map(|entry| json!({
                             "ok": true, "kind": kind, "from": from, "to": to,
@@ -1024,6 +1090,16 @@ fn vfs_api(
                         stream,
                         400,
                         &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                if files_acl_protected
+                    && (from_path == files_acl_path_value || to_path == files_acl_path_value)
+                {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL is managed by the share endpoint"}),
                         origin,
                     );
                 }
@@ -1867,6 +1943,15 @@ mod tests {
         assert_eq!(vfs.get("personal/b.txt").unwrap(), b"b");
         assert_eq!(vfs.get("personal/b (1).txt").unwrap(), b"a");
         assert!(vfs.file("personal/a.txt").unwrap().is_none());
+    }
+
+    #[cfg(all(feature = "vfs", feature = "principal"))]
+    #[test]
+    fn files_acl_path_is_owner_only_for_read_visibility() {
+        let acl = "personal/files-acl.json";
+        assert!(!files_acl_path_visible(acl, acl, false));
+        assert!(files_acl_path_visible(acl, acl, true));
+        assert!(files_acl_path_visible("personal/other.txt", acl, false));
     }
 
     #[cfg(all(feature = "vfs", feature = "principal"))]
