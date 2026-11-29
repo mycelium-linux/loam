@@ -18,6 +18,7 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use fungos_vfs::{DocFile, NodeRole, Vfs};
+use serde::{Deserialize, Serialize};
 
 use crate::principal_host::{Principal, PrincipalKind, VerifiedOidc};
 
@@ -44,7 +45,7 @@ pub enum DocAction {
     Manage,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AclFormula {
     owner: String,
     editors: BTreeSet<String>,
@@ -52,6 +53,14 @@ pub struct AclFormula {
 }
 
 impl AclFormula {
+    pub fn from_json(bytes: &[u8]) -> Result<Self> {
+        serde_json::from_slice(bytes).context("document ACL JSON")
+    }
+
+    pub fn to_json(&self) -> Result<Vec<u8>> {
+        serde_json::to_vec_pretty(self).context("document ACL JSON")
+    }
+
     #[must_use]
     pub fn new(owner: impl Into<String>) -> Self {
         Self {

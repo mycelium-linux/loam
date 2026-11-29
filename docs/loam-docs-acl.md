@@ -45,19 +45,18 @@ Tests cover:
 
 ## What is deliberately not wired
 
-There is no `docs.myc` handler yet. Loam's static web server has **no per-request
-principal** and no authenticated browser login. Building a route that trusts an
-unverified `X-User` header would be a new authority seam, not the existing one.
-The next incremental step is:
+The static web listener now has a bounded `/api/docs/<id>` handler:
 
-1. verify `Authorization: Bearer` through the existing
-   `MyceliumCliVerifier` (issuer/audience supplied by host config);
-2. load the document ACL from the VFS (`docs/<id>/acl.json` or a records grant),
-   not from a request header;
-3. add only `/api/docs/<id>` on the internal `docs.myc` surface, with the
-   principal in every read/write decision;
-4. prove two browser sessions with two real FPL SSO identities and a
-   cross-user deny. Until then, this is a tested host library, not a live route.
+- requires `Authorization: Bearer` and verifies it through the existing
+  `MyceliumCliVerifier` (`MYCELIUM_BIN`, `LOAM_OIDC_ISSUER`,
+  `LOAM_OIDC_AUDIENCE`);
+- loads the document ACL from VFS `docs/<id>/acl.json`; there is no request
+  header authority and no default allow;
+- uses `DocumentEditor`/`DocFile` for GET/POST CRDT convergence;
+- keeps the markdown view under `LOAM_DOCS_VIEW_ROOT` per principal.
 
-No `docs.myc` route, frontdoor change, public ingress, or production deployment
-was made.
+This is still **not deployed and not a browser route**: no `docs.myc` frontdoor
+route or static page is installed, and two live FPL SSO browser sessions have not
+been exercised. The next verified step is installing an internal `docs.myc`
+surface with that page and proving two real SSO identities plus cross-user deny.
+The API itself is unit/build-tested only; do not call it a live route.

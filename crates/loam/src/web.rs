@@ -19,6 +19,10 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+#[cfg(all(feature = "vfs", feature = "principal"))]
+use crate::docs::{AclFormula, DocAction, DocumentEditor, principal_from_verified};
+#[cfg(all(feature = "vfs", feature = "principal"))]
+use crate::principal_host::{MyceliumCliVerifier, OidcVerifier};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -214,6 +218,10 @@ fn handle(
         .target
         .split_once('?')
         .unwrap_or((&request.target, ""));
+    #[cfg(all(feature = "vfs", feature = "principal"))]
+    if path == "/api/docs" || path.starts_with("/api/docs/") {
+        return docs_api(&request, path, origin, &mut stream);
+    }
     if path == "/api/spore" || path.starts_with("/api/spore/") {
         if !site.spore_catalog {
             return respond(
@@ -315,6 +323,143 @@ fn spore_api(
     };
     let body = serde_json::to_vec(&value)?;
     respond(stream, status, "application/json", &body, origin)
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn docs_api(
+    request: &Request,
+    path: &str,
+    origin: Option<&str>,
+    stream: &mut TcpStream,
+) -> Result<()> {
+    let id = path.trim_start_matches("/api/docs/").trim_matches('/');
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+        return json_response(
+            stream,
+            400,
+            &json!({"error": "invalid document id"}),
+            origin,
+        );
+    }
+    let token = request
+        .headers
+        .get("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let Some(token) = token else {
+        return json_response(
+            stream,
+            401,
+            &json!({"error": "bearer identity required"}),
+            origin,
+        );
+    };
+    let bin = std::env::var("MYCELIUM_BIN").unwrap_or_else(|_| "mycelium".into());
+    let issuer = std::env::var("LOAM_OIDC_ISSUER").unwrap_or_default();
+    let audience = std::env::var("LOAM_OIDC_AUDIENCE").unwrap_or_default();
+    if issuer.is_empty() || audience.is_empty() {
+        return json_response(
+            stream,
+            503,
+            &json!({"error": "OIDC issuer/audience not configured"}),
+            origin,
+        );
+    }
+    let verifier = MyceliumCliVerifier::new(&bin);
+    let verified = match verifier.verify(token, &issuer, &audience) {
+        Ok(value) => value,
+        Err(error) => {
+            return json_response(
+                stream,
+                403,
+                &json!({"error": format!("identity rejected: {error:?}")}),
+                origin,
+            );
+        }
+    };
+    let principal = principal_from_verified(&verified);
+    let root = workspace_root();
+    let mut acl_vfs = match Vfs::open_with_role(&root, NodeRole::Full) {
+        Ok(vfs) => vfs,
+        Err(error) => {
+            return json_response(stream, 500, &json!({"error": error.to_string()}), origin);
+        }
+    };
+    let acl_path = format!("docs/{id}/acl.json");
+    let acl = match acl_vfs.get(&acl_path) {
+        Ok(bytes) => match AclFormula::from_json(&bytes) {
+            Ok(value) => value,
+            Err(error) => {
+                return json_response(stream, 500, &json!({"error": error.to_string()}), origin);
+            }
+        },
+        Err(_) => return json_response(stream, 403, &json!({"error": "no document ACL"}), origin),
+    };
+    if !acl.permits(&principal, DocAction::Read) {
+        return json_response(
+            stream,
+            403,
+            &json!({"error": "principal may not read this document"}),
+            origin,
+        );
+    }
+    let view_root = std::env::var_os("LOAM_DOCS_VIEW_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("loam-docs"));
+    let view = view_root
+        .join(&principal.actor.replace(['/', '\\'], "_"))
+        .join(format!("{id}.md"));
+    let mut editor = match DocumentEditor::open(&root, principal, id, &view, acl, None) {
+        Ok(value) => value,
+        Err(error) => {
+            return json_response(stream, 403, &json!({"error": error.to_string()}), origin);
+        }
+    };
+    match request.method.as_str() {
+        "GET" => {
+            if editor.materialize().is_err() {
+                return json_response(
+                    stream,
+                    500,
+                    &json!({"error": "could not materialize document"}),
+                    origin,
+                );
+            }
+            json_response(
+                stream,
+                200,
+                &json!({"id": id, "text": editor.render()}),
+                origin,
+            )
+        }
+        "POST" => {
+            let text = match std::str::from_utf8(&request.body) {
+                Ok(value) => value,
+                Err(_) => {
+                    return json_response(
+                        stream,
+                        415,
+                        &json!({"error": "document body must be UTF-8"}),
+                        origin,
+                    );
+                }
+            };
+            match editor.save(text) {
+                Ok(rendered) => {
+                    json_response(stream, 200, &json!({"id": id, "text": rendered}), origin)
+                }
+                Err(error) => {
+                    json_response(stream, 403, &json!({"error": error.to_string()}), origin)
+                }
+            }
+        }
+        _ => json_response(stream, 405, &json!({"error": "method not allowed"}), origin),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
