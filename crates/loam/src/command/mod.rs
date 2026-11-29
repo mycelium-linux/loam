@@ -14,6 +14,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use wasmtime::component::Resource;
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{
     WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
@@ -24,6 +25,7 @@ use wasmtime_wasi::{
 };
 
 use crate::records_host::RecordsBookHost;
+use crate::vfs_host::{VfsHost, VfsWriter, cid, index, vfs, vfs_mut};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,6 +150,8 @@ pub mod plugin_ipc;
 /// else is refused by the registry instead of failing at instantiation.
 pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:records",
+    "soil:vfs",
+    "soil:vfs-mut",
     "soil:time",
     "soil:unibus",
     "soil:mcp",
@@ -772,6 +776,8 @@ pub struct CommandRunner {
     /// Installed Spore exports this runner can link into a command.
     plugins: Option<Arc<crate::command::plugin::PluginRegistry>>,
     records: Option<RecordsBinding>,
+    /// A VFS root for commands that declare soil:vfs or soil:vfs-mut.
+    vfs_root: Option<PathBuf>,
     /// The bus a command may publish on. Linked (possibly as an unavailable
     /// bus) for a command that declares `soil:unibus`, so a missing hub costs
     /// a publish, not the command run.
@@ -792,6 +798,7 @@ impl CommandRunner {
             engine,
             plugins: None,
             records,
+            vfs_root: None,
             bus,
             streams: None,
             components: Mutex::new(BTreeMap::new()),
@@ -801,6 +808,12 @@ impl CommandRunner {
     /// Link `soil:streams` to the host's accepted-session queue.
     pub fn with_streams(mut self, hub: crate::stream::StreamHub) -> Self {
         self.streams = Some(Arc::new(hub));
+        self
+    }
+
+    /// Open the declared VFS root for a command that requires soil:vfs.
+    pub fn with_vfs_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.vfs_root = Some(root.into());
         self
     }
 
@@ -862,6 +875,24 @@ impl CommandRunner {
         if records.is_some() {
             crate::records_host::add_to_linker::<Host>(&mut linker)?;
         }
+        let needs_vfs = entry
+            .requires
+            .iter()
+            .any(|cap| cap == "soil:vfs" || cap == "soil:vfs-mut");
+        let vfs = if needs_vfs {
+            let root = self.vfs_root.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("command requires soil:vfs but no --vfs-root was supplied")
+            })?;
+            let host = VfsHost::open(root).context("open VFS for command")?;
+            crate::vfs_host::add_to_linker::<Host>(&mut linker).context("link soil:vfs")?;
+            if entry.requires.iter().any(|cap| cap == "soil:vfs-mut") {
+                crate::vfs_host::add_mutation_to_linker::<Host>(&mut linker)
+                    .context("link soil:vfs-mut")?;
+            }
+            Some(host)
+        } else {
+            None
+        };
         if entry.requires.iter().any(|cap| cap == "soil:time") {
             crate::time::add_to_linker::<Host>(&mut linker)?;
         }
@@ -930,6 +961,7 @@ impl CommandRunner {
                 table: wasmtime::component::ResourceTable::new(),
                 limits: store_limits,
                 records,
+                vfs,
                 bus,
                 ipc,
             },
@@ -984,6 +1016,7 @@ struct Host {
     table: wasmtime::component::ResourceTable,
     limits: StoreLimits,
     records: Option<RecordsBookHost>,
+    vfs: Option<VfsHost>,
     /// `soil:unibus`, when the command declared it and the caller supplied a
     /// bus. The command publishes through this; the records host never learns
     /// the bus exists, which is what keeps the two capabilities independent.
@@ -994,6 +1027,175 @@ struct Host {
     streams: Option<Arc<crate::stream::StreamHub>>,
     /// `loam:plugin/ipc` backend, when a plugin provider named a sidecar.
     ipc: Option<Box<dyn crate::command::plugin_ipc::Backend>>,
+}
+
+impl vfs::Host for Host {
+    fn ls(
+        &mut self,
+        parent: String,
+        offset: u64,
+        limit: u32,
+    ) -> std::result::Result<vfs::Page, vfs::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs::Error::Denied)?
+            .ls(parent, offset, limit)
+    }
+    fn stat(&mut self, path: String) -> std::result::Result<vfs::Entry, vfs::Error> {
+        self.vfs.as_mut().ok_or(vfs::Error::Denied)?.stat(path)
+    }
+    fn read(
+        &mut self,
+        path: String,
+        offset: u64,
+        length: u32,
+    ) -> std::result::Result<vfs::Chunk, vfs::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs::Error::Denied)?
+            .read(path, offset, length)
+    }
+}
+
+impl cid::Host for Host {
+    fn find(
+        &mut self,
+        content_id: String,
+        offset: u64,
+        limit: u32,
+    ) -> std::result::Result<cid::Page, cid::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(cid::Error::Denied)?
+            .find(content_id, offset, limit)
+    }
+}
+
+impl index::Host for Host {
+    fn browse(
+        &mut self,
+        parent: String,
+        order: index::Order,
+        offset: u64,
+        limit: u32,
+    ) -> std::result::Result<index::Page, index::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(index::Error::Denied)?
+            .browse(parent, order, offset, limit)
+    }
+    fn search(&mut self, query: index::Query) -> std::result::Result<index::Page, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.search(query)
+    }
+    fn knn(&mut self, query: index::KnnQuery) -> std::result::Result<index::Page, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.knn(query)
+    }
+    fn state(&mut self) -> std::result::Result<index::IndexState, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.state()
+    }
+    fn refresh(&mut self) -> std::result::Result<index::IndexState, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.refresh()
+    }
+}
+
+impl vfs_mut::Host for Host {
+    fn begin_write(
+        &mut self,
+        path: String,
+        media_type: String,
+        expected_size: Option<u64>,
+        expected_version: Option<u64>,
+        mode: Option<u32>,
+    ) -> std::result::Result<Resource<VfsWriter>, vfs_mut::Error> {
+        let writer = self
+            .vfs
+            .as_ref()
+            .ok_or(vfs_mut::Error::Denied)?
+            .begin_writer(path, media_type, expected_size, expected_version, mode)?;
+        self.table
+            .push(writer)
+            .map_err(|_| vfs_mut::Error::OverBudget)
+    }
+    fn write(
+        &mut self,
+        path: String,
+        data: Vec<u8>,
+        media_type: String,
+        expected_version: Option<u64>,
+        mode: Option<u32>,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.vfs.as_mut().ok_or(vfs_mut::Error::Denied)?.write(
+            path,
+            data,
+            media_type,
+            expected_version,
+            mode,
+        )
+    }
+    fn chmod(
+        &mut self,
+        path: String,
+        mode: u32,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs_mut::Error::Denied)?
+            .chmod(path, mode)
+    }
+    fn remove(&mut self, path: String) -> std::result::Result<(), vfs_mut::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs_mut::Error::Denied)?
+            .remove(path)
+    }
+    fn mkdir(&mut self, path: String) -> std::result::Result<(), vfs_mut::Error> {
+        self.vfs.as_mut().ok_or(vfs_mut::Error::Denied)?.mkdir(path)
+    }
+    fn rmdir(&mut self, path: String) -> std::result::Result<(), vfs_mut::Error> {
+        self.vfs.as_mut().ok_or(vfs_mut::Error::Denied)?.rmdir(path)
+    }
+    fn rename(
+        &mut self,
+        source: String,
+        target: String,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(vfs_mut::Error::Denied)?
+            .rename(source, target)
+    }
+}
+
+impl vfs_mut::HostWriter for Host {
+    fn write(
+        &mut self,
+        writer: Resource<VfsWriter>,
+        data: Vec<u8>,
+    ) -> std::result::Result<u64, vfs_mut::Error> {
+        self.table
+            .get_mut(&writer)
+            .map_err(|_| vfs_mut::Error::Invalid)?
+            .write(&data)
+    }
+    fn finish(
+        &mut self,
+        writer: Resource<VfsWriter>,
+    ) -> std::result::Result<vfs_mut::WriteResult, vfs_mut::Error> {
+        self.table
+            .get_mut(&writer)
+            .map_err(|_| vfs_mut::Error::Invalid)?
+            .finish()
+    }
+    fn abort(&mut self, writer: Resource<VfsWriter>) -> std::result::Result<(), vfs_mut::Error> {
+        self.table
+            .get_mut(&writer)
+            .map_err(|_| vfs_mut::Error::Invalid)?
+            .abort()
+    }
+    fn drop(&mut self, writer: Resource<VfsWriter>) -> std::result::Result<(), wasmtime::Error> {
+        let _ = self.table.delete(writer);
+        Ok(())
+    }
 }
 
 impl crate::command::plugin_ipc::ipc::Host for Host {

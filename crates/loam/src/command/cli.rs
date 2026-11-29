@@ -62,6 +62,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     // exactly what a shell sees: hand-installed commands, then installed Spores.
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut records_root = None;
+    let mut vfs_root = None;
     let mut book = None;
     let mut collection = None;
     let mut unibus_config: Option<PathBuf> = None;
@@ -112,6 +113,10 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
                 records_root = Some(PathBuf::from(
                     args.get(i + 1).context("--records-root DIR")?,
                 ));
+                i += 2;
+            }
+            "--vfs-root" => {
+                vfs_root = Some(PathBuf::from(args.get(i + 1).context("--vfs-root DIR")?));
                 i += 2;
             }
             "--book" => {
@@ -249,19 +254,21 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
         None => None,
     };
     let plugins = crate::command::plugin::PluginRegistry::scan_roots(&roots)?;
-    let output = CommandRunner::new(records, bus)?
-        .with_plugins(plugins)
-        .run(
-            &entry,
-            &RunRequest {
-                args: args[i + 1..].to_vec(),
-                stdin,
-                // Commands do not inherit the host environment; `--env` is the only
-                // way a variable reaches one.
-                env,
-                cwd: None,
-            },
-        )?;
+    let mut runner = CommandRunner::new(records, bus)?.with_plugins(plugins);
+    if let Some(root) = vfs_root {
+        runner = runner.with_vfs_root(root);
+    }
+    let output = runner.run(
+        &entry,
+        &RunRequest {
+            args: args[i + 1..].to_vec(),
+            stdin,
+            // Commands do not inherit the host environment; `--env` is the only
+            // way a variable reaches one.
+            env,
+            cwd: None,
+        },
+    )?;
     std::io::stdout().write_all(&output.stdout)?;
     std::io::stderr().write_all(&output.stderr)?;
     if output.code != 0 {
