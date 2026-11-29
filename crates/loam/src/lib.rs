@@ -50,6 +50,8 @@ mod clock;
 #[cfg(feature = "wasi")]
 pub mod codec_host;
 pub mod command;
+#[cfg(all(feature = "vfs", feature = "principal"))]
+pub mod docs;
 #[cfg(feature = "wasi")]
 mod command_service;
 #[cfg(feature = "wasi")]
