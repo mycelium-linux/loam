@@ -22,6 +22,10 @@ path = "src/bin/loam-mcp.rs"
 name = "loamd"
 path = "src/bin/loamd.rs"
 required-features = ["wasi"]
+[[bin]]
+name = "loam-solidcraft"
+path = "src/bin/loam-solidcraft.rs"
+required-features = ["vfs"]
 
 [features]
 # Everything a host can be, which is what the `soil` front door links.
