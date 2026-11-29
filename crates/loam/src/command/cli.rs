@@ -120,8 +120,12 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
                 vfs_root = Some(PathBuf::from(args.get(i + 1).context("--vfs-root DIR")?));
                 i += 2;
             }
-            "--http-origin" => {
-                http_origins.push(args.get(i + 1).context("--http-origin URL")?.clone());
+            // `--http-allow` is the spelling the installed MCP connector
+            // already emits. Keep it as an alias while new callers move to
+            // `--http-origin`; both append to the same bounded allowlist.
+            "--http-origin" | "--http-allow" => {
+                let origin = args.get(i + 1).context("--http-origin URL")?.clone();
+                http_origins.push(origin);
                 i += 2;
             }
             "--book" => {

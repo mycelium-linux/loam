@@ -844,7 +844,7 @@ fn mutation_error(error: VfsError) -> vfs_mut_api::Error {
 
 pub fn add_mutation_to_linker<T>(linker: &mut Linker<T>) -> anyhow::Result<()>
 where
-    T: vfs_mut_api::Host + 'static,
+    T: vfs_mut_api::Host + vfs_mut_api::HostWriter + 'static,
 {
     vfs_mut_api::add_to_linker::<T, HasSelf<T>>(linker, |state| state)?;
     Ok(())
