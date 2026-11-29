@@ -412,7 +412,7 @@ fn docs_api(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("loam-docs"));
     let view = view_root
-        .join(&principal.actor.replace(['/', '\\'], "_"))
+        .join(principal.actor.replace(['/', '\\'], "_"))
         .join(format!("{id}.md"));
     let mut editor = match DocumentEditor::open(&root, principal, id, &view, acl, None) {
         Ok(value) => value,
