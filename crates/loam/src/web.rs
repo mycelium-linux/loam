@@ -252,7 +252,13 @@ fn handle(
 
     let mut relative = path.trim_start_matches('/');
     if relative.is_empty() {
-        relative = "index.html";
+        // The surface entry is the page at `/`; a package may name a file other
+        // than index.html. Assets still resolve from the entry's directory.
+        relative = site
+            .entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("index.html");
     }
     if relative.split('/').any(|part| part == ".." || part == ".") {
         return respond(&mut stream, 400, "text/plain", b"invalid path", origin);
@@ -385,9 +391,24 @@ fn vfs_api(
         let desktop = desktop_id(query, web);
         let desktop_root = match (desktop.is_empty(), web.vfs_root.is_empty()) {
             (true, _) => web.vfs_root.clone(),
-            (false, true) => desktop,
+            (false, true) => desktop.clone(),
             (false, false) => format!("{desktop}/{}", web.vfs_root),
         };
+        if desktop.is_empty() && web.vfs_root.is_empty() {
+            return json_response(
+                stream,
+                400,
+                &json!({"error": "desktop is required for a workspace-root surface"}),
+                origin,
+            );
+        }
+        if web.vfs_root.is_empty()
+            && !configured_desktops()
+                .iter()
+                .any(|item| item["id"].as_str() == Some(desktop.as_str()))
+        {
+            return json_response(stream, 400, &json!({"error": "unknown desktop"}), origin);
+        }
         let Some(vfs_path) = scoped_path(&desktop_root, &requested) else {
             return json_response(
                 stream,
@@ -398,42 +419,30 @@ fn vfs_api(
         };
         match (method, path) {
             ("GET", "/api/vfs/list") => {
-                let entries = match vfs.list(&vfs_path) {
-                    Ok(entries) => entries,
+                if !vfs_path.is_empty() && !vfs.is_directory(&vfs_path).unwrap_or(false) {
+                    return json_response(
+                        stream,
+                        404,
+                        &json!({"error": "not a directory"}),
+                        origin,
+                    );
+                }
+                let (entries, truncated) = match vfs_children(&vfs, &vfs_path, &desktop_root) {
+                    Ok(children) => children,
                     Err(error) => {
-                        return json_response(
-                            stream,
-                            500,
-                            &json!({"error": error.to_string()}),
-                            origin,
-                        );
+                        return json_response(stream, 500, &json!({"error": error}), origin);
                     }
                 };
-                let entries = entries
-                    .into_iter()
-                    .take(5000)
-                    .map(|entry| {
-                        let relative = entry
-                            .path
-                            .strip_prefix(&format!("{}/", desktop_root.trim_end_matches('/')))
-                            .unwrap_or(&entry.path)
-                            .trim_start_matches('/')
-                            .to_owned();
-                        json!({
-                            "path": entry.path,
-                            "relative": relative,
-                            "name": entry.path.rsplit('/').next().unwrap_or(&entry.path),
-                            "size": entry.size,
-                            "media_type": entry.media_type,
-                            "version": entry.version,
-                            "updated_at_ms": entry.updated_at_ms,
-                        })
-                    })
-                    .collect::<Vec<_>>();
                 json_response(
                     stream,
                     200,
-                    &json!({"root": web.vfs_root, "path": requested, "entries": entries}),
+                    &json!({
+                        "root": web.vfs_root,
+                        "desktop": desktop,
+                        "path": requested,
+                        "entries": entries,
+                        "truncated": truncated,
+                    }),
                     origin,
                 )
             }
@@ -476,6 +485,269 @@ fn vfs_api(
                     json_response(stream, 404, &json!({"error": error.to_string()}), origin)
                 }
             },
+            ("POST" | "PUT", "/api/vfs/mkdir") if site.writable => {
+                if vfs_path.is_empty() || vfs_path == desktop_root {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "a folder path is required"}),
+                        origin,
+                    );
+                }
+                match vfs.mkdir(&vfs_path) {
+                    Ok(()) => json_response(
+                        stream,
+                        200,
+                        &json!({"created": vfs_path, "relative": relative_name(&vfs_path, &desktop_root)}),
+                        origin,
+                    ),
+                    Err(error) => {
+                        json_response(stream, 409, &json!({"error": error.to_string()}), origin)
+                    }
+                }
+            }
+            ("POST", "/api/vfs/copy") if site.writable => {
+                let from = query_value(query, "from").unwrap_or_default();
+                let to = query_value(query, "to").unwrap_or_default();
+                let policy = query_value(query, "policy").unwrap_or_else(|| "fail".to_owned());
+                let Some(from_path) = scoped_path(&desktop_root, &from) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "source escapes the web vfs root"}),
+                        origin,
+                    );
+                };
+                let Some(to_path) = scoped_path(&desktop_root, &to) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "target escapes the web vfs root"}),
+                        origin,
+                    );
+                };
+                if from_path.is_empty()
+                    || to_path.is_empty()
+                    || from_path == desktop_root
+                    || to_path == desktop_root
+                {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                match vfs_copy(&mut vfs, &from_path, &to_path, &policy) {
+                    Ok(entry) => json_response(
+                        stream,
+                        200,
+                        &json!({
+                            "path": entry.path,
+                            "relative": relative_name(&entry.path, &desktop_root),
+                            "version": entry.version,
+                            "content_id": entry.content_id.to_string(),
+                        }),
+                        origin,
+                    ),
+                    Err(error) => json_response(stream, 409, &json!({"error": error}), origin),
+                }
+            }
+            ("POST", "/api/vfs/batch") if site.writable => {
+                let body: Value = match serde_json::from_slice(&request.body) {
+                    Ok(body) => body,
+                    Err(error) => {
+                        return json_response(
+                            stream,
+                            400,
+                            &json!({"error": format!("invalid batch body: {error}")}),
+                            origin,
+                        );
+                    }
+                };
+                let Some(id) = body.get("id").and_then(Value::as_str) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "batch id is required"}),
+                        origin,
+                    );
+                };
+                if id.is_empty()
+                    || id.len() > 80
+                    || !id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "batch id must be a bounded slug"}),
+                        origin,
+                    );
+                }
+                let receipt_name = format!(".files-audit/{id}.json");
+                let Some(receipt_path) = scoped_path(&desktop_root, &receipt_name) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "invalid batch id"}),
+                        origin,
+                    );
+                };
+                if let Some(existing) = vfs
+                    .file(&receipt_path)
+                    .map_err(|error| error.to_string())
+                    .ok()
+                    .flatten()
+                    && let Ok(bytes) = vfs.get(&existing.path)
+                    && let Ok(receipt) = serde_json::from_slice::<Value>(&bytes)
+                {
+                    return json_response(
+                        stream,
+                        200,
+                        &json!({"replayed": true, "receipt": receipt}),
+                        origin,
+                    );
+                }
+                let Some(operations) = body.get("operations").and_then(Value::as_array) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "operations are required"}),
+                        origin,
+                    );
+                };
+                if operations.is_empty() || operations.len() > 500 {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "batch needs 1..500 operations"}),
+                        origin,
+                    );
+                }
+                let policy = body.get("policy").and_then(Value::as_str).unwrap_or("fail");
+                let mut results = Vec::with_capacity(operations.len());
+                for operation in operations {
+                    let kind = operation.get("kind").and_then(Value::as_str).unwrap_or("");
+                    let from = operation.get("from").and_then(Value::as_str).unwrap_or("");
+                    let to = operation.get("to").and_then(Value::as_str).unwrap_or("");
+                    let Some(from_path) = scoped_path(&desktop_root, from) else {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "source escapes the web vfs root"}));
+                        continue;
+                    };
+                    let Some(to_path) = scoped_path(&desktop_root, to) else {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "target escapes the web vfs root"}));
+                        continue;
+                    };
+                    if to_path == desktop_root
+                        || (kind != "mkdir"
+                            && (from_path == desktop_root
+                                || from_path.is_empty()
+                                || to_path.is_empty()))
+                    {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "source and target are required"}));
+                        continue;
+                    }
+                    let result = match kind {
+                        "move" => vfs_move(&mut vfs, &from_path, &to_path, policy).map(|entry| json!({
+                            "ok": true, "kind": kind, "from": from, "to": to,
+                            "path": entry.path, "relative": relative_name(&entry.path, &desktop_root), "version": entry.version,
+                        })),
+                        "copy" => vfs_copy(&mut vfs, &from_path, &to_path, policy).map(|entry| json!({
+                            "ok": true, "kind": kind, "from": from, "to": to,
+                            "path": entry.path, "relative": relative_name(&entry.path, &desktop_root), "version": entry.version,
+                            "content_id": entry.content_id.to_string(),
+                        })),
+                        "mkdir" => {
+                            if vfs.is_directory(&to_path).unwrap_or(false) {
+                                Ok(json!({
+                                    "ok": true, "kind": kind, "to": to, "path": to_path,
+                                    "relative": relative_name(&to_path, &desktop_root), "status": "exists",
+                                }))
+                            } else {
+                                vfs.mkdir(&to_path).map(|_| json!({
+                                    "ok": true, "kind": kind, "to": to, "path": to_path,
+                                    "relative": relative_name(&to_path, &desktop_root),
+                                })).map_err(|error| error.to_string())
+                            }
+                        }
+                        _ => Err(format!("unknown operation kind {kind:?}")),
+                    };
+                    results.push(match result {
+                        Ok(value) => value,
+                        Err(error) => json!({"ok": false, "kind": kind, "from": from, "to": to, "error": error}),
+                    });
+                }
+                let receipt = json!({
+                    "schema": "fungos.files.audit.v1",
+                    "id": id,
+                    "desktop": desktop,
+                    "at_ms": now_ms(),
+                    "policy": policy,
+                    "operations": operations,
+                    "results": results,
+                });
+                let bytes = serde_json::to_vec_pretty(&receipt).map_err(anyhow::Error::msg)?;
+                if let Err(error) = vfs.put(&receipt_path, &bytes, "application/json", Expect::Any)
+                {
+                    return json_response(
+                        stream,
+                        500,
+                        &json!({"error": format!("audit receipt not written: {error}")}),
+                        origin,
+                    );
+                }
+                json_response(
+                    stream,
+                    200,
+                    &json!({"replayed": false, "receipt": receipt}),
+                    origin,
+                )
+            }
+            ("POST", "/api/vfs/rename") if site.writable => {
+                let from = query_value(query, "from").unwrap_or_default();
+                let to = query_value(query, "to").unwrap_or_default();
+                let Some(from_path) = scoped_path(&desktop_root, &from) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "source escapes the web vfs root"}),
+                        origin,
+                    );
+                };
+                let Some(to_path) = scoped_path(&desktop_root, &to) else {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "target escapes the web vfs root"}),
+                        origin,
+                    );
+                };
+                if from_path.is_empty()
+                    || to_path.is_empty()
+                    || from_path == desktop_root
+                    || to_path == desktop_root
+                {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                match vfs.rename(&from_path, &to_path) {
+                    Ok(entry) => json_response(
+                        stream,
+                        200,
+                        &json!({"path": entry.path, "relative": relative_name(&entry.path, &desktop_root), "version": entry.version}),
+                        origin,
+                    ),
+                    Err(error) => {
+                        json_response(stream, 409, &json!({"error": error.to_string()}), origin)
+                    }
+                }
+            }
             ("PUT", "/api/vfs/write") if site.writable => {
                 let expected = query_value(query, "expected_version")
                     .and_then(|value| value.parse().ok())
@@ -512,6 +784,216 @@ fn vfs_api(
             _ => json_response(stream, 404, &json!({"error": "unknown vfs api"}), origin),
         }
     }
+}
+
+#[cfg(feature = "vfs")]
+fn relative_name(path: &str, scope: &str) -> String {
+    path.strip_prefix(&format!("{}/", scope.trim_end_matches('/')))
+        .unwrap_or(path)
+        .trim_start_matches('/')
+        .to_owned()
+}
+
+#[cfg(feature = "vfs")]
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or_default()
+}
+
+#[cfg(feature = "vfs")]
+fn keep_both_name(path: &str, attempt: u32) -> String {
+    let (stem, extension) = match path.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+            (stem, format!(".{extension}"))
+        }
+        _ => (path, String::new()),
+    };
+    format!("{stem} ({attempt}){extension}")
+}
+
+/// Resolve a destination under one explicit conflict policy. Replace is
+/// deliberately absent: a browser action may not silently overwrite.
+#[cfg(feature = "vfs")]
+fn vfs_destination(vfs: &Vfs, target: &str, policy: &str) -> Result<String, String> {
+    let occupied = vfs
+        .file(target)
+        .map_err(|error| error.to_string())?
+        .is_some()
+        || vfs.is_directory(target).unwrap_or(false);
+    if !occupied {
+        return Ok(target.to_owned());
+    }
+    match policy {
+        "keep-both" => {
+            for attempt in 1..=999 {
+                let candidate = keep_both_name(target, attempt);
+                let occupied = vfs
+                    .file(&candidate)
+                    .map_err(|error| error.to_string())?
+                    .is_some()
+                    || vfs.is_directory(&candidate).unwrap_or(false);
+                if !occupied {
+                    return Ok(candidate);
+                }
+            }
+            Err("could not find a keep-both name".to_owned())
+        }
+        "replace" => Err("replace is not enabled; choose fail or keep-both".to_owned()),
+        _ => Err("target already exists".to_owned()),
+    }
+}
+
+#[cfg(feature = "vfs")]
+fn vfs_copy(
+    vfs: &mut Vfs,
+    from: &str,
+    to: &str,
+    policy: &str,
+) -> Result<fungos_vfs::FileEntry, String> {
+    if vfs.is_directory(from).unwrap_or(false) {
+        return Err("folder copy is not supported by this slice".to_owned());
+    }
+    let bytes = vfs.get(from).map_err(|error| error.to_string())?;
+    let entry = vfs
+        .file(from)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("source not found: {from}"))?;
+    let target = vfs_destination(vfs, to, policy)?;
+    vfs.put(&target, &bytes, &entry.media_type, Expect::Any)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(feature = "vfs")]
+fn vfs_move(
+    vfs: &mut Vfs,
+    from: &str,
+    to: &str,
+    policy: &str,
+) -> Result<fungos_vfs::FileEntry, String> {
+    if vfs.is_directory(from).unwrap_or(false) {
+        return Err("folder move is not supported by this slice".to_owned());
+    }
+    let target = vfs_destination(vfs, to, policy)?;
+    vfs.rename(from, &target).map_err(|error| error.to_string())
+}
+
+/// Collapse a VFS subtree into the immediate children a file browser needs.
+///
+/// `fungos_vfs::Vfs::list` is a prefix query: it returns every descendant, not
+/// one directory's children. The host keeps the namespace as the only store and
+/// derives the browser view here; it does not create a second index.
+#[cfg(feature = "vfs")]
+fn vfs_children(
+    vfs: &Vfs,
+    prefix: &str,
+    desktop_root: &str,
+) -> std::result::Result<(Vec<Value>, bool), String> {
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Child {
+        directory: bool,
+        size: u64,
+        items: u64,
+        file: Option<fungos_vfs::FileEntry>,
+        updated_at_ms: i64,
+    }
+
+    let prefix_with = format!("{}/", prefix.trim_end_matches('/'));
+    let relative_part = |path: &str| -> Option<String> {
+        let relative = path
+            .strip_prefix(&prefix_with)
+            .or_else(|| (path == prefix).then_some(""))?
+            .trim_start_matches('/');
+        if relative.is_empty() {
+            None
+        } else {
+            Some(relative.to_owned())
+        }
+    };
+
+    let mut children: BTreeMap<String, Child> = BTreeMap::new();
+    for entry in vfs.list(prefix).map_err(|error| error.to_string())? {
+        let Some(relative) = relative_part(&entry.path) else {
+            continue;
+        };
+        let Some((head, rest)) = relative.split_once('/') else {
+            let child = children.entry(relative.clone()).or_default();
+            child.size = entry.size;
+            child.items = 1;
+            child.updated_at_ms = entry.updated_at_ms;
+            child.file = Some(entry);
+            continue;
+        };
+        if rest.is_empty() {
+            continue;
+        }
+        let child = children.entry(head.to_owned()).or_default();
+        child.directory = true;
+        child.size = child.size.saturating_add(entry.size);
+        child.items = child.items.saturating_add(1);
+        child.updated_at_ms = child.updated_at_ms.max(entry.updated_at_ms);
+    }
+    for directory in vfs.directories(prefix).map_err(|error| error.to_string())? {
+        let Some(relative) = relative_part(&directory) else {
+            continue;
+        };
+        let head = relative.split('/').next().unwrap_or_default();
+        if head.is_empty() {
+            continue;
+        }
+        children.entry(head.to_owned()).or_default().directory = true;
+    }
+
+    let truncated = children.len() > 5000;
+    let mut entries = Vec::with_capacity(children.len().min(5000));
+    for (name, child) in children.into_iter().take(5000) {
+        let path = if prefix.trim_end_matches('/').is_empty() {
+            name.clone()
+        } else {
+            format!("{}/{}", prefix.trim_end_matches('/'), name)
+        };
+        let relative = relative_name(&path, desktop_root);
+        let Some(file) = child.file else {
+            entries.push(json!({
+                "path": path,
+                "relative": relative,
+                "name": name,
+                "kind": "directory",
+                "items": child.items,
+                "size": child.size,
+                "media_type": "inode/directory",
+                "updated_at_ms": child.updated_at_ms,
+                "version": null,
+            }));
+            continue;
+        };
+        entries.push(json!({
+            "path": file.path,
+            "relative": relative,
+            "name": name,
+            "kind": "file",
+            "items": 1,
+            "size": file.size,
+            "media_type": file.media_type,
+            "version": file.version,
+            "updated_at_ms": file.updated_at_ms,
+        }));
+    }
+    entries.sort_by(|left, right| {
+        let left_dir = left["kind"] == "directory";
+        let right_dir = right["kind"] == "directory";
+        right_dir.cmp(&left_dir).then_with(|| {
+            left["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .cmp(&right["name"].as_str().unwrap_or_default().to_lowercase())
+        })
+    });
+    Ok((entries, truncated))
 }
 
 #[cfg(feature = "vfs")]
@@ -988,6 +1470,112 @@ mod tests {
                 .expect("discover")
                 .is_empty()
         );
+    }
+
+    #[cfg(feature = "vfs")]
+    #[test]
+    fn vfs_children_are_immediate_and_include_empty_directories() {
+        let temp = tempfile::tempdir().expect("temp");
+        let mut vfs = Vfs::open_with_role(temp.path(), NodeRole::Full).expect("vfs");
+        vfs.put(
+            "personal/Documents/Invoices/one.pdf",
+            b"invoice",
+            "application/pdf",
+            Expect::Any,
+        )
+        .expect("nested file");
+        vfs.put(
+            "personal/Documents/notes.md",
+            b"notes",
+            "text/markdown",
+            Expect::Any,
+        )
+        .expect("file");
+        vfs.put(
+            "personal/Projects/hello.txt",
+            b"hello",
+            "text/plain",
+            Expect::Any,
+        )
+        .expect("file");
+        vfs.mkdir("personal/EmptyFolder").expect("empty folder");
+
+        let (children, truncated) = vfs_children(&vfs, "personal", "personal").expect("children");
+        assert!(!truncated);
+        let names = children
+            .iter()
+            .map(|child| child["name"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Documents", "EmptyFolder", "Projects"]);
+        assert!(children.iter().all(|child| child["kind"] == "directory"));
+        let documents = children
+            .iter()
+            .find(|child| child["name"] == "Documents")
+            .unwrap();
+        assert_eq!(documents["items"], 2);
+        assert_eq!(documents["size"], 12);
+        assert_eq!(documents["relative"], "Documents");
+
+        let (documents, _) =
+            vfs_children(&vfs, "personal/Documents", "personal").expect("documents");
+        assert_eq!(documents[0]["name"], "Invoices");
+        assert_eq!(documents[0]["kind"], "directory");
+        assert_eq!(documents[1]["name"], "notes.md");
+        assert_eq!(documents[1]["kind"], "file");
+        assert_eq!(documents[1]["relative"], "Documents/notes.md");
+    }
+
+    #[cfg(feature = "vfs")]
+    #[test]
+    fn copy_keeps_content_identity_and_never_overwrites() {
+        let temp = tempfile::tempdir().expect("temp");
+        let mut vfs = Vfs::open_with(temp.path(), NodeRole::Full, Some(&temp.path().join(".cas")))
+            .expect("vfs");
+        let source = vfs
+            .put(
+                "personal/notes.md",
+                b"same bytes",
+                "text/markdown",
+                Expect::Any,
+            )
+            .expect("source");
+        let copy =
+            vfs_copy(&mut vfs, "personal/notes.md", "personal/copy.md", "fail").expect("copy");
+        assert_eq!(copy.content_id, source.content_id);
+        assert_eq!(vfs.get("personal/copy.md").unwrap(), b"same bytes");
+
+        let refused = vfs_copy(&mut vfs, "personal/notes.md", "personal/copy.md", "fail")
+            .expect_err("an existing target is not overwritten");
+        assert!(refused.contains("already exists"), "{refused}");
+        assert_eq!(vfs.get("personal/copy.md").unwrap(), b"same bytes");
+
+        let both = vfs_copy(
+            &mut vfs,
+            "personal/notes.md",
+            "personal/copy.md",
+            "keep-both",
+        )
+        .expect("keep both");
+        assert_eq!(both.path, "personal/copy (1).md");
+        assert_eq!(both.content_id, source.content_id);
+    }
+
+    #[cfg(feature = "vfs")]
+    #[test]
+    fn move_keep_both_renames_without_clobbering() {
+        let temp = tempfile::tempdir().expect("temp");
+        let mut vfs = Vfs::open_with(temp.path(), NodeRole::Full, Some(&temp.path().join(".cas")))
+            .expect("vfs");
+        vfs.put("personal/a.txt", b"a", "text/plain", Expect::Any)
+            .expect("a");
+        vfs.put("personal/b.txt", b"b", "text/plain", Expect::Any)
+            .expect("b");
+        let moved =
+            vfs_move(&mut vfs, "personal/a.txt", "personal/b.txt", "keep-both").expect("move");
+        assert_eq!(moved.path, "personal/b (1).txt");
+        assert_eq!(vfs.get("personal/b.txt").unwrap(), b"b");
+        assert_eq!(vfs.get("personal/b (1).txt").unwrap(), b"a");
+        assert!(vfs.file("personal/a.txt").unwrap().is_none());
     }
 
     #[cfg(feature = "vfs")]
