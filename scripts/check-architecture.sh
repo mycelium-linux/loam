@@ -20,7 +20,7 @@ allowed = {
     "soil-inference-host",
     "soil-scrub",
 }
-allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd"}
+allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-solidcraft"}
 forbidden = (
     "soil-lang", "soil-abi", "soil-ui", "soil-layout", "soil-scene",
     "soil-canvas", "soil-terminal", "soil-marbles", "soil-crm",
