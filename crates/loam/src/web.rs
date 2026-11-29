@@ -640,9 +640,11 @@ fn vfs_api(
                         results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "target escapes the web vfs root"}));
                         continue;
                     };
-                    if from_path == desktop_root
-                        || to_path == desktop_root
-                        || (kind != "mkdir" && (from_path.is_empty() || to_path.is_empty()))
+                    if to_path == desktop_root
+                        || (kind != "mkdir"
+                            && (from_path == desktop_root
+                                || from_path.is_empty()
+                                || to_path.is_empty()))
                     {
                         results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "source and target are required"}));
                         continue;
