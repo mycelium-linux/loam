@@ -72,6 +72,8 @@ pub mod image;
 pub mod inference;
 pub mod install;
 pub mod instance;
+#[cfg(all(unix, feature = "wasi"))]
+pub mod lease_publication;
 #[cfg(feature = "principal")]
 pub mod local_identity;
 #[cfg(feature = "wasi")]
