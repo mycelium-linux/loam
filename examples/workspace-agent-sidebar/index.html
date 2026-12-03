@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workspace Agent — fixture prototype</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><span class="mark">S</span><span><strong>Workspace</strong><small>Soil dev spore</small></span></div>
+    <nav><button class="nav active">Notes</button><button class="nav">Projects</button><button class="nav">Agent</button></nav>
+    <div class="rail-foot"><span class="live-dot"></span>Fixture session</div>
+  </aside>
+  <main class="workspace">
+    <header class="topbar"><div><p class="eyebrow">Disposable first-party Soil dev Spore</p><h1 id="note-title" data-node="title" tabindex="0">Welcome</h1></div><span class="badge bad">Fixture adapter</span></header>
+    <section class="note-card" aria-label="Dev Spore note">
+      <div class="note-meta"><span id="instance-label">dev-spore-notes · rev 1</span><span>notes/welcome.md</span></div>
+      <textarea id="note-body" data-node="body" aria-label="Note body" spellcheck="false"></textarea>
+      <p class="hint">Select the title or body, then use the sidebar. The fixture adapter edits this note in memory only.</p>
+    </section>
+  </main>
+  <aside class="agent" aria-label="Workspace agent sidebar">
+    <header class="agent-head"><div><p class="eyebrow">Workspace agent</p><h2>Edit with context</h2></div><span class="badge warn" id="connection">Fixture · offline</span></header>
+    <section class="card context">
+      <div class="card-head"><h3>Captured context</h3><button class="text" id="capture" type="button">Capture</button></div>
+      <dl>
+        <dt>Target</dt><dd><select id="target"><option value="native-soil">Native Soil Spore</option><option value="owned-web">First-party web app</option><option value="third-party">Third-party site</option></select></dd>
+        <dt>Route</dt><dd id="ctx-route">/notes/welcome</dd>
+        <dt>Selected node</dt><dd id="ctx-node">title · heading</dd>
+        <dt>Symbol</dt><dd id="ctx-symbol">notes/welcome.md · L1</dd>
+        <dt>Instance</dt><dd id="ctx-instance">dev-spore-notes · rev 1</dd>
+        <dt>Scope</dt><dd id="ctx-scope">personal-desktop</dd>
+      </dl>
+      <p class="fine">Screenshot: not captured. Optional and user-initiated only.</p>
+    </section>
+    <section class="card">
+      <label class="field">Prompt<textarea id="prompt" rows="3" placeholder="e.g. Add a three-step checklist for the next work"></textarea></label>
+      <div class="actions"><button class="primary" id="plan" type="button">Plan</button><button id="preview" type="button" disabled>Preview diff</button><button id="test" type="button" disabled>Test</button></div>
+      <p class="error" id="error" hidden></p>
+    </section>
+    <section class="card diff-card" id="diff-card" hidden>
+      <div class="card-head"><h3>Plan / diff</h3><span class="badge accent" id="plan-state">drafted</span></div>
+      <p class="summary" id="plan-summary"></p>
+      <div class="diff" id="diff"></div>
+      <div class="actions"><button class="primary" id="apply" type="button" disabled>Apply to fixture</button><button id="fork" type="button">Fork</button><button id="undo" type="button" disabled>Undo</button></div>
+      <p class="fine" id="boundary">Apply requires preview + passing tests. Scope defaults to personal Desktop. Git upstream is locked.</p>
+    </section>
+    <section class="card">
+      <div class="card-head"><h3>History</h3><span class="badge" id="history-count">0</span></div>
+      <ol class="history" id="history"><li class="empty">No patch history yet.</li></ol>
+    </section>
+    <section class="card blocker">
+      <h3>Live session unavailable</h3>
+      <p>The native sidebar host exists (`loam-window` + `agent.myc`), but this machine has no configured agent endpoint: `~/.config/loam/loam.conf.soil` has no `(agent …)` block and `POST /api/agent` returns 503. `http://127.0.0.1:8792` has no listener. This prototype therefore runs a clearly marked fixture adapter. It does not claim a live apply.</p>
+      <p class="fine">Lifecycle dispatch `733a1a59` and MCP owner `781eab7f` were not resolvable from the local Marbles store at build time.</p>
+    </section>
+  </aside>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
