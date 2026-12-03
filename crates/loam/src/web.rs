@@ -24,6 +24,8 @@ use crate::principal_host::{MyceliumCliVerifier, OidcVerifier, Principal, Princi
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(all(feature = "vfs", feature = "principal"))]
+use sha2::{Digest, Sha256};
 
 use crate::spore::{Anycast, Surface, SurfaceKind, Ui, Web};
 
@@ -330,13 +332,39 @@ fn spore_api(
 struct FilesAcl {
     owner: String,
     #[serde(default)]
+    resource_id: String,
+    #[serde(default)]
+    admins: BTreeSet<String>,
+    #[serde(default)]
     editors: BTreeSet<String>,
     #[serde(default)]
     readers: BTreeSet<String>,
     #[serde(default)]
+    invites: Vec<FilesInvite>,
+    #[serde(default)]
     revision: u64,
     #[serde(default)]
     audit: Vec<FilesAclAudit>,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct FilesInvite {
+    id: String,
+    email: String,
+    #[serde(default)]
+    issuer: String,
+    #[serde(default)]
+    subject: String,
+    role: String,
+    token_hash: String,
+    created_by: String,
+    created_at_ms: i64,
+    expires_at_ms: i64,
+    #[serde(default)]
+    redeemed_at_ms: Option<i64>,
+    #[serde(default)]
+    revoked_at_ms: Option<i64>,
 }
 
 #[cfg(all(feature = "vfs", feature = "principal"))]
@@ -366,18 +394,82 @@ enum FilesAction {
 
 #[cfg(all(feature = "vfs", feature = "principal"))]
 impl FilesAcl {
+    fn effective_role(&self, principal: &Principal) -> &'static str {
+        if principal.actor == self.owner {
+            "owner"
+        } else if self.admins.contains(&principal.actor) {
+            "admin"
+        } else if self.editors.contains(&principal.actor) {
+            "editor"
+        } else if self.readers.contains(&principal.actor) {
+            "viewer"
+        } else {
+            "none"
+        }
+    }
+
     fn permits(&self, principal: &Principal, action: FilesAction) -> bool {
         match action {
-            FilesAction::Share => principal.actor == self.owner,
+            FilesAction::Share => matches!(self.effective_role(principal), "owner" | "admin"),
             FilesAction::Write => {
-                principal.actor == self.owner || self.editors.contains(&principal.actor)
+                matches!(self.effective_role(principal), "owner" | "admin" | "editor")
             }
-            FilesAction::Read => {
-                principal.actor == self.owner
-                    || self.editors.contains(&principal.actor)
-                    || self.readers.contains(&principal.actor)
-            }
+            FilesAction::Read => matches!(
+                self.effective_role(principal),
+                "owner" | "admin" | "editor" | "viewer"
+            ),
         }
+    }
+
+    fn set_role(&mut self, actor: &str, role: &str) -> std::result::Result<(), String> {
+        self.admins.remove(actor);
+        self.editors.remove(actor);
+        self.readers.remove(actor);
+        match role {
+            "owner" => {
+                self.owner = actor.to_owned();
+                Ok(())
+            }
+            "admin" => {
+                if actor == self.owner {
+                    return Err("owner role cannot be narrowed to admin".into());
+                }
+                self.admins.insert(actor.to_owned());
+                Ok(())
+            }
+            "editor" | "writer" => {
+                if actor == self.owner {
+                    return Err("owner role cannot be narrowed to editor".into());
+                }
+                self.editors.insert(actor.to_owned());
+                Ok(())
+            }
+            "viewer" | "reader" => {
+                if actor == self.owner {
+                    return Err("owner role cannot be narrowed to viewer".into());
+                }
+                self.readers.insert(actor.to_owned());
+                Ok(())
+            }
+            "none" => Ok(()),
+            _ => Err("role must be owner, admin, editor/writer, viewer/reader or none".into()),
+        }
+    }
+
+    fn add_invite(&mut self, invite: FilesInvite) {
+        self.invites.push(invite);
+    }
+
+    fn find_invite(&self, token_hash: &str) -> Option<&FilesInvite> {
+        self.invites
+            .iter()
+            .find(|invite| invite.token_hash == token_hash)
+    }
+
+    fn find_invite_mut(&mut self, token_hash: &str) -> Option<&mut FilesInvite> {
+        self.invites
+            .iter_mut()
+            .find(|invite| invite.token_hash == token_hash)
     }
 }
 
@@ -389,6 +481,47 @@ fn files_acl_path(desktop_root: &str) -> String {
 #[cfg(all(feature = "vfs", feature = "principal"))]
 fn files_acl_path_visible(path: &str, acl_path: &str, is_owner: bool) -> bool {
     is_owner || path != acl_path
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_resource_id(desktop_root: &str) -> String {
+    format!("vfs://{}/", desktop_root.trim_matches('/'))
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_token_hash(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_invite_token() -> std::result::Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| format!("invite randomness unavailable: {error}"))?;
+    Ok(format!(
+        "loaminv_{}",
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    ))
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_principal_matches(invite: &FilesInvite, principal: &Principal) -> bool {
+    let email = principal.display_name.as_deref().unwrap_or_default();
+    let actor = principal
+        .actor
+        .strip_prefix("oidc:")
+        .unwrap_or(&principal.actor);
+    let issuer = actor.split('#').next().unwrap_or_default();
+    let subject = actor.split('#').nth(1).unwrap_or_default();
+    (invite.email.is_empty() || invite.email.eq_ignore_ascii_case(email))
+        && (invite.issuer.is_empty() || invite.issuer == issuer)
+        && (invite.subject.is_empty() || invite.subject == subject)
 }
 
 #[cfg(all(feature = "vfs", feature = "principal"))]
@@ -431,7 +564,10 @@ fn files_principal(request: &Request) -> std::result::Result<Principal, (u16, St
 #[cfg(all(feature = "vfs", feature = "principal"))]
 fn files_action(method: &str, path: &str) -> FilesAction {
     match (method, path) {
-        ("POST", "/api/vfs/share") => FilesAction::Share,
+        ("POST", "/api/vfs/share" | "/api/vfs/invite" | "/api/vfs/invite/revoke") => {
+            FilesAction::Share
+        }
+        ("POST", "/api/vfs/invite/accept" | "/api/vfs/access") => FilesAction::Read,
         (
             "GET" | "HEAD",
             "/api/vfs/list" | "/api/vfs/read" | "/api/vfs/raw" | "/api/vfs/roots"
@@ -457,6 +593,82 @@ impl ShareRequest {
             "share"
         }
     }
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Deserialize)]
+struct InviteRequest {
+    email: String,
+    #[serde(default)]
+    issuer: String,
+    #[serde(default)]
+    subject: String,
+    role: String,
+    #[serde(default = "files_invite_ttl_seconds")]
+    expires_in_seconds: i64,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_invite_ttl_seconds() -> i64 {
+    7 * 24 * 60 * 60
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Deserialize)]
+struct InviteAcceptRequest {
+    token: String,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Deserialize)]
+struct InviteRevokeRequest {
+    id: String,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[allow(clippy::too_many_arguments)]
+fn files_commit_acl(
+    vfs: &mut Vfs,
+    desktop_root: &str,
+    acl: &mut FilesAcl,
+    current_version: u64,
+    actor: &str,
+    action: &str,
+    target: &str,
+    role: &str,
+) -> std::result::Result<Value, String> {
+    let before = acl.revision;
+    let after = before.saturating_add(1);
+    acl.revision = after;
+    let at_ms = now_ms();
+    let audit_id = format!("{action}-{at_ms}");
+    acl.audit.push(FilesAclAudit {
+        schema: "fungos.files.acl.audit.v1".into(),
+        id: audit_id.clone(),
+        actor: actor.to_owned(),
+        action: action.into(),
+        target: target.to_owned(),
+        role: role.into(),
+        at_ms,
+        acl_revision_before: before,
+        acl_revision_after: after,
+    });
+    let acl_path = files_acl_path(desktop_root);
+    let entry = vfs
+        .put(
+            &acl_path,
+            &serde_json::to_vec_pretty(&acl).map_err(|error| error.to_string())?,
+            "application/json",
+            Expect::Version(current_version),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "resource_id": if acl.resource_id.is_empty() { files_resource_id(desktop_root) } else { acl.resource_id.clone() },
+        "version": entry.version,
+        "revision": acl.revision,
+        "audit": audit_id,
+        "audit_path": acl_path,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -590,7 +802,8 @@ fn vfs_api(
                 }
             };
             let action = files_action(method, path);
-            if !acl.permits(&principal, action) {
+            let acl_exempt = matches!(path, "/api/vfs/invite/accept" | "/api/vfs/access");
+            if !acl_exempt && !acl.permits(&principal, action) {
                 return json_response(
                     stream,
                     403,
@@ -636,6 +849,321 @@ fn vfs_api(
             }
         }
         match (method, path) {
+            ("GET", "/api/vfs/access") => {
+                let (Some(principal), Some(acl)) =
+                    (files_principal_value.clone(), files_acl_value.clone())
+                else {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files access requires OIDC and an ACL"}),
+                        origin,
+                    );
+                };
+                let role = acl.effective_role(&principal);
+                json_response(
+                    stream,
+                    200,
+                    &json!({
+                        "resource_id": if acl.resource_id.is_empty() { files_resource_id(&desktop_root) } else { acl.resource_id.clone() },
+                        "role": role,
+                        "effective": role != "none",
+                        "inherited": false,
+                        "deny_by_default": true,
+                        "owner": acl.owner,
+                        "revision": acl.revision,
+                        "authenticated": true,
+                    }),
+                    origin,
+                )
+            }
+            ("POST", "/api/vfs/invite") if site.writable => {
+                let (Some(principal), Some(mut acl)) =
+                    (files_principal_value.clone(), files_acl_value.clone())
+                else {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files invites require OIDC and an ACL"}),
+                        origin,
+                    );
+                };
+                if !matches!(acl.effective_role(&principal), "owner" | "admin") {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "only the owner or an admin may invite"}),
+                        origin,
+                    );
+                }
+                let invite: InviteRequest = match serde_json::from_slice(&request.body) {
+                    Ok(invite) => invite,
+                    Err(error) => {
+                        return json_response(
+                            stream,
+                            400,
+                            &json!({"error": format!("invalid invite body: {error}")}),
+                            origin,
+                        );
+                    }
+                };
+                let email = invite.email.trim().to_ascii_lowercase();
+                if email.is_empty() || !email.contains('@') {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "invite email is required"}),
+                        origin,
+                    );
+                }
+                if !matches!(
+                    invite.role.as_str(),
+                    "viewer" | "reader" | "editor" | "writer" | "admin"
+                ) {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "invite role must be viewer, editor or admin"}),
+                        origin,
+                    );
+                }
+                let ttl = invite.expires_in_seconds.clamp(60, 30 * 24 * 60 * 60);
+                let token = match files_invite_token() {
+                    Ok(token) => token,
+                    Err(error) => {
+                        return json_response(stream, 503, &json!({"error": error}), origin);
+                    }
+                };
+                let at_ms = now_ms();
+                let id = format!("invite-{at_ms}-{}", &files_token_hash(&token)[..12]);
+                acl.add_invite(FilesInvite {
+                    id: id.clone(),
+                    email: email.clone(),
+                    issuer: invite.issuer.trim().trim_end_matches('/').to_owned(),
+                    subject: invite.subject.trim().to_owned(),
+                    role: invite.role.clone(),
+                    token_hash: files_token_hash(&token),
+                    created_by: principal.actor.clone(),
+                    created_at_ms: at_ms,
+                    expires_at_ms: at_ms + ttl * 1000,
+                    redeemed_at_ms: None,
+                    revoked_at_ms: None,
+                });
+                if acl.resource_id.is_empty() {
+                    acl.resource_id = files_resource_id(&desktop_root);
+                }
+                let acl_path = files_acl_path(&desktop_root);
+                let Some(current) = vfs.file(&acl_path).ok().flatten() else {
+                    return json_response(stream, 403, &json!({"error": "no files ACL"}), origin);
+                };
+                match files_commit_acl(
+                    &mut vfs,
+                    &desktop_root,
+                    &mut acl,
+                    current.version,
+                    &principal.actor,
+                    "invite",
+                    &email,
+                    &invite.role,
+                ) {
+                    Ok(result) => json_response(
+                        stream,
+                        200,
+                        &json!({
+                            "invite_id": id,
+                            "token": token,
+                            "email": email,
+                            "role": invite.role,
+                            "expires_at_ms": at_ms + ttl * 1000,
+                            "resource_id": result["resource_id"],
+                            "revision": result["revision"],
+                            "audit": result["audit"],
+                            "audit_path": result["audit_path"],
+                        }),
+                        origin,
+                    ),
+                    Err(error) => json_response(stream, 409, &json!({"error": error}), origin),
+                }
+            }
+            ("POST", "/api/vfs/invite/accept") => {
+                let (Some(principal), Some(mut acl)) =
+                    (files_principal_value.clone(), files_acl_value.clone())
+                else {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "invite redemption requires OIDC and an ACL"}),
+                        origin,
+                    );
+                };
+                let accept: InviteAcceptRequest = match serde_json::from_slice(&request.body) {
+                    Ok(accept) => accept,
+                    Err(error) => {
+                        return json_response(
+                            stream,
+                            400,
+                            &json!({"error": format!("invalid invite acceptance: {error}")}),
+                            origin,
+                        );
+                    }
+                };
+                let token_hash = files_token_hash(accept.token.trim());
+                let now = now_ms();
+                let Some(invite) = acl.find_invite(&token_hash).cloned() else {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "invite not found"}),
+                        origin,
+                    );
+                };
+                if invite.revoked_at_ms.is_some() {
+                    return json_response(stream, 403, &json!({"error": "invite revoked"}), origin);
+                }
+                if invite.redeemed_at_ms.is_some() {
+                    return json_response(
+                        stream,
+                        409,
+                        &json!({"error": "invite already redeemed"}),
+                        origin,
+                    );
+                }
+                if invite.expires_at_ms <= now {
+                    return json_response(stream, 403, &json!({"error": "invite expired"}), origin);
+                }
+                if !files_principal_matches(&invite, &principal) {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "invite identity does not match"}),
+                        origin,
+                    );
+                }
+                if let Err(error) = acl.set_role(&principal.actor, &invite.role) {
+                    return json_response(stream, 400, &json!({"error": error}), origin);
+                }
+                if let Some(entry) = acl.find_invite_mut(&token_hash) {
+                    entry.redeemed_at_ms = Some(now);
+                }
+                if acl.resource_id.is_empty() {
+                    acl.resource_id = files_resource_id(&desktop_root);
+                }
+                let acl_path = files_acl_path(&desktop_root);
+                let Some(current) = vfs.file(&acl_path).ok().flatten() else {
+                    return json_response(stream, 403, &json!({"error": "no files ACL"}), origin);
+                };
+                match files_commit_acl(
+                    &mut vfs,
+                    &desktop_root,
+                    &mut acl,
+                    current.version,
+                    &principal.actor,
+                    "accept",
+                    &invite.id,
+                    &invite.role,
+                ) {
+                    Ok(result) => json_response(
+                        stream,
+                        200,
+                        &json!({
+                            "accepted": true,
+                            "invite_id": invite.id,
+                            "role": acl.effective_role(&principal),
+                            "resource_id": result["resource_id"],
+                            "revision": result["revision"],
+                            "audit": result["audit"],
+                            "audit_path": result["audit_path"],
+                        }),
+                        origin,
+                    ),
+                    Err(error) => json_response(stream, 409, &json!({"error": error}), origin),
+                }
+            }
+            ("POST", "/api/vfs/invite/revoke") if site.writable => {
+                let (Some(principal), Some(mut acl)) =
+                    (files_principal_value.clone(), files_acl_value.clone())
+                else {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files invites require OIDC and an ACL"}),
+                        origin,
+                    );
+                };
+                if !matches!(acl.effective_role(&principal), "owner" | "admin") {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "only the owner or an admin may revoke invites"}),
+                        origin,
+                    );
+                }
+                let revoke: InviteRevokeRequest = match serde_json::from_slice(&request.body) {
+                    Ok(revoke) => revoke,
+                    Err(error) => {
+                        return json_response(
+                            stream,
+                            400,
+                            &json!({"error": format!("invalid invite revoke body: {error}")}),
+                            origin,
+                        );
+                    }
+                };
+                let Some(invite) = acl
+                    .invites
+                    .iter()
+                    .find(|invite| invite.id == revoke.id)
+                    .cloned()
+                else {
+                    return json_response(
+                        stream,
+                        404,
+                        &json!({"error": "invite not found"}),
+                        origin,
+                    );
+                };
+                if invite.redeemed_at_ms.is_some() {
+                    return json_response(
+                        stream,
+                        409,
+                        &json!({"error": "invite already redeemed; revoke the membership instead"}),
+                        origin,
+                    );
+                }
+                if let Some(entry) = acl.invites.iter_mut().find(|invite| invite.id == revoke.id) {
+                    entry.revoked_at_ms = Some(now_ms());
+                }
+                if acl.resource_id.is_empty() {
+                    acl.resource_id = files_resource_id(&desktop_root);
+                }
+                let acl_path = files_acl_path(&desktop_root);
+                let Some(current) = vfs.file(&acl_path).ok().flatten() else {
+                    return json_response(stream, 403, &json!({"error": "no files ACL"}), origin);
+                };
+                match files_commit_acl(
+                    &mut vfs,
+                    &desktop_root,
+                    &mut acl,
+                    current.version,
+                    &principal.actor,
+                    "revoke-invite",
+                    &invite.id,
+                    &invite.role,
+                ) {
+                    Ok(result) => json_response(
+                        stream,
+                        200,
+                        &json!({
+                            "revoked": invite.id,
+                            "resource_id": result["resource_id"],
+                            "revision": result["revision"],
+                            "audit": result["audit"],
+                        }),
+                        origin,
+                    ),
+                    Err(error) => json_response(stream, 409, &json!({"error": error}), origin),
+                }
+            }
             ("POST", "/api/vfs/share") if site.writable => {
                 let (Some(principal), Some(mut acl)) =
                     (files_principal_value.clone(), files_acl_value.clone())
@@ -674,27 +1202,8 @@ fn vfs_api(
                         origin,
                     );
                 }
-                match share.role.as_str() {
-                    "reader" => {
-                        acl.readers.insert(share.actor.clone());
-                        acl.editors.remove(&share.actor);
-                    }
-                    "writer" => {
-                        acl.editors.insert(share.actor.clone());
-                        acl.readers.remove(&share.actor);
-                    }
-                    "none" => {
-                        acl.readers.remove(&share.actor);
-                        acl.editors.remove(&share.actor);
-                    }
-                    _ => {
-                        return json_response(
-                            stream,
-                            400,
-                            &json!({"error": "share role must be reader, writer or none"}),
-                            origin,
-                        );
-                    }
+                if let Err(error) = acl.set_role(&share.actor, &share.role) {
+                    return json_response(stream, 400, &json!({"error": error}), origin);
                 }
                 let acl_path = files_acl_path(&desktop_root);
                 let Some(current) = vfs.file(&acl_path).ok().flatten() else {
@@ -1996,5 +2505,197 @@ mod tests {
             Some("notes/hello.md")
         );
         assert!(scoped_path("notes", "../secrets").is_none());
+    }
+    #[cfg(all(feature = "vfs", feature = "principal"))]
+    #[test]
+    #[ignore = "requires LOAM_CANARY_* real FPL Auth OIDC tokens and a disposable VFS root"]
+    fn files_acl_real_oidc_invite_accept_revoke_canary() {
+        use std::io::{Read as _, Write as _};
+        struct Api;
+        impl SporeApi for Api {
+            fn entries(&self) -> std::result::Result<Value, String> {
+                Ok(json!([]))
+            }
+            fn launch(
+                &self,
+                _id: &str,
+                _surface: &str,
+                _native: bool,
+            ) -> std::result::Result<Value, String> {
+                Ok(json!({}))
+            }
+            fn running(&self) -> std::result::Result<Value, String> {
+                Ok(json!([]))
+            }
+            fn stop(&self, _id: &str) -> std::result::Result<Value, String> {
+                Ok(json!({}))
+            }
+        }
+        let alice_token = std::env::var("LOAM_CANARY_ALICE_TOKEN").expect("alice token");
+        let bob_token = std::env::var("LOAM_CANARY_BOB_TOKEN").expect("bob token");
+        let alice_principal =
+            std::env::var("LOAM_CANARY_ALICE_PRINCIPAL").expect("alice principal");
+        let bob_principal = std::env::var("LOAM_CANARY_BOB_PRINCIPAL").expect("bob principal");
+        let audience = std::env::var("LOAM_CANARY_AUDIENCE").expect("audience");
+        let root = std::env::var("MYCELIUM_VFS_ROOT").expect("vfs root");
+        unsafe {
+            std::env::set_var("LOAM_FILES_OIDC", "1");
+            std::env::set_var("LOAM_FILES_OIDC_ISSUER", "https://sso.fpl.dev");
+            std::env::set_var("LOAM_FILES_OIDC_AUDIENCE", audience);
+        }
+        let root_path = PathBuf::from(&root);
+        fs::create_dir_all(root_path.join("personal")).unwrap();
+        fs::write(root_path.join("index.html"), "<html>files</html>").unwrap();
+        let mut vfs = Vfs::open_with_role(&root_path, NodeRole::Full).unwrap();
+        let acl = FilesAcl {
+            owner: alice_principal.clone(),
+            resource_id: "vfs://canary/".into(),
+            revision: 0,
+            ..FilesAcl::default()
+        };
+        vfs.put(
+            "personal/files-acl.json",
+            serde_json::to_vec_pretty(&acl).unwrap().as_slice(),
+            "application/json",
+            Expect::Any,
+        )
+        .unwrap();
+        drop(vfs);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let surfaces = Arc::new(RwLock::new(vec![StaticSurface {
+            package: root_path.clone(),
+            spore_id: "test.files".into(),
+            version: "0.1.0".into(),
+            anycast: Anycast {
+                name: "files".into(),
+                kind: "files".into(),
+                alpns: vec![],
+                ttl_secs: 30,
+            },
+            entry: root_path.join("index.html"),
+            name: "files".into(),
+            kind: "web".into(),
+            ttl_secs: 30,
+            web: Some(Web {
+                vfs_root: String::new(),
+            }),
+            writable: true,
+            spore_catalog: false,
+        }]));
+        std::thread::spawn(move || {
+            let _ = serve(surfaces, Arc::new(Api), listener);
+        });
+        let request = |method: &str, path: &str, token: Option<&str>, body: &str| -> (u16, Value) {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            let auth = token
+                .map(|token| format!("Authorization: Bearer {token}\r\n"))
+                .unwrap_or_default();
+            let req = format!(
+                "{method} {path} HTTP/1.1\r\nHost: files.myc\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{auth}Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).unwrap();
+            let status = raw
+                .lines()
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse()
+                .unwrap();
+            let payload = raw
+                .split_once("\r\n\r\n")
+                .map(|(_, body)| body)
+                .unwrap_or("");
+            (
+                status,
+                serde_json::from_str(payload).unwrap_or_else(|_| json!({"raw": payload})),
+            )
+        };
+        let list = |token: &str| {
+            request(
+                "GET",
+                "/api/vfs/list?root=vfs&desktop=personal&path=",
+                Some(token),
+                "",
+            )
+        };
+        let (alice_status, alice_list) = list(&alice_token);
+        assert_eq!(alice_status, 200, "{alice_list}");
+        assert_eq!(list(&bob_token).0, 403);
+        let (status, access) = request(
+            "GET",
+            "/api/vfs/access?root=vfs&desktop=personal",
+            Some(&bob_token),
+            "",
+        );
+        assert_eq!(status, 200);
+        assert_eq!(access["role"], "none");
+        let invite_body = json!({"email":"bob-canary@example.test","issuer":"https://sso.fpl.dev","role":"viewer","expires_in_seconds":3600}).to_string();
+        let (status, invite) = request(
+            "POST",
+            "/api/vfs/invite?root=vfs&desktop=personal",
+            Some(&alice_token),
+            &invite_body,
+        );
+        assert_eq!(status, 200, "{invite}");
+        let invite_token = invite["token"].as_str().unwrap().to_owned();
+        let invite_id = invite["invite_id"].as_str().unwrap().to_owned();
+        let accept_body = json!({"token": invite_token}).to_string();
+        let (status, accepted) = request(
+            "POST",
+            "/api/vfs/invite/accept?root=vfs&desktop=personal",
+            Some(&bob_token),
+            &accept_body,
+        );
+        assert_eq!(status, 200, "{accepted}");
+        assert_eq!(accepted["role"], "viewer");
+        assert_eq!(list(&bob_token).0, 200);
+        let (status, denied) = request(
+            "POST",
+            "/api/vfs/mkdir?root=vfs&desktop=personal&path=bob-write",
+            Some(&bob_token),
+            "{}",
+        );
+        assert_eq!(status, 403, "{denied}");
+        let (status, replay) = request(
+            "POST",
+            "/api/vfs/invite/accept?root=vfs&desktop=personal",
+            Some(&bob_token),
+            &accept_body,
+        );
+        assert_eq!(status, 409, "{replay}");
+        let share_body = json!({"actor": bob_principal, "role":"none"}).to_string();
+        let (status, revoked) = request(
+            "POST",
+            "/api/vfs/share?root=vfs&desktop=personal",
+            Some(&alice_token),
+            &share_body,
+        );
+        assert_eq!(status, 200, "{revoked}");
+        assert_eq!(list(&bob_token).0, 403);
+        let (status, owner_acl) = request(
+            "GET",
+            "/api/vfs/read?root=vfs&desktop=personal&path=files-acl.json",
+            Some(&alice_token),
+            "",
+        );
+        assert_eq!(status, 200);
+        let acl_doc: Value = serde_json::from_str(owner_acl["text"].as_str().unwrap()).unwrap();
+        assert!(acl_doc["revision"].as_u64().unwrap() >= 3);
+        let (status, _reader_acl) = request(
+            "GET",
+            "/api/vfs/read?root=vfs&desktop=personal&path=files-acl.json",
+            Some(&bob_token),
+            "",
+        );
+        assert_eq!(status, 403);
+        println!(
+            "REAL_OIDC_CANARY_OK invite={invite_id} alice={alice_principal} bob={bob_principal}"
+        );
     }
 }
