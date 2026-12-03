@@ -712,17 +712,8 @@ fn publish_web_leases(
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
-    let mut document: Value = fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(|| json!({"schema_version": 1, "observations": []}));
-    let Some(observations) = document
-        .get_mut("observations")
-        .and_then(Value::as_array_mut)
-    else {
-        eprintln!("loamd: application-services.json is not a catalog");
-        return;
-    };
+    let mut owned = BTreeSet::new();
+    let mut updates = Vec::new();
     for surface in surfaces {
         let lock = fs::read_to_string(surface.package.join("spore.lock"))
             .ok()
@@ -753,21 +744,26 @@ fn publish_web_leases(
             Ok(service_id) => service_id,
             Err(_) => continue,
         };
-        observations.retain(|entry| {
-            entry["service_id"] != service_id
-                && !(entry["value"]["kind"] == surface.kind
-                    && entry["value"]["names"]
-                        .as_array()
-                        .is_some_and(|names| names.iter().any(|name| name == &surface.name)))
-        });
+        owned.insert(service_id);
         if let Some(observation) = rendered["observations"].get(0).cloned() {
-            observations.push(observation);
+            updates.push(observation);
         }
     }
-    if let Ok(text) = serde_json::to_vec_pretty(&document)
-        && let Err(error) = fs::write(&path, text)
-    {
-        eprintln!("loamd: write {}: {error}", path.display());
+    match crate::lease_publication::merge(&path, &owned, updates, now) {
+        Ok(report) => {
+            if report.dropped_expired > 0 || report.replaced > 0 {
+                eprintln!(
+                    "loamd: leases published={} replaced={} preserved={} expired={} bytes={} free={:?}",
+                    report.written,
+                    report.replaced,
+                    report.preserved,
+                    report.dropped_expired,
+                    report.bytes,
+                    report.free_bytes
+                );
+            }
+        }
+        Err(error) => eprintln!("loamd: publish leases {}: {error:#}", path.display()),
     }
 }
 
