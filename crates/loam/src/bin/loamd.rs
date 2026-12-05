@@ -24,7 +24,7 @@ fn usage() -> &'static str {
        loamd image stop ID [--socket PATH]
        loamd image list [--socket PATH]
        loamd window start URL [--id ID] [--title TITLE] [--size WxH] [--socket PATH]
-                               [--image ID] [--image-socket PATH]
+                               [--image ID] [--image-socket PATH] [--floating] [--focus]
        loamd window list [--socket PATH]
        loamd window stop ID [--socket PATH]
        loamd list|ping|inspect ID|logs ID|stop ID|reload|shutdown [--socket PATH]"#
@@ -373,6 +373,8 @@ fn parse_window(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut size = (1000, 700);
     let mut image = None;
     let mut image_socket = None;
+    let mut floating = false;
+    let mut focus = false;
     let mut positional = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -406,6 +408,14 @@ fn parse_window(args: &[String]) -> Result<(PathBuf, Request)> {
                 image_socket = Some(args.get(i + 1).context("--image-socket PATH")?.clone());
                 i += 2;
             }
+            "--floating" => {
+                floating = true;
+                i += 1;
+            }
+            "--focus" => {
+                focus = true;
+                i += 1;
+            }
             other if other.starts_with('-') => bail!("unknown window option {other}"),
             other => {
                 positional.push(other.to_string());
@@ -427,6 +437,8 @@ fn parse_window(args: &[String]) -> Result<(PathBuf, Request)> {
                 height: size.1,
                 image,
                 image_socket,
+                floating,
+                focus,
             }
         }
         "stop" => Request::WindowStop {

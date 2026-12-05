@@ -31,6 +31,8 @@ struct Args {
     image_socket: Option<PathBuf>,
     poll_ms: u64,
     show_generation: bool,
+    floating: bool,
+    focus: bool,
 }
 
 const GENERATION_OVERLAY: &str = r#"
@@ -53,7 +55,7 @@ enum UserEvent {
 }
 
 fn usage() -> &'static str {
-    "usage: loam-window --url URL [--title TITLE] [--size WxH] [--devtools]\n                     [--image ID] [--image-socket PATH] [--poll-ms N]"
+    "usage: loam-window --url URL [--title TITLE] [--size WxH] [--devtools]\n                     [--image ID] [--image-socket PATH] [--poll-ms N]\n                     [--floating] [--focus]"
 }
 
 fn default_socket() -> PathBuf {
@@ -96,6 +98,8 @@ fn parse_args() -> Result<Args> {
     let mut image_socket = None;
     let mut poll_ms = 250;
     let mut show_generation = false;
+    let mut floating = false;
+    let mut focus = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -124,6 +128,8 @@ fn parse_args() -> Result<Args> {
                     .context("--poll-ms needs N")?
             }
             "--show-generation" => show_generation = true,
+            "--floating" => floating = true,
+            "--focus" => focus = true,
             "-h" | "--help" => {
                 println!("{}", usage());
                 std::process::exit(0);
@@ -140,11 +146,20 @@ fn parse_args() -> Result<Args> {
         image_socket,
         poll_ms,
         show_generation,
+        floating,
+        focus,
     })
 }
 
 fn run(args: Args) -> Result<()> {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        event_loop.set_activation_policy(ActivationPolicy::Regular);
+        // Do not steal activation from the app the user is already using.
+        event_loop.set_activate_ignoring_other_apps(false);
+    }
     if let Some(image) = args.image.clone() {
         let socket = args.image_socket.clone().unwrap_or_else(default_socket);
         let proxy = event_loop.create_proxy();
@@ -168,6 +183,12 @@ fn run(args: Args) -> Result<()> {
     let window = WindowBuilder::new()
         .with_title(args.title)
         .with_inner_size(tao::dpi::LogicalSize::new(args.size.0, args.size.1))
+        .with_resizable(true)
+        .with_minimizable(true)
+        .with_maximizable(true)
+        .with_closable(true)
+        .with_always_on_top(args.floating)
+        .with_focused(args.focus)
         .build(&event_loop)
         .context("create native window")?;
     let mut builder = WebViewBuilder::new().with_url(args.url);

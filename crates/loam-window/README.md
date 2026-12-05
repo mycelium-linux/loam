@@ -24,7 +24,13 @@ Options:
 --image-socket PATH  loamd socket (default: XDG_RUNTIME_DIR/loam/loamd.sock)
 --poll-ms N     generation poll interval, default 250
 --show-generation  overlay the observed image generation after each reload
+--floating      explicit always-on-top; default is a normal window
+--focus         request focus on launch; default is no forced focus
 ```
+
+The window is a normal, resizable, minimizable macOS window by default. It is
+not always-on-top and does not steal focus from the active app. `--floating`
+opts into always-on-top explicitly.
 
 With `--image`, the window keeps its own process and webview, polls the existing
 loamd Unix control socket, and reloads the current page when the image
