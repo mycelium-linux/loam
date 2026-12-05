@@ -19,7 +19,7 @@ fn usage() -> &'static str {
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
        loamd image plan SPORE [--socket PATH]
        loamd image start SPORE [--id ID] [--context ID] [--socket PATH]
-       loamd image eval ID SOURCE [--socket PATH]
+       loamd image eval ID SOURCE [--actor NAME] [--expect GENERATION] [--socket PATH]
        loamd image status ID [--socket PATH]
        loamd image stop ID [--socket PATH]
        loamd image list [--socket PATH]
@@ -284,6 +284,8 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut socket = daemon::default_socket();
     let mut id = None;
     let mut context = None;
+    let mut actor = None;
+    let mut expected_generation = None;
     let mut positional = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -298,6 +300,19 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
             }
             "--context" => {
                 context = Some(args.get(i + 1).context("--context ID")?.clone());
+                i += 2;
+            }
+            "--actor" => {
+                actor = Some(args.get(i + 1).context("--actor NAME")?.clone());
+                i += 2;
+            }
+            "--expect" => {
+                expected_generation = Some(
+                    args.get(i + 1)
+                        .context("--expect GENERATION")?
+                        .parse()
+                        .context("--expect GENERATION")?,
+                );
                 i += 2;
             }
             other if other.starts_with('-') => bail!("unknown image option {other}"),
@@ -332,7 +347,12 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
                 .get(2)
                 .context("image eval needs SOURCE")?
                 .clone();
-            Request::ImageEval { id, source }
+            Request::ImageEval {
+                id,
+                source,
+                actor,
+                expected_generation,
+            }
         }
         "status" => Request::ImageStatus {
             id: positional.get(1).context("image status needs ID")?.clone(),

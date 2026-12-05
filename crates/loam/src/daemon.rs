@@ -100,6 +100,12 @@ pub enum Request {
     ImageEval {
         id: String,
         source: String,
+        /// Caller identity for the native live-image REPL.
+        #[serde(default)]
+        actor: Option<String>,
+        /// Optimistic concurrency check for a patch or clear.
+        #[serde(default)]
+        expected_generation: Option<u64>,
     },
     ImageStatus {
         id: String,
@@ -942,9 +948,12 @@ struct ImageRecord {
     id: String,
     spore: String,
     plan: Value,
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    /// External `soil-image` child, when this is the legacy path.
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    stdout: Option<BufReader<ChildStdout>>,
+    /// In-process live image store, when this is the native path.
+    native: Option<crate::live_image::LiveImage>,
     started_ms: u64,
     context: Option<String>,
     vfs_root: Option<PathBuf>,
@@ -1136,6 +1145,11 @@ struct ImageView {
     id: String,
     spore: String,
     started_ms: u64,
+    mode: String,
+    pid: Option<u32>,
+    generation: Option<u64>,
+    module_sha256: Option<String>,
+    handler: Option<crate::image_handler::ImageHandlerState>,
     imports: Vec<String>,
     refused: Vec<String>,
     context: Option<String>,
@@ -1148,10 +1162,24 @@ struct ImageView {
 
 impl ImageRecord {
     fn view(&self) -> ImageView {
+        let native = self.native.as_ref().map(|native| native.status());
         ImageView {
             id: self.id.clone(),
             spore: self.spore.clone(),
             started_ms: self.started_ms,
+            mode: if native.is_some() {
+                "native"
+            } else {
+                "external"
+            }
+            .to_string(),
+            pid: native
+                .as_ref()
+                .map(|status| status.pid)
+                .or_else(|| self.child.as_ref().map(Child::id)),
+            generation: native.as_ref().map(|status| status.generation),
+            module_sha256: native.as_ref().map(|status| status.module_sha256.clone()),
+            handler: native.as_ref().map(|status| status.handler.clone()),
             imports: self
                 .plan
                 .get("imports")
@@ -1192,12 +1220,20 @@ impl ImageRecord {
     }
 
     fn request(&mut self, request: Value) -> Result<Value> {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .context("external image runtime has no stdin")?;
+        let stdout = self
+            .stdout
+            .as_mut()
+            .context("external image runtime has no stdout")?;
         let line = serde_json::to_string(&request)?;
-        self.stdin.write_all(line.as_bytes())?;
-        self.stdin.write_all(b"\n")?;
-        self.stdin.flush()?;
+        stdin.write_all(line.as_bytes())?;
+        stdin.write_all(b"\n")?;
+        stdin.flush()?;
         let mut response = String::new();
-        if self.stdout.read_line(&mut response)? == 0 {
+        if stdout.read_line(&mut response)? == 0 {
             bail!("image runtime closed stdout");
         }
         Ok(serde_json::from_str(&response)?)
@@ -1342,7 +1378,12 @@ impl Daemon {
             Request::ImageList => self.image_list(),
             Request::ImagePlan { spore } => self.image_plan(&spore),
             Request::ImageStart { id, spore, context } => self.image_start(id, spore, context),
-            Request::ImageEval { id, source } => self.image_eval(&id, &source),
+            Request::ImageEval {
+                id,
+                source,
+                actor,
+                expected_generation,
+            } => self.image_eval(&id, &source, actor.as_deref(), expected_generation),
             Request::ImageStatus { id } => self.image_status(&id),
             Request::ImageStop { id } => self.image_stop(&id),
             Request::WindowList => self.window_list(),
@@ -1553,11 +1594,11 @@ impl Daemon {
             .as_ref()
             .and_then(|execution| execution.records_book.clone())
             .or_else(|| std::env::var("LOAM_IMAGE_BOOK").ok());
-        let plan = match self.plan_for(&spore) {
+        let typed_plan = match self.plan_for(&spore) {
             Ok(plan) => plan,
             Err(failure) => return error(format!("{failure:#}")),
         };
-        let plan = match serde_json::to_value(&plan) {
+        let plan = match serde_json::to_value(&typed_plan) {
             Ok(plan) => plan,
             Err(failure) => return error(format!("serialize image plan: {failure}")),
         };
@@ -1574,11 +1615,19 @@ impl Daemon {
                     .unwrap_or_default()
             ));
         }
-        let runtime = self
+        let explicit_runtime = self
             .image_runtime
             .clone()
-            .or_else(|| std::env::var_os("LOAM_IMAGE_RUNTIME").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("soil-image"));
+            .or_else(|| std::env::var_os("LOAM_IMAGE_RUNTIME").map(PathBuf::from));
+        let manifest = match crate::spore::load_source(Path::new(&spore)) {
+            Ok(manifest) => manifest,
+            Err(failure) => return error(format!("{failure:#}")),
+        };
+        let native_requested = explicit_runtime
+            .as_deref()
+            .is_some_and(|runtime| runtime == Path::new("native"))
+            || (explicit_runtime.is_none() && manifest.module.is_some());
+
         let mut images = self.images.lock().expect("image lock poisoned");
         if images.contains_key(&id) {
             return error(format!("image {id:?} already exists"));
@@ -1586,6 +1635,45 @@ impl Daemon {
         let started_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |duration| duration.as_millis() as u64);
+
+        if native_requested {
+            let records = execution
+                .as_ref()
+                .and_then(ExecutionContext::records_binding)
+                .or_else(|| self.records.clone());
+            let principal = execution
+                .as_ref()
+                .and_then(|execution| execution.principal_actor.as_deref());
+            let native = match crate::live_image::LiveImage::start(&typed_plan, records, principal)
+            {
+                Ok(native) => native,
+                Err(failure) => return error(format!("start native image: {failure:#}")),
+            };
+            let record = ImageRecord {
+                id: id.clone(),
+                spore,
+                plan,
+                child: None,
+                stdin: None,
+                stdout: None,
+                native: Some(native),
+                started_ms,
+                context: execution.as_ref().map(|execution| execution.id.clone()),
+                vfs_root,
+                records_root,
+                records_book,
+                principal_actor: execution
+                    .as_ref()
+                    .and_then(|execution| execution.principal_actor.clone()),
+                principal_kind: execution
+                    .as_ref()
+                    .and_then(|execution| execution.principal_kind.clone()),
+            };
+            images.insert(id.clone(), record);
+            return ok(json!({"id": id, "view": images[&id].view()}));
+        }
+
+        let runtime = explicit_runtime.unwrap_or_else(|| PathBuf::from("soil-image"));
         let mut command = Command::new(&runtime);
         command
             .env("LOAM_IMAGE_SPORE", &spore)
@@ -1638,9 +1726,10 @@ impl Daemon {
             id: id.clone(),
             spore,
             plan,
-            child,
-            stdin,
-            stdout: BufReader::new(stdout),
+            child: Some(child),
+            stdin: Some(stdin),
+            stdout: Some(BufReader::new(stdout)),
+            native: None,
             started_ms,
             context: execution.as_ref().map(|execution| execution.id.clone()),
             vfs_root,
@@ -1664,17 +1753,31 @@ impl Daemon {
                 ok(json!({"id": id, "response": response, "view": images[&id].view()}))
             }
             Err(failure) => {
-                let _ = record.child.kill();
+                if let Some(child) = record.child.as_mut() {
+                    let _ = child.kill();
+                }
                 error(format!("start image: {failure:#}"))
             }
         }
     }
 
-    fn image_eval(&self, id: &str, source: &str) -> Value {
+    fn image_eval(
+        &self,
+        id: &str,
+        source: &str,
+        actor: Option<&str>,
+        expected_generation: Option<u64>,
+    ) -> Value {
         let mut images = self.images.lock().expect("image lock poisoned");
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
+        if let Some(native) = image.native.as_mut() {
+            return match native.repl(source, actor, expected_generation) {
+                Ok(response) => ok(response),
+                Err(failure) => error(format!("{failure:#}")),
+            };
+        }
         match image.request(json!({"op": "eval", "source": source})) {
             Ok(response) => ok(response),
             Err(failure) => error(format!("{failure:#}")),
@@ -1686,6 +1789,10 @@ impl Daemon {
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
+        if let Some(native) = image.native.as_ref() {
+            let runtime = native.status();
+            return ok(json!({"view": image.view(), "runtime": runtime}));
+        }
         match image.request(json!({"op": "status"})) {
             Ok(response) => ok(json!({"view": image.view(), "runtime": response})),
             Err(failure) => error(format!("{failure:#}")),
@@ -1697,9 +1804,15 @@ impl Daemon {
         let Some(mut image) = images.remove(id) else {
             return error(format!("unknown image {id:?}"));
         };
+        if image.native.is_some() {
+            image.native = None;
+            return ok(json!({"id": id, "state": "stopped", "mode": "native"}));
+        }
         let response = image.request(json!({"op": "stop"}));
-        let _ = image.child.kill();
-        let _ = image.child.wait();
+        if let Some(child) = image.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         match response {
             Ok(response) => ok(json!({"id": id, "response": response})),
             Err(failure) => error(format!("{failure:#}")),
@@ -2151,9 +2264,15 @@ impl Daemon {
         }
         let mut images = self.images.lock().expect("image lock poisoned");
         for image in images.values_mut() {
+            if image.native.is_some() {
+                image.native = None;
+                continue;
+            }
             let _ = image.request(json!({"op": "stop"}));
-            let _ = image.child.kill();
-            let _ = image.child.wait();
+            if let Some(child) = image.child.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
         images.clear();
         let mut windows = self.windows.lock().expect("window lock poisoned");

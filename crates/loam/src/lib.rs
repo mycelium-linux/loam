@@ -68,10 +68,14 @@ mod host;
 #[cfg(any(feature = "http", feature = "wasi"))]
 pub mod http_host;
 pub mod image;
+#[cfg(feature = "wasi")]
+pub mod image_handler;
 #[cfg(feature = "inference")]
 pub mod inference;
 pub mod install;
 pub mod instance;
+#[cfg(feature = "wasi")]
+pub mod live_image;
 #[cfg(feature = "principal")]
 pub mod local_identity;
 #[cfg(feature = "wasi")]
@@ -118,6 +122,8 @@ pub use gateway::{
 pub use host::{HttpCapability, Preopen, WasiHost, WasiHostBuilder};
 #[cfg(any(feature = "http", feature = "wasi"))]
 pub use http_host::HttpHost;
+#[cfg(feature = "wasi")]
+pub use image_handler::ImageHandlerState;
 #[cfg(any(feature = "http", feature = "wasi"))]
 pub use policy::{HttpPolicy, NetworkPolicy, WasiHostPolicy};
 #[cfg(feature = "records")]

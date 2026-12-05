@@ -37,6 +37,13 @@ pub struct ImageImport {
     pub provider: ImageProvider,
 }
 
+/// One host-satisfied interface (Records, time, the image handler seam).
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageHostImport {
+    pub interface: String,
+    pub grant: String,
+}
+
 /// Why one imported interface did not make it into the plan.
 #[derive(Debug, Clone, Serialize)]
 pub struct ImageRefusal {
@@ -53,6 +60,7 @@ pub struct ImageHostPlan {
     pub package: PathBuf,
     pub grants: BTreeMap<String, String>,
     pub imports: Vec<ImageImport>,
+    pub host: Vec<ImageHostImport>,
     pub refused: Vec<ImageRefusal>,
 }
 
@@ -87,6 +95,7 @@ impl ImageHostPlan {
         }
 
         let mut imports = Vec::new();
+        let mut host = Vec::new();
         let mut refused = Vec::new();
         for interface in candidates {
             let Some(grant) = granting_key(&manifest.grants, &interface) else {
@@ -96,6 +105,13 @@ impl ImageHostPlan {
                 });
                 continue;
             };
+            if host_capability(&interface) {
+                host.push(ImageHostImport {
+                    interface,
+                    grant: grant.to_owned(),
+                });
+                continue;
+            }
             let Some(provider) = providers.get(&interface) else {
                 refused.push(ImageRefusal {
                     reason: format!("no provider for {interface}"),
@@ -117,17 +133,41 @@ impl ImageHostPlan {
             package: package.to_path_buf(),
             grants: manifest.grants,
             imports,
+            host,
             refused,
         })
     }
 
-    /// Interfaces the image host is allowed to link.
+    /// Provider interfaces the image host is allowed to link.
     pub fn granted_interfaces(&self) -> Vec<&str> {
         self.imports
             .iter()
             .map(|import| import.interface.as_str())
             .collect()
     }
+
+    /// Interfaces satisfied by the host itself, not by an installed provider.
+    pub fn host_interfaces(&self) -> Vec<&str> {
+        self.host
+            .iter()
+            .map(|import| import.interface.as_str())
+            .collect()
+    }
+}
+
+/// Host capabilities an image may import directly. They still need a covering
+/// grant; the host implementation is not an implicit provider.
+fn host_capability(interface: &str) -> bool {
+    [
+        "soil:records/",
+        "soil:index/",
+        "soil:time/",
+        "soil:unibus/",
+        "soil:vfs",
+        "loam:image/",
+    ]
+    .iter()
+    .any(|prefix| interface.starts_with(prefix))
 }
 
 fn granting_key<'a>(grants: &'a BTreeMap<String, String>, interface: &str) -> Option<&'a str> {
@@ -243,6 +283,21 @@ mod tests {
         assert_eq!(plan.imports[0].provider.id, "test.echo");
         assert_eq!(plan.imports[0].provider.module_sha256.len(), 64);
         assert!(plan.refused.is_empty());
+    }
+
+    #[test]
+    fn plans_a_host_capability_without_an_installed_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let image = package(
+            directory.path(),
+            "host-image",
+            &IMAGE.replace("soil:echo/echo@0.1.0", "soil:records/records@0.1.0"),
+            "schema = 1\n[spore]\nid = \"test.image\"\nname = \"image\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nsummary = \"image\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"canvas\"\nsurfaces = [\"canvas\"]\n[grants]\n\"soil:records\" = \"host records\"\n",
+        );
+        let plan = ImageHostPlan::build(&image, &PluginRegistry::empty()).unwrap();
+        assert!(plan.imports.is_empty());
+        assert!(plan.refused.is_empty());
+        assert_eq!(plan.host_interfaces(), vec!["soil:records/records@0.1.0"]);
     }
 
     #[test]
