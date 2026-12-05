@@ -17,3 +17,8 @@ thiserror = "2"
 
 [lints]
 workspace = true
+
+# Linux musl links a static libopus. The crate's host-side cfg cannot see the
+# target env, so request the static build explicitly for musl.
+[target.'cfg(target_env = "musl")'.dependencies]
+audiopus_sys = { version = "0.2.2", features = ["static"] }
