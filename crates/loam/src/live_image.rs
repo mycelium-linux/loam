@@ -181,6 +181,7 @@ impl LiveImage {
     pub fn start(
         plan: &ImageHostPlan,
         records: Option<RecordsBinding>,
+        bus: Option<Arc<dyn crate::unibus::Bus>>,
         principal: Option<&str>,
         vfs_root: Option<&std::path::Path>,
         policy: &LivePolicy,
@@ -218,6 +219,13 @@ impl LiveImage {
             .any(|interface| interface.starts_with("soil:records/"));
         if records_linked && records.is_none() {
             bail!("native image imports soil:records but no records binding is configured");
+        }
+        let unibus_linked = plan
+            .host_interfaces()
+            .iter()
+            .any(|interface| interface.starts_with("soil:unibus/"));
+        if unibus_linked && bus.is_none() {
+            bail!("native image imports soil:unibus but no unibus binding is configured");
         }
 
         let mut config = Config::new();
@@ -282,6 +290,9 @@ impl LiveImage {
                 binding.collection,
             )?);
         }
+        if let Some(bus) = bus {
+            builder = builder.bus(bus);
+        }
 
         let mut linker = Linker::<WasiHost>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
@@ -291,6 +302,9 @@ impl LiveImage {
         if builder.has_records() {
             crate::records_host::add_to_linker::<WasiHost>(&mut linker)
                 .context("link soil:records")?;
+        }
+        if unibus_linked {
+            crate::unibus::add_to_linker::<WasiHost>(&mut linker).context("link soil:unibus")?;
         }
         crate::image_handler::add_to_linker::<WasiHost>(&mut linker)
             .context("link loam:image/handler")?;
@@ -864,13 +878,15 @@ mod live_tests {
             (canon lift (core func $i "guest-state"))))
     "#;
 
-    fn package(root: &Path) -> PathBuf {
-        let package = root.join("live");
+    fn package_with(root: &Path, name: &str, wat: &str, grants: &str) -> PathBuf {
+        let package = root.join(name);
         std::fs::create_dir_all(package.join("signatures")).unwrap();
-        std::fs::write(package.join("module.wasm"), wat::parse_str(LIVE).unwrap()).unwrap();
+        std::fs::write(package.join("module.wasm"), wat::parse_str(wat).unwrap()).unwrap();
         std::fs::write(
             package.join("spore.toml"),
-            "schema = 1\n[spore]\nid = \"test.live\"\nname = \"live\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nsummary = \"live\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"native\"\nsurfaces = [\"native\"]\n[grants]\n\"loam:image\" = \"live handler\"\n",
+            format!(
+                "schema = 1\n[spore]\nid = \"test.{name}\"\nname = \"{name}\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nsummary = \"live\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"native\"\nsurfaces = [\"native\"]\n[grants]\n\"loam:image\" = \"live handler\"\n{grants}"
+            ),
         )
         .unwrap();
         let manifest = crate::spore::load_source(&package).unwrap();
@@ -878,6 +894,50 @@ mod live_tests {
         std::fs::write(package.join("spore.lock"), lock.render()).unwrap();
         std::fs::write(package.join("signatures/test.asc"), b"test").unwrap();
         package
+    }
+
+    fn package(root: &Path) -> PathBuf {
+        package_with(root, "live", LIVE, "")
+    }
+
+    fn unibus_package(root: &Path) -> PathBuf {
+        let wat = LIVE.replacen(
+            "(component",
+            "(component\n          (import \"soil:unibus/bus@0.1.0\" (instance $bus))",
+            1,
+        );
+        package_with(
+            root,
+            "live-unibus",
+            &wat,
+            "\"soil:unibus\" = \"live bus\"\n",
+        )
+    }
+
+    #[test]
+    fn unibus_host_import_fails_closed_without_a_bus_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = unibus_package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        assert!(
+            plan.host_interfaces()
+                .iter()
+                .any(|interface| interface.starts_with("soil:unibus/"))
+        );
+        let error = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .err()
+        .expect("unibus import without a bus must fail");
+        assert!(
+            format!("{error:#}").contains("soil:unibus"),
+            "error names the missing binding: {error:#}"
+        );
     }
 
     #[test]
@@ -888,8 +948,15 @@ mod live_tests {
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         let actor = "test@example.invalid";
 
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
         let patched = image
             .repl("(patch record-count 7)", Some(actor), Some(1))
@@ -898,8 +965,15 @@ mod live_tests {
         assert!(patched["activation"]["patch_id"].is_string());
         drop(image);
 
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let replayed = image.repl("(call)", Some(actor), None).unwrap();
         assert_eq!(replayed["probe"], 7);
         assert_eq!(replayed["generation"], 2);
@@ -909,8 +983,15 @@ mod live_tests {
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
         drop(image);
 
-        let image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let after = image.status();
         assert_eq!(after.generation, 3);
         assert_eq!(after.handler.override_value, None);
@@ -926,14 +1007,21 @@ mod live_tests {
         let mut store = ActivationStore::open(&vfs).unwrap();
         let module = {
             let image =
-                LiveImage::start(&plan, None, Some(actor), None, &LivePolicy::all()).unwrap();
+                LiveImage::start(&plan, None, None, Some(actor), None, &LivePolicy::all()).unwrap();
             image.status().module_sha256
         };
         store
             .activate("test.live", &"0".repeat(64), &module, actor, Some(9))
             .unwrap();
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let status = image.status();
         assert!(
             status
@@ -956,8 +1044,8 @@ mod live_tests {
         let node = "b@example.invalid";
         let mut store = ActivationStore::open(&vfs).unwrap();
         let module = {
-            let image =
-                LiveImage::start(&plan, None, Some(author), None, &LivePolicy::all()).unwrap();
+            let image = LiveImage::start(&plan, None, None, Some(author), None, &LivePolicy::all())
+                .unwrap();
             image.status().module_sha256
         };
         let base = crate::spore::Lock::parse(
@@ -969,8 +1057,15 @@ mod live_tests {
             .activate("test.live", &base, &module, author, Some(9))
             .unwrap();
 
-        let mut image =
-            LiveImage::start(&plan, None, Some(node), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(node),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         assert!(image.status().desired.is_some());
         assert!(image.status().activation.is_none());
         assert_eq!(image.repl("(call)", Some(node), None).unwrap()["probe"], 3);
@@ -979,8 +1074,15 @@ mod live_tests {
         assert_eq!(image.repl("(call)", Some(node), None).unwrap()["probe"], 9);
         drop(image);
 
-        let mut image =
-            LiveImage::start(&plan, None, Some(node), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(node),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         assert_eq!(image.repl("(call)", Some(node), None).unwrap()["probe"], 9);
     }
 
@@ -995,7 +1097,7 @@ mod live_tests {
             signing_key: None,
             trusted_patch_keys: Vec::new(),
         };
-        let mut image = LiveImage::start(&plan, None, Some(actor), None, &policy).unwrap();
+        let mut image = LiveImage::start(&plan, None, None, Some(actor), None, &policy).unwrap();
         assert!(image.repl("(inspect)", Some(actor), None).is_ok());
         let error = image
             .repl("(patch record-count 7)", Some(actor), Some(1))
@@ -1015,11 +1117,179 @@ mod live_tests {
             signing_key: None,
             trusted_patch_keys: vec!["0000000000000000000000000000000000000000".into()],
         };
-        let mut image = LiveImage::start(&plan, None, Some(actor), Some(&vfs), &policy).unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, None, Some(actor), Some(&vfs), &policy).unwrap();
         let error = image
             .repl("(patch record-count 7)", Some(actor), Some(1))
             .unwrap_err();
         assert!(error.to_string().contains("unsigned"), "{error:#}");
+    }
+
+    #[test]
+    fn a_memory_bus_links_and_serves_the_guest_import() {
+        use crate::unibus::{BusHost, MemoryBus, bus as unibus_api};
+
+        let dir = tempfile::tempdir().unwrap();
+        let package = unibus_package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        assert!(
+            plan.host_interfaces()
+                .iter()
+                .any(|interface| interface.starts_with("soil:unibus/"))
+        );
+        let bus = Arc::new(MemoryBus::default());
+        let _image = LiveImage::start(
+            &plan,
+            None,
+            Some(bus.clone()),
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        let mut host = BusHost::new(Some(bus));
+        let receipt = unibus_api::Host::publish(
+            &mut host,
+            "test.event.v1".into(),
+            br#"{"ok":true}"#.to_vec(),
+            None,
+            0,
+        )
+        .unwrap();
+        assert!(!receipt.request_id.is_empty());
+        let page =
+            unibus_api::Host::poll(&mut host, vec!["test.event.v1".into()], None, 8).unwrap();
+        assert_eq!(page.frames.len(), 1);
+        assert_eq!(page.frames[0].body, br#"{"ok":true}"#);
+    }
+
+    #[test]
+    fn a_real_disposable_router_serves_bus_host_publish_and_poll() {
+        use crate::unibus::{Bus, BusHost, UnibusBus, bus as unibus_api};
+        use std::net::{TcpListener, TcpStream};
+        use std::process::{Child, Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let Some(router_bin) = std::env::var_os("LOAM_UNIBUS_ROUTER") else {
+            eprintln!("skip: set LOAM_UNIBUS_ROUTER to an unibus-router binary");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        std::fs::write(
+            dir.path().join("publisher.token"),
+            "publisher-token-0123456789abcdef0123456789abcdef",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("consumer.token"),
+            "consumer-token-0123456789abcdef0123456789abcdef",
+        )
+        .unwrap();
+        let config = serde_json::json!({
+            "installation_id": "loam-live-test",
+            "listen": format!("127.0.0.1:{port}"),
+            "allow_insecure_lan": false,
+            "routes": [{
+                "kind": "loam.test.event.v1",
+                "target": {"mode": "capability", "name": "loam-test-consumer"}
+            }],
+            "nodes": [
+                {
+                    "producer_id": "loam-test-publisher",
+                    "token_file": "publisher.token",
+                    "zones": ["default"],
+                    "capabilities": ["loam-test-publisher"],
+                    "publishes": ["loam.test.event.v1"],
+                    "publish_zones": ["default"]
+                },
+                {
+                    "producer_id": "loam-test-consumer",
+                    "token_file": "consumer.token",
+                    "zones": ["default"],
+                    "capabilities": ["loam-test-consumer"],
+                    "publishes": []
+                }
+            ]
+        });
+        std::fs::write(dir.path().join("router.json"), config.to_string()).unwrap();
+        let mut child: Child = Command::new(router_bin)
+            .arg(dir.path().join("router.json"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let wait = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(Instant::now() < wait, "router did not bind loopback port");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let publisher_config = dir.path().join("publisher.json");
+        let consumer_config = dir.path().join("consumer.json");
+        std::fs::write(
+            &publisher_config,
+            serde_json::json!({
+                "installation_id": "loam-live-test",
+                "producer_id": "loam-test-publisher",
+                "hub_endpoint": format!("127.0.0.1:{port}"),
+                "token_file": "publisher.token",
+                "zones": ["default"],
+                "capabilities": ["loam-test-publisher"],
+                "schema_version": 2
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            &consumer_config,
+            serde_json::json!({
+                "installation_id": "loam-live-test",
+                "producer_id": "loam-test-consumer",
+                "hub_endpoint": format!("127.0.0.1:{port}"),
+                "token_file": "consumer.token",
+                "zones": ["default"],
+                "capabilities": ["loam-test-consumer"],
+                "schema_version": 2
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let publisher = UnibusBus::from_config_file(&publisher_config).unwrap();
+        let consumer = Arc::new(UnibusBus::from_config_file(&consumer_config).unwrap());
+        let package = unibus_package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let _image = LiveImage::start(
+            &plan,
+            None,
+            Some(consumer.clone()),
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        publisher
+            .publish("loam.test.event.v1", br#"{"from":"router"}"#, None, 0)
+            .unwrap();
+        let mut host = BusHost::new(Some(consumer));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let page =
+                unibus_api::Host::poll(&mut host, vec!["loam.test.event.v1".into()], None, 8)
+                    .unwrap();
+            if let Some(frame) = page.frames.first() {
+                assert_eq!(frame.body, br#"{"from":"router"}"#);
+                break;
+            }
+            assert!(Instant::now() < deadline, "router did not deliver event");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]
@@ -1029,6 +1299,7 @@ mod live_tests {
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         let mut image = LiveImage::start(
             &plan,
+            None,
             None,
             Some("test@example.invalid"),
             None,
@@ -1070,7 +1341,7 @@ mod live_tests {
         let actor = "test@example.invalid";
         let module = {
             let image =
-                LiveImage::start(&plan, None, Some(actor), None, &LivePolicy::all()).unwrap();
+                LiveImage::start(&plan, None, None, Some(actor), None, &LivePolicy::all()).unwrap();
             image.status().module_sha256
         };
         let base = crate::spore::Lock::parse(
@@ -1099,8 +1370,15 @@ mod live_tests {
             fungos_vfs::Expect::Any,
         )
         .unwrap();
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let status = image.status();
         assert!(
             status
@@ -1122,7 +1400,7 @@ mod live_tests {
         let actor = "test@example.invalid";
         let module = {
             let image =
-                LiveImage::start(&plan, None, Some(actor), None, &LivePolicy::all()).unwrap();
+                LiveImage::start(&plan, None, None, Some(actor), None, &LivePolicy::all()).unwrap();
             image.status().module_sha256
         };
         let base = crate::spore::Lock::parse(
@@ -1143,8 +1421,15 @@ mod live_tests {
             fungos_vfs::Expect::Any,
         )
         .unwrap();
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let status = image.status();
         assert!(
             status
@@ -1172,8 +1457,15 @@ mod live_tests {
         let replacement_sha = format!("{:x}", Sha256::digest(&replacement));
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         let actor = "test@example.invalid";
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let base_sha = image.status().module_sha256;
         let before = image.repl("(call)", Some(actor), None).unwrap();
         assert_eq!(before["probe"], 3);
@@ -1210,8 +1502,15 @@ mod live_tests {
         );
         drop(image);
 
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let status = image.status();
         assert_eq!(status.generation, 3);
         assert_eq!(status.module_sha256, replacement_sha);
@@ -1233,8 +1532,15 @@ mod live_tests {
         std::fs::write(&replacement_path, replacement_wat()).unwrap();
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         let actor = "test@example.invalid";
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let before = image.repl("(call)", Some(actor), None).unwrap();
         let error = image
             .repl(
@@ -1278,6 +1584,7 @@ mod live_tests {
         let mut image = LiveImage::start(
             &plan,
             Some(binding()),
+            None,
             Some(actor),
             Some(&vfs),
             &LivePolicy::all(),
@@ -1305,6 +1612,7 @@ mod live_tests {
         let mut image = LiveImage::start(
             &plan,
             Some(binding()),
+            None,
             Some(actor),
             Some(&vfs),
             &LivePolicy::all(),
@@ -1331,8 +1639,15 @@ mod live_tests {
         let sha = format!("{:x}", Sha256::digest(&bytes));
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         let actor = "test@example.invalid";
-        let mut image =
-            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let before = image.repl("(call)", Some(actor), None).unwrap();
         let error = image
             .repl(
@@ -1357,6 +1672,7 @@ mod live_tests {
         assert_eq!(plan.host_interfaces(), vec!["loam:image/handler@0.1.0"]);
         let mut image = LiveImage::start(
             &plan,
+            None,
             None,
             Some("test@example.invalid"),
             None,
