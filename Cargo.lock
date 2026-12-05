@@ -3379,6 +3379,7 @@ name = "loam-media"
 version = "0.1.0"
 dependencies = [
  "audiopus",
+ "audiopus_sys",
  "hound",
  "thiserror 2.0.21",
 ]
