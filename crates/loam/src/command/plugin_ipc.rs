@@ -104,9 +104,16 @@ impl Backend for Sidecar {
         if request.len() + 1 > self.limit {
             return Err(ipc::Error::Invalid);
         }
-        self.input.write_all(&request).map_err(|_| ipc::Error::Io)?;
-        self.input.write_all(b"\n").map_err(|_| ipc::Error::Io)?;
-        self.input.flush().map_err(|_| ipc::Error::Io)?;
+        // A sidecar that already exited closes the pipe before or during the
+        // write. That is the same unavailability as EOF on the read side; do
+        // not turn a normal shutdown into an `io` result.
+        self.input
+            .write_all(&request)
+            .map_err(|_| ipc::Error::Unavailable)?;
+        self.input
+            .write_all(b"\n")
+            .map_err(|_| ipc::Error::Unavailable)?;
+        self.input.flush().map_err(|_| ipc::Error::Unavailable)?;
         let line = read_bounded_line(&mut self.output, self.limit)?;
         let response: serde_json::Value =
             serde_json::from_slice(&line).map_err(|_| ipc::Error::Invalid)?;
