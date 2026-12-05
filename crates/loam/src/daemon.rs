@@ -124,6 +124,10 @@ pub enum Request {
         image: Option<String>,
         #[serde(default)]
         image_socket: Option<String>,
+        #[serde(default)]
+        floating: bool,
+        #[serde(default)]
+        focus: bool,
     },
     WindowStop {
         id: String,
@@ -1413,7 +1417,19 @@ impl Daemon {
                 height,
                 image,
                 image_socket,
-            } => self.window_start(id, url, title, width, height, image, image_socket),
+                floating,
+                focus,
+            } => self.window_start(
+                id,
+                url,
+                title,
+                width,
+                height,
+                image,
+                image_socket,
+                floating,
+                focus,
+            ),
             Request::WindowStop { id } => self.window_stop(&id),
             Request::Reload => self.reload_request(),
             Request::Shutdown => self.shutdown(),
@@ -1879,6 +1895,8 @@ impl Daemon {
         height: u32,
         image: Option<String>,
         image_socket: Option<String>,
+        floating: bool,
+        focus: bool,
     ) -> Value {
         if id.trim().is_empty() {
             return error("window id must not be empty");
@@ -1915,6 +1933,12 @@ impl Daemon {
         }
         if let Some(socket) = image_socket.as_deref() {
             command.arg("--image-socket").arg(socket);
+        }
+        if floating {
+            command.arg("--floating");
+        }
+        if focus {
+            command.arg("--focus");
         }
         let child = match command.spawn() {
             Ok(child) => child,
@@ -2563,6 +2587,8 @@ kind = "web"
                 height: 600,
                 image: None,
                 image_socket: None,
+                floating: false,
+                focus: false,
             },
         )
         .unwrap();
