@@ -121,12 +121,18 @@ records into that ordinary VFS namespace:
 ```text
 loam/images/<spore-id>/activation.json
 loam/images/<spore-id>/patches/<patch-id>.json
+loam/images/<spore-id>/patches/<patch-id>.asc
 ```
 
 A patch names the exact package lock digest and module SHA-256 it was made
-against. A start refuses an activation whose package or module no longer
-matches: `incompatible activation`. Starting with the same record after a
-restart sets the handler and generation from the record, so the next call sees
+against. When the execution context sets `image_signing_key`, the host signs
+the canonical patch bytes with that existing key and stores the detached
+signature beside the patch. When it sets `image_patch_keys`, every loaded or
+adopted patch must carry a valid signature from one of those keys; an unsigned
+or untrusted patch is refused. A start does not brick when an activation's package or module no longer
+matches. It starts the built-in implementation and reports the refusal in
+`desired_error`; an explicit `(activate)` against that record still fails. A
+valid record sets the handler and generation on restart, so the next call sees
 the same value without replacing the module or reconnecting the consumer.
 
 `activation.json` is the desired record. `image status` reports it as
@@ -137,6 +143,23 @@ the same patch with the local actor, and only then does the handler apply it.
 After that, restart replay is authorized by the local record. `(rollback)`
 advances the generation and selects the patch's parent, or the built-in
 implementation when there is no parent.
+
+Scopes are explicit. An execution context may set:
+
+```toml
+image_scopes = ["inspect", "call", "patch", "activate", "rollback"]
+image_signing_key = "581398A72C9F8330B9530EA05870364245897A4B"
+image_patch_keys = ["581398A72C9F8330B9530EA05870364245897A4B"]
+```
+
+A context without `image_scopes` is read-only (`inspect`, `call`). `patch`
+covers `(patch ...)` and `(clear)`; `activate` covers `(activate)`; `rollback`
+covers `(rollback)`. The actor must still equal the context principal.
+
+Each image reports an `instance` token that is stable for the life of the
+process and changes on restart. Generation is the CAS value for mutation; the
+activation head is written with a VFS version precondition, so two writers
+cannot silently replace each other.
 
 This is durable safe-point activation, not code replacement. It still cannot
 replace `module.wasm`, change WIT, widen a grant, or edit the signed package.
@@ -151,4 +174,6 @@ The source-overlay `loam edit` patch path is separate and still says
   restart_required: false because it does not replace a module.
 VFS sync is not activation: it moves records, and an explicit local
   `(activate)` is required when the author principal differs.
+A trusted-patch context refuses an unsigned patch; a patch is not trusted
+  merely because it is present in the VFS.
 ```
