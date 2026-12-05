@@ -483,9 +483,19 @@ pub struct Placement {
     /// Device classes this package is meant for. Empty means anywhere.
     #[serde(default)]
     pub devices: Vec<String>,
-    /// Hardware or host capability it cannot run without, e.g. `gpu`, `camera`.
+    /// Legacy free-form hardware or host capability, e.g. `gpu`, `camera`.
+    ///
+    /// Keep this for packages written before the typed table. New packages
+    /// should use `hardware`, which a host can evaluate without parsing a
+    /// string.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Typed hard constraints. Empty means no hardware-specific requirement.
+    ///
+    /// This is a request, not a grant or a lease. Mycelium observation,
+    /// signed authorization and owner consent remain separate inputs.
+    #[serde(default)]
+    pub hardware: Vec<crate::placement::HardwareRequirement>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1124,6 +1134,7 @@ impl Manifest {
             "placement": self.placement.as_ref().map(|placement| serde_json::json!({
                 "devices": placement.devices,
                 "requires": placement.requires,
+                "hardware": placement.hardware,
             })),
             "presentation": self.presentation.as_ref().map(|presentation| serde_json::json!({
                 "badge": presentation.badge,
@@ -1667,6 +1678,9 @@ impl Manifest {
                         DEVICES.join(", ")
                     )));
                 }
+            }
+            for requirement in &placement.hardware {
+                requirement.validate().map_err(Error::Invalid)?;
             }
         }
         if let Some(description) = &self.spore.description {
