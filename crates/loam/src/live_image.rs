@@ -13,7 +13,7 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -29,16 +29,105 @@ use crate::{
     host::{WasiHost, WasiHostBuilder},
     image::ImageHostPlan,
     image_handler::{ImageHandler, ImageHandlerState},
-    live_activation::{ActivationStore, ActivationView},
+    live_activation::{ActivationStore, ActivationView, MAX_PATCH_VALUE},
     policy::WasiHostPolicy,
     records_host::RecordsBookHost,
 };
 
 const CALL_DEADLINE: Duration = Duration::from_secs(5);
-const MAX_PATCH_VALUE: u32 = 1_000_000;
+const MAX_REPL_BYTES: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageScope {
+    Inspect,
+    Call,
+    Patch,
+    Activate,
+    Rollback,
+}
+
+impl ImageScope {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "inspect" => Ok(Self::Inspect),
+            "call" => Ok(Self::Call),
+            "patch" => Ok(Self::Patch),
+            "activate" => Ok(Self::Activate),
+            "rollback" => Ok(Self::Rollback),
+            other => bail!("unknown image scope {other:?}"),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Inspect => "inspect",
+            Self::Call => "call",
+            Self::Patch => "patch",
+            Self::Activate => "activate",
+            Self::Rollback => "rollback",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LivePolicy {
+    pub scopes: Vec<ImageScope>,
+    pub signing_key: Option<String>,
+    pub trusted_patch_keys: Vec<String>,
+}
+
+impl LivePolicy {
+    pub fn all() -> Self {
+        Self {
+            scopes: vec![
+                ImageScope::Inspect,
+                ImageScope::Call,
+                ImageScope::Patch,
+                ImageScope::Activate,
+                ImageScope::Rollback,
+            ],
+            signing_key: None,
+            trusted_patch_keys: Vec::new(),
+        }
+    }
+
+    pub fn read_only() -> Self {
+        Self {
+            scopes: vec![ImageScope::Inspect, ImageScope::Call],
+            signing_key: None,
+            trusted_patch_keys: Vec::new(),
+        }
+    }
+
+    pub fn from_parts(
+        scopes: Option<Vec<String>>,
+        signing_key: Option<String>,
+        trusted_patch_keys: Vec<String>,
+    ) -> Result<Self> {
+        let scopes = scopes
+            .map(|values| {
+                values
+                    .iter()
+                    .map(|value| ImageScope::parse(value))
+                    .collect()
+            })
+            .transpose()?
+            .unwrap_or_else(|| Self::read_only().scopes);
+        Ok(Self {
+            scopes,
+            signing_key: signing_key.filter(|key| !key.trim().is_empty()),
+            trusted_patch_keys: trusted_patch_keys
+                .into_iter()
+                .filter(|key| !key.trim().is_empty())
+                .collect(),
+        })
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LiveStatus {
+    pub instance: String,
+    pub scopes: Vec<String>,
     pub pid: u32,
     pub generation: u64,
     pub module_sha256: String,
@@ -48,6 +137,8 @@ pub struct LiveStatus {
     pub activation: Option<ActivationView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desired: Option<ActivationView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desired_error: Option<String>,
 }
 
 pub struct LiveImage {
@@ -55,6 +146,7 @@ pub struct LiveImage {
     store: Store<WasiHost>,
     instance: Instance,
     handler: ImageHandler,
+    instance_id: String,
     module_sha256: String,
     spore_id: String,
     base_digest: String,
@@ -64,6 +156,8 @@ pub struct LiveImage {
     activation_store: Option<ActivationStore>,
     activation: Option<ActivationView>,
     desired: Option<ActivationView>,
+    desired_error: Option<String>,
+    scopes: Vec<ImageScope>,
 }
 
 impl LiveImage {
@@ -72,6 +166,7 @@ impl LiveImage {
         records: Option<RecordsBinding>,
         principal: Option<&str>,
         vfs_root: Option<&std::path::Path>,
+        policy: &LivePolicy,
     ) -> Result<Self> {
         let Some(principal) = principal.filter(|actor| !actor.trim().is_empty()) else {
             bail!("a native image requires a named principal");
@@ -117,31 +212,48 @@ impl LiveImage {
             .context("compile live image component")?;
 
         let handler: ImageHandler = Arc::new(Mutex::new(ImageHandlerState::default()));
-        let mut activation_store = vfs_root.map(ActivationStore::open).transpose()?;
+        let mut activation_store = vfs_root
+            .map(|root| {
+                ActivationStore::open_with(
+                    root,
+                    policy.signing_key.clone(),
+                    policy.trusted_patch_keys.clone(),
+                )
+            })
+            .transpose()?;
         let mut generation = 1;
         let mut activation = None;
         let mut desired = None;
-        if let Some(store) = activation_store.as_mut()
-            && let Some(current) =
-                store.current(&manifest.spore.id, &base_digest, &module_sha256)?
-        {
-            desired = Some(current.view(None));
-            // A record that arrived by VFS sync is desired state, not a local
-            // execution grant. Only the image principal that made the record
-            // may replay it without an explicit `(activate)`.
-            if current.actor == principal {
-                generation = current.generation;
-                if let Some(value) = current.value {
-                    if value > MAX_PATCH_VALUE {
-                        bail!("active patch value {value} exceeds the bound {MAX_PATCH_VALUE}");
+        let mut desired_error = None;
+        if let Some(store) = activation_store.as_mut() {
+            // A stale, unsigned, or otherwise unusable desired record must not
+            // brick the image. Start the built-in implementation and surface
+            // the refusal; mutations still fail closed against the record.
+            match store.current(&manifest.spore.id, &base_digest, &module_sha256) {
+                Ok(Some(current)) => {
+                    desired = Some(current.view(None));
+                    // A record that arrived by VFS sync is desired state, not a
+                    // local execution grant. Only the image principal that made
+                    // the record may replay it without an explicit `(activate)`.
+                    if current.actor == principal {
+                        generation = current.generation;
+                        if let Some(value) = current.value {
+                            if value > MAX_PATCH_VALUE {
+                                bail!(
+                                    "active patch value {value} exceeds the bound {MAX_PATCH_VALUE}"
+                                );
+                            }
+                            let mut state = handler
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("handler lock poisoned"))?;
+                            state.override_value = Some(value);
+                            state.last_patch_actor = Some(current.actor.clone());
+                        }
+                        activation = Some(current.view(None));
                     }
-                    let mut state = handler
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("handler lock poisoned"))?;
-                    state.override_value = Some(value);
-                    state.last_patch_actor = Some(current.actor.clone());
                 }
-                activation = Some(current.view(None));
+                Ok(None) => {}
+                Err(error) => desired_error = Some(format!("{error:#}")),
             }
         }
         let mut builder =
@@ -179,11 +291,24 @@ impl LiveImage {
             .map_err(anyhow::Error::from)
             .context("live image must export probe: func() -> u32")?;
 
+        let started_ms = now_ms();
+        let mut hasher = Sha256::new();
+        hasher.update(manifest.spore.id.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(base_digest.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(module_sha256.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(std::process::id().to_be_bytes());
+        hasher.update(b"\0");
+        hasher.update(started_ms.to_be_bytes());
+        let instance_id = format!("{:x}", hasher.finalize());
         Ok(Self {
             engine,
             store,
             instance,
             handler,
+            instance_id,
             module_sha256,
             spore_id: manifest.spore.id.clone(),
             base_digest,
@@ -193,6 +318,8 @@ impl LiveImage {
             activation_store,
             activation,
             desired,
+            desired_error,
+            scopes: policy.scopes.clone(),
         })
     }
 
@@ -223,11 +350,22 @@ impl LiveImage {
         if actor != self.principal {
             bail!("image repl is not authorized for actor {actor:?}");
         }
+        if source.len() > MAX_REPL_BYTES {
+            bail!("image repl source exceeds the {MAX_REPL_BYTES}-byte bound");
+        }
         let command = parse_repl(source)?;
+        let required = command.scope();
+        if !self.scopes.contains(&required) {
+            bail!(
+                "image repl scope {:?} is not granted for this image",
+                required.as_str()
+            );
+        }
         match command {
             Repl::Inspect => Ok(serde_json::to_value(self.status())?),
             Repl::Call => Ok(serde_json::json!({
                 "pid": std::process::id(),
+                "instance": self.instance_id,
                 "generation": self.generation,
                 "probe": self.probe()?,
             })),
@@ -310,6 +448,9 @@ impl LiveImage {
         activated: &crate::live_activation::Activation,
         view: Option<ActivationView>,
     ) -> Result<()> {
+        if activated.value.is_some_and(|value| value > MAX_PATCH_VALUE) {
+            bail!("active patch value exceeds the bound {MAX_PATCH_VALUE}");
+        }
         {
             let mut state = self
                 .handler
@@ -342,6 +483,12 @@ impl LiveImage {
             .map(|state| state.clone())
             .unwrap_or_default();
         LiveStatus {
+            instance: self.instance_id.clone(),
+            scopes: self
+                .scopes
+                .iter()
+                .map(|scope| scope.as_str().to_string())
+                .collect(),
             pid: std::process::id(),
             generation: self.generation,
             module_sha256: self.module_sha256.clone(),
@@ -349,6 +496,7 @@ impl LiveImage {
             records_linked: self.records_linked,
             activation: self.activation.clone(),
             desired: self.desired.clone(),
+            desired_error: self.desired_error.clone(),
         }
     }
 
@@ -378,6 +526,24 @@ enum Repl {
     Activate,
     Rollback,
     Patch { name: String, value: u32 },
+}
+
+impl Repl {
+    fn scope(&self) -> ImageScope {
+        match self {
+            Self::Inspect => ImageScope::Inspect,
+            Self::Call => ImageScope::Call,
+            Self::Clear | Self::Patch { .. } => ImageScope::Patch,
+            Self::Activate => ImageScope::Activate,
+            Self::Rollback => ImageScope::Rollback,
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as u64)
 }
 
 /// A deliberately tiny REPL. It is not a Soil reader and it cannot reach a
@@ -493,7 +659,8 @@ mod live_tests {
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         let actor = "test@example.invalid";
 
-        let mut image = LiveImage::start(&plan, None, Some(actor), Some(&vfs)).unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
         let patched = image
             .repl("(patch record-count 7)", Some(actor), Some(1))
@@ -502,7 +669,8 @@ mod live_tests {
         assert!(patched["activation"]["patch_id"].is_string());
         drop(image);
 
-        let mut image = LiveImage::start(&plan, None, Some(actor), Some(&vfs)).unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
         let replayed = image.repl("(call)", Some(actor), None).unwrap();
         assert_eq!(replayed["probe"], 7);
         assert_eq!(replayed["generation"], 2);
@@ -512,14 +680,15 @@ mod live_tests {
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
         drop(image);
 
-        let image = LiveImage::start(&plan, None, Some(actor), Some(&vfs)).unwrap();
+        let image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
         let after = image.status();
         assert_eq!(after.generation, 3);
         assert_eq!(after.handler.override_value, None);
     }
 
     #[test]
-    fn an_incompatible_patch_is_refused_at_start() {
+    fn an_incompatible_patch_is_surfaced_without_bricking_start() {
         let dir = tempfile::tempdir().unwrap();
         let package = package(dir.path());
         let vfs = dir.path().join("vfs");
@@ -527,20 +696,25 @@ mod live_tests {
         let actor = "test@example.invalid";
         let mut store = ActivationStore::open(&vfs).unwrap();
         let module = {
-            let image = LiveImage::start(&plan, None, Some(actor), None).unwrap();
+            let image =
+                LiveImage::start(&plan, None, Some(actor), None, &LivePolicy::all()).unwrap();
             image.status().module_sha256
         };
         store
             .activate("test.live", &"0".repeat(64), &module, actor, Some(9))
             .unwrap();
-        let error = match LiveImage::start(&plan, None, Some(actor), Some(&vfs)) {
-            Ok(_) => panic!("an incompatible patch must not start"),
-            Err(error) => error,
-        };
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let status = image.status();
         assert!(
-            error.to_string().contains("incompatible activation"),
-            "{error:#}"
+            status
+                .desired_error
+                .as_deref()
+                .is_some_and(|error| error.contains("incompatible activation")),
+            "{:?}",
+            status.desired_error
         );
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
     }
 
     #[test]
@@ -553,7 +727,8 @@ mod live_tests {
         let node = "b@example.invalid";
         let mut store = ActivationStore::open(&vfs).unwrap();
         let module = {
-            let image = LiveImage::start(&plan, None, Some(author), None).unwrap();
+            let image =
+                LiveImage::start(&plan, None, Some(author), None, &LivePolicy::all()).unwrap();
             image.status().module_sha256
         };
         let base = crate::spore::Lock::parse(
@@ -565,7 +740,8 @@ mod live_tests {
             .activate("test.live", &base, &module, author, Some(9))
             .unwrap();
 
-        let mut image = LiveImage::start(&plan, None, Some(node), Some(&vfs)).unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, Some(node), Some(&vfs), &LivePolicy::all()).unwrap();
         assert!(image.status().desired.is_some());
         assert!(image.status().activation.is_none());
         assert_eq!(image.repl("(call)", Some(node), None).unwrap()["probe"], 3);
@@ -574,8 +750,47 @@ mod live_tests {
         assert_eq!(image.repl("(call)", Some(node), None).unwrap()["probe"], 9);
         drop(image);
 
-        let mut image = LiveImage::start(&plan, None, Some(node), Some(&vfs)).unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, Some(node), Some(&vfs), &LivePolicy::all()).unwrap();
         assert_eq!(image.repl("(call)", Some(node), None).unwrap()["probe"], 9);
+    }
+
+    #[test]
+    fn scoped_policy_denies_mutation_without_the_patch_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let policy = LivePolicy {
+            scopes: vec![ImageScope::Inspect, ImageScope::Call],
+            signing_key: None,
+            trusted_patch_keys: Vec::new(),
+        };
+        let mut image = LiveImage::start(&plan, None, Some(actor), None, &policy).unwrap();
+        assert!(image.repl("(inspect)", Some(actor), None).is_ok());
+        let error = image
+            .repl("(patch record-count 7)", Some(actor), Some(1))
+            .unwrap_err();
+        assert!(error.to_string().contains("scope \"patch\" is not granted"));
+    }
+
+    #[test]
+    fn a_trusted_patch_key_rejects_an_unsigned_local_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let vfs = dir.path().join("vfs");
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let policy = LivePolicy {
+            scopes: LivePolicy::all().scopes,
+            signing_key: None,
+            trusted_patch_keys: vec!["0000000000000000000000000000000000000000".into()],
+        };
+        let mut image = LiveImage::start(&plan, None, Some(actor), Some(&vfs), &policy).unwrap();
+        let error = image
+            .repl("(patch record-count 7)", Some(actor), Some(1))
+            .unwrap_err();
+        assert!(error.to_string().contains("unsigned"), "{error:#}");
     }
 
     #[test]
@@ -585,7 +800,14 @@ mod live_tests {
         let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
         assert!(plan.refused.is_empty());
         assert_eq!(plan.host_interfaces(), vec!["loam:image/handler@0.1.0"]);
-        let mut image = LiveImage::start(&plan, None, Some("test@example.invalid"), None).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .unwrap();
         let before = image
             .repl("(call)", Some("test@example.invalid"), None)
             .unwrap();
