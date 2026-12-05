@@ -1644,8 +1644,12 @@ impl Daemon {
             let principal = execution
                 .as_ref()
                 .and_then(|execution| execution.principal_actor.as_deref());
-            let native = match crate::live_image::LiveImage::start(&typed_plan, records, principal)
-            {
+            let native = match crate::live_image::LiveImage::start(
+                &typed_plan,
+                records,
+                principal,
+                vfs_root.as_deref(),
+            ) {
                 Ok(native) => native,
                 Err(failure) => return error(format!("start native image: {failure:#}")),
             };
