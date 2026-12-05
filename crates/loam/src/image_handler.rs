@@ -63,10 +63,9 @@ impl handler::Host for WasiHost {
         let Some(handler) = self.image_handler.as_ref() else {
             return 0;
         };
-        let Ok(mut state) = handler.lock() else {
+        let Ok(state) = handler.lock() else {
             return 0;
         };
-        state.calls = state.calls.saturating_add(1);
         state.override_value.unwrap_or(0)
     }
 
