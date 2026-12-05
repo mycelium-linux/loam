@@ -12,6 +12,7 @@ allowed = {
     "loam",
     "loam-surface",
     "loam-media",
+    "loam-consent",
     "loam-ble-api",
     "loam-ble-host",
     "loam-ble-sim",
