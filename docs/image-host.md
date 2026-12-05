@@ -74,16 +74,33 @@ can be linked.
 The plan is not generated Rust and not a bytecode format. It is the set of
 typed WIT imports Loam may satisfy for the image runtime.
 
-## Not in this slice
+A plan now also has `host` entries for capabilities Loam links itself:
+`soil:records`, `soil:index`, `soil:time`, `soil:unibus`, `soil:vfs`, and
+`loam:image`. Those still need a covering grant; they are not implicit
+providers.
+
+## Native live image
+
+For a package with a compiled module, `loamd image start` now uses an in-process
+`LiveImage` store by default. It builds the same `WasiHost` used by commands and
+HTTP services, links the granted Records host, and keeps one `Store` for the
+image lifetime. `--image-runtime native` selects it explicitly;
+`--image-runtime /path/to/soil-image` keeps the external runtime for an image
+that needs a source interpreter.
+
+The generic `loam:image/handler` seam lets a provider select an implementation
+at a safe point. It is not compiled-code hot swapping. See
+[`live-image.md`](live-image.md) for the receipt, the closed REPL vocabulary,
+CAS generation checks, and the durable-patch boundary.
+
+## Still not in this slice
 
 ```text
 tend.soil parser (Soil owns it)
-image start/eval/status/stop in loamd
-snapshot/restore/reload
-REPL attach policy
-generation/rollback pointers
+snapshot/restore
+source-level image evaluation in Loam
+durable patch/activation replay and rollback
 ```
 
-Those need the Soil image runtime command and its snapshot/restore protocol.
-Loam should call `image/snapshot -> bytes` and `image/restore(bytes)` rather
-than interpret the image itself.
+The native path is for compiled component images. A source-only image still
+uses the external runtime, and that runtime is not the end-state host.

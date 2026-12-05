@@ -1,0 +1,20 @@
+// A generic live-image dispatch seam.
+//
+// A provider that chooses to be patchable imports this interface instead of
+// hard-coding one implementation choice. The host owns the state; the guest
+// still exports its normal typed WIT. A patch changes the host handler at a
+// bounded safe point, not compiled code.
+package loam:image@0.1.0;
+
+interface handler {
+  /// -1 means no override is active. Any other value selects an override.
+  override: func() -> s32;
+  /// The current override value. Callers must check `override` first.
+  value: func() -> u32;
+  /// Monotonic host-side call count for diagnostics.
+  calls: func() -> u64;
+}
+
+world handler-host {
+  import handler;
+}

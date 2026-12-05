@@ -100,6 +100,8 @@ pub struct WasiHostBuilder {
     /// Optional `soil:inference` provider, shared across request stores.
     #[cfg(feature = "inference")]
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
+    /// `loam:image/handler` state for a live image store.
+    pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
 }
 
 /// What a Spore's granted dependencies look like from the host, for `/readyz`.
@@ -236,6 +238,16 @@ impl WasiHostBuilder {
         self.records.is_some()
     }
 
+    /// Link the generic `loam:image/handler` seam for a live image store.
+    pub fn image_handler(mut self, handler: crate::image_handler::ImageHandler) -> Self {
+        self.image_handler = Some(handler);
+        self
+    }
+
+    pub fn has_image_handler(&self) -> bool {
+        self.image_handler.is_some()
+    }
+
     /// Link `soil:http` for this host.
     ///
     /// The capability decides what may be reached and how; without it the
@@ -303,6 +315,7 @@ impl WasiHostBuilder {
             streams: self.streams.clone(),
             #[cfg(feature = "inference")]
             inference: self.inference.clone(),
+            image_handler: self.image_handler.clone(),
         })
     }
 
@@ -371,6 +384,8 @@ pub struct WasiHost {
     streams: Option<Arc<StreamHub>>,
     #[cfg(feature = "inference")]
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
+    /// `loam:image/handler` state for a live image store.
+    pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
 }
 
 impl vfs::Host for WasiHost {

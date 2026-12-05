@@ -78,6 +78,12 @@ A first `--root` replaces the configured roots; later `--root` flags append.
 whether the web surface is served. Live leases, log files, the socket, and
 installed package state are runtime state, not configuration.
 
+An image with a compiled module uses the in-process native store by default.
+`--image-runtime native` is explicit; a filesystem path keeps the external
+runtime. The native store links Records from the execution context, keeps one
+Store for the image lifetime, and accepts only the bounded live-image REPL
+vocabulary. See [`live-image.md`](live-image.md).
+
 Records and Unibus can be configured the same way as `loam run`:
 
 ```sh

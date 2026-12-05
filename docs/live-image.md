@@ -1,0 +1,127 @@
+# Native live image
+
+Status: first executable slice, 2026-12-05. This is the in-process image path
+used when a package has a compiled module. It does not start `soil-image` and it
+does not add a second evaluator.
+
+## What it is
+
+```text
+installed Soil provider Spore
+  -> normal Loam composition (provider export satisfies consumer import)
+  -> image package with the composed runtime
+  -> loamd native image store
+  -> Loam WasiHost: Records + loam:image/handler
+  -> same Store for every probe call
+```
+
+The image package still uses `spore.toml`, `spore.lock`, `module.wasm`, a normal
+provider root and the existing `ImageHostPlan`. The plan now distinguishes:
+
+- `imports`: installed providers that satisfy a component import;
+- `host`: host capabilities (`soil:records`, `soil:index`, `soil:time`,
+  `soil:unibus`, `soil:vfs`, `loam:image`) that Loam links itself;
+- `refused`: an import with no covering grant or no provider.
+
+Host capabilities still need a covering `[grants]` entry. The host being able to
+link something is not a grant.
+
+## Safe-point handler
+
+Compiled WASM exports are not hot-editable. A provider that wants a live choice
+imports the generic seam:
+
+```wit
+package loam:image@0.1.0;
+
+interface handler {
+  override: func() -> s32;   // -1 = built-in implementation
+  value: func() -> u32;      // active override
+  calls: func() -> u64;      // host-side call count
+}
+```
+
+The provider keeps its normal typed export, e.g.
+`marbles:facade/facets@0.1.0.record-count`. It calls `override`; when the host
+has no patch it uses its built-in Records implementation, otherwise it returns
+the handler value. The consumer's WIT does not change and is not reconnected.
+
+The host owns `ImageHandlerState` in the per-image `WasiHost`. A patch updates
+that state and increments the image generation. It does not rewrite bytes,
+replace the component, restart a process, or widen a grant.
+
+## Control surface
+
+```sh
+loamd image start ./marbles-live-image --id live --context live --socket SOCK
+loamd image status live --socket SOCK
+loamd image eval live '(call)' --actor person@example.test --socket SOCK
+loamd image eval live '(patch record-count 7)' \
+  --actor person@example.test --expect 1 --socket SOCK
+loamd image eval live '(call)' --actor person@example.test --socket SOCK
+loamd image eval live '(clear)' \
+  --actor person@example.test --expect 2 --socket SOCK
+```
+
+`image eval` is a closed vocabulary: `(inspect)`, `(call)`, `(clear)`, and
+`(patch record-count N)`. It is not a Soil reader, does not accept arbitrary
+source, and cannot call a capability. The actor must equal the image context's
+principal. `--expect` is the optimistic CAS generation; a stale value is
+refused before the handler changes.
+
+The call deadline is 5 seconds. Patch values are bounded to 1,000,000. The same
+`Store` is reused, so the handler's state and the instance's linear memory live
+for the image lifetime.
+
+## Receipt from the first run
+
+Provider:
+`marbles.facade.live` (Soil, imports `soil:records` and `loam:image/handler`,
+exports `marbles:facade/facets@0.1.0`).
+
+Consumer:
+`marbles:consumer@0.1.0` (Soil, imports the facade, exports world-level
+`probe: func() -> u32`).
+
+Image:
+`marbles.live.image` (composed runtime, grants `soil:records` and `loam:image`).
+
+```text
+plan: host = soil:records/records@0.1.0, loam:image/handler@0.1.0
+start: mode native, pid 97852, generation 1
+(call):      {"pid":97852,"generation":1,"probe":1}
+(patch 7):   {"pid":97852,"generation":2,"handler":{"calls":0,"override_value":7}}
+(call):      {"pid":97852,"generation":2,"probe":7}
+(clear):     {"pid":97852,"generation":3,"handler":{"override_value":null}}
+(call):      {"pid":97852,"generation":3,"probe":1}
+```
+
+The same PID, image id and Store are used across all calls. The consumer WIT
+never changed. The second records-scope image returned `2` for its own isolated
+book while the first image stayed at its patched value.
+
+Refusals observed in the same run:
+
+```text
+unauthorized actor        -> image repl is not authorized for actor ...
+stale patch generation    -> stale image generation: expected 1, current 3
+arbitrary source          -> unsupported image repl command
+no records binding        -> native image imports soil:records but no records binding is configured
+```
+
+## Boundaries
+
+```text
+This is transient evaluation state, not a durable activation.
+A restart creates a fresh Store and loses the patch.
+There is no VFS patch replay, versioned patch history, or rollback yet.
+Guest static state is not independently observable; the retained state receipt
+  is the per-image host handler plus the same Store/PID/generation.
+Resource exports and async exports still follow Loam's existing linker limits.
+The source-overlay `loam edit` patch path is separate and still says
+  restart_required: false because it does not replace a module.
+```
+
+The next increment is durable patch storage under the personal VFS with
+versioned activation, restart replay and explicit rollback. Until that lands,
+do not describe this as durable hot activation.
