@@ -120,6 +120,10 @@ pub enum Request {
         title: String,
         width: u32,
         height: u32,
+        #[serde(default)]
+        image: Option<String>,
+        #[serde(default)]
+        image_socket: Option<String>,
     },
     WindowStop {
         id: String,
@@ -1407,7 +1411,9 @@ impl Daemon {
                 title,
                 width,
                 height,
-            } => self.window_start(id, url, title, width, height),
+                image,
+                image_socket,
+            } => self.window_start(id, url, title, width, height, image, image_socket),
             Request::WindowStop { id } => self.window_stop(&id),
             Request::Reload => self.reload_request(),
             Request::Shutdown => self.shutdown(),
@@ -1863,6 +1869,7 @@ impl Daemon {
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn window_start(
         &self,
         id: String,
@@ -1870,6 +1877,8 @@ impl Daemon {
         title: String,
         width: u32,
         height: u32,
+        image: Option<String>,
+        image_socket: Option<String>,
     ) -> Value {
         if id.trim().is_empty() {
             return error("window id must not be empty");
@@ -1890,7 +1899,8 @@ impl Daemon {
             return error(format!("window {id:?} already exists"));
         }
         let started_ms = now_millis();
-        let child = match Command::new(&runtime)
+        let mut command = Command::new(&runtime);
+        command
             .arg("--url")
             .arg(&url)
             .arg("--title")
@@ -1899,9 +1909,14 @@ impl Daemon {
             .arg(format!("{width}x{height}"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
-            .spawn()
-        {
+            .stderr(Stdio::inherit());
+        if let Some(image) = image.as_deref() {
+            command.arg("--image").arg(image);
+        }
+        if let Some(socket) = image_socket.as_deref() {
+            command.arg("--image-socket").arg(socket);
+        }
+        let child = match command.spawn() {
             Ok(child) => child,
             Err(failure) => {
                 return error(format!(
@@ -2546,6 +2561,8 @@ kind = "web"
                 title: "test".into(),
                 width: 800,
                 height: 600,
+                image: None,
+                image_socket: None,
             },
         )
         .unwrap();
