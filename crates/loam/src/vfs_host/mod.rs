@@ -17,7 +17,7 @@ use std::{
 };
 
 use anyhow::Context;
-use fungos_vfs::{Expect, Hydration, Vfs, VfsError, normalize_path};
+use fungos_vfs::{ContentId, Expect, Hydration, Vfs, VfsError, normalize_path};
 use wasmtime::component::{HasSelf, Linker, Resource};
 
 wasmtime::component::bindgen!({
@@ -534,6 +534,47 @@ impl vfs::Host for VfsHost {
     }
 }
 
+impl VfsHost {
+    /// Read a range by whole-content identity.
+    ///
+    /// `find` answers *where* bytes live; this answers *the bytes* without
+    /// making the caller treat a path as the authority. The host picks the
+    /// first path in path order, then re-checks that the path still reports the
+    /// requested identity before returning anything. A path that changed under
+    /// the index is `stale`, not a different file served under the old id.
+    pub(crate) fn read_by_content(
+        &mut self,
+        content_id: &str,
+        offset: u64,
+        length: u32,
+    ) -> Result<vfs::Chunk, cid::Error> {
+        if length == 0 || length > MAX_RANGE {
+            return Err(cid::Error::OverBudget);
+        }
+        let requested = ContentId::parse(content_id).map_err(|_| cid::Error::Invalid)?;
+        let page = <Self as cid::Host>::find(self, content_id.to_owned(), 0, 1)?;
+        let Some(entry) = page.entries.into_iter().next() else {
+            return Err(cid::Error::NotFound);
+        };
+        let chunk = <Self as vfs::Host>::read(self, entry.path, offset, length).map_err(
+            |error| match error {
+                vfs::Error::Denied => cid::Error::Denied,
+                vfs::Error::NotFound | vfs::Error::Stale => cid::Error::Stale,
+                vfs::Error::NotHydrated => cid::Error::NotHydrated,
+                vfs::Error::OverBudget => cid::Error::OverBudget,
+                vfs::Error::Invalid => cid::Error::Invalid,
+                vfs::Error::NotDirectory | vfs::Error::IsDirectory | vfs::Error::Io => {
+                    cid::Error::Io
+                }
+            },
+        )?;
+        if chunk.content_id != requested.to_string() {
+            return Err(cid::Error::Stale);
+        }
+        Ok(chunk)
+    }
+}
+
 impl cid::Host for VfsHost {
     fn find(
         &mut self,
@@ -568,6 +609,15 @@ impl cid::Host for VfsHost {
             None
         };
         Ok(cid::Page { entries, next })
+    }
+
+    fn read(
+        &mut self,
+        content_id: String,
+        offset: u64,
+        length: u32,
+    ) -> Result<vfs::Chunk, cid::Error> {
+        self.read_by_content(&content_id, offset, length)
     }
 }
 
@@ -1009,6 +1059,53 @@ mod tests {
         let elsewhere =
             <VfsHost as cid::Host>::find(&mut host, first.clone(), 0, 10).expect("content lookup");
         assert_eq!(elsewhere.entries.len(), 2);
+    }
+
+    #[test]
+    fn reads_by_content_id_and_refuses_an_unknown_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path());
+        let mut host = VfsHost::open(dir.path()).unwrap();
+        let id = fungos_vfs::ContentId::from_bytes(b"hello greece trip").to_string();
+        let chunk = <VfsHost as cid::Host>::read(&mut host, id.clone(), 6, 6).unwrap();
+        assert_eq!(chunk.data, b"greece");
+        assert_eq!(chunk.content_id, id);
+        assert!(!chunk.eof);
+
+        let missing = fungos_vfs::ContentId::from_bytes(b"not in this workspace").to_string();
+        assert!(matches!(
+            <VfsHost as cid::Host>::read(&mut host, missing, 0, 1),
+            Err(cid::Error::NotFound)
+        ));
+        assert!(matches!(
+            <VfsHost as cid::Host>::read(&mut host, "blake3:not-hex".into(), 0, 1),
+            Err(cid::Error::Invalid)
+        ));
+    }
+
+    #[test]
+    fn replacing_a_path_does_not_serve_the_old_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut vfs = Vfs::open(dir.path()).unwrap();
+            vfs.put("live.txt", b"old bytes", "text/plain", Expect::Any)
+                .unwrap();
+        }
+        let mut host = VfsHost::open(dir.path()).unwrap();
+        let old = fungos_vfs::ContentId::from_bytes(b"old bytes").to_string();
+        {
+            let mut vfs = Vfs::open(dir.path()).unwrap();
+            vfs.put("live.txt", b"new bytes", "text/plain", Expect::Any)
+                .unwrap();
+        }
+        assert!(matches!(
+            <VfsHost as cid::Host>::read(&mut host, old, 0, 64),
+            Err(cid::Error::NotFound)
+        ));
+        let new = fungos_vfs::ContentId::from_bytes(b"new bytes").to_string();
+        let chunk = <VfsHost as cid::Host>::read(&mut host, new.clone(), 0, 64).unwrap();
+        assert_eq!(chunk.data, b"new bytes");
+        assert_eq!(chunk.content_id, new);
     }
 
     #[test]

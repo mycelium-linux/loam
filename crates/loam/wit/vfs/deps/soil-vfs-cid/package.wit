@@ -15,10 +15,10 @@
 // Separate from `soil:vfs` on purpose, the way `soil:vfs-mut` is: a host opts in
 // to a new grant without re-versioning the interface every existing Spore
 // already imports, and a Spore that never resolves a content id never sees it.
-package soil:vfs-cid@0.1.0;
+package soil:vfs-cid@0.2.0;
 
 interface cid {
-  use soil:vfs/vfs@1.0.0.{entry};
+  use soil:vfs/vfs@1.0.0.{chunk, entry};
 
   enum error {
     /// The `soil:vfs-cid` grant was not linked for this Spore.
@@ -27,6 +27,15 @@ interface cid {
     over-budget,
     /// The content id is not `blake3:<64 hex>`.
     invalid,
+    /// No path in this workspace currently holds those bytes.
+    not-found,
+    /// A matching entry exists but its bytes are not present and no content
+    /// transport is available to hydrate it.
+    not-hydrated,
+    /// The index named a path whose content changed before the read completed.
+    /// The caller should retry `find`; serving the new bytes would violate the
+    /// identity it asked for.
+    stale,
     /// The host store or its derived index failed.
     io,
     /// This host keeps no content index.
@@ -48,4 +57,13 @@ interface cid {
   /// Two paths holding the same bytes both answer. That is the point: the
   /// identity is the bytes, not the name.
   find: func(content-id: string, offset: u64, limit: u32) -> result<page, error>;
+
+  /// Read a bounded range by whole-content identity.
+  ///
+  /// This is `find` followed by `soil:vfs.read`, performed by the host so the
+  /// caller never has to treat a path as the authority for a content id. The
+  /// host uses the first entry in path order and returns `stale` if the path no
+  /// longer holds the requested identity. The returned `content-id` is the
+  /// identity actually served, and must equal the requested id.
+  read: func(content-id: string, offset: u64, length: u32) -> result<chunk, error>;
 }

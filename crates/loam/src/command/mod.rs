@@ -152,6 +152,7 @@ pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:records",
     "soil:vfs",
     "soil:vfs-mut",
+    "soil:vfs-cid",
     "soil:http",
     "soil:time",
     "soil:unibus",
@@ -458,6 +459,21 @@ fn make_executable(path: &Path) -> Result<()> {
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) -> Result<()> {
     Ok(())
+}
+
+/// Whether a command needs the VFS host linked.
+///
+/// `soil:vfs-cid` is a separate WIT package but not a separate authority: it
+/// reads entries the caller can already see through `soil:vfs`. A command that
+/// declares only the CID interface still needs the same workspace root and the
+/// same `soil:vfs` grant, so it opens the same host.
+fn needs_vfs(requires: &[String]) -> bool {
+    requires.iter().any(|capability| {
+        matches!(
+            capability.as_str(),
+            "soil:vfs" | "soil:vfs-mut" | "soil:vfs-cid"
+        )
+    })
 }
 
 /// A `soil:*` capability the runner cannot link, if the package declares one.
@@ -777,7 +793,7 @@ pub struct CommandRunner {
     /// Installed Spore exports this runner can link into a command.
     plugins: Option<Arc<crate::command::plugin::PluginRegistry>>,
     records: Option<RecordsBinding>,
-    /// A VFS root for commands that declare soil:vfs or soil:vfs-mut.
+    /// A VFS root for commands that declare a VFS capability.
     vfs_root: Option<PathBuf>,
     /// A bounded `soil:http` capability for commands that declare it.
     http: Option<Arc<crate::host::HttpCapability>>,
@@ -815,7 +831,7 @@ impl CommandRunner {
         self
     }
 
-    /// Open the declared VFS root for a command that requires soil:vfs.
+    /// Open the declared VFS root for a command that requires any VFS capability.
     pub fn with_vfs_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.vfs_root = Some(root.into());
         self
@@ -892,13 +908,12 @@ impl CommandRunner {
         if records.is_some() {
             crate::records_host::add_to_linker::<Host>(&mut linker)?;
         }
-        let needs_vfs = entry
-            .requires
-            .iter()
-            .any(|cap| cap == "soil:vfs" || cap == "soil:vfs-mut");
+        let needs_vfs = needs_vfs(&entry.requires);
         let vfs = if needs_vfs {
             let root = self.vfs_root.as_ref().ok_or_else(|| {
-                anyhow::anyhow!("command requires soil:vfs but no --vfs-root was supplied")
+                anyhow::anyhow!(
+                    "command requires soil:vfs, soil:vfs-mut or soil:vfs-cid but no --vfs-root was supplied"
+                )
             })?;
             let host = VfsHost::open(root).context("open VFS for command")?;
             crate::vfs_host::add_to_linker::<Host>(&mut linker).context("link soil:vfs")?;
@@ -1107,6 +1122,18 @@ impl cid::Host for Host {
             .as_mut()
             .ok_or(cid::Error::Denied)?
             .find(content_id, offset, limit)
+    }
+
+    fn read(
+        &mut self,
+        content_id: String,
+        offset: u64,
+        length: u32,
+    ) -> std::result::Result<vfs::Chunk, cid::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(cid::Error::Denied)?
+            .read_by_content(&content_id, offset, length)
     }
 }
 
@@ -2105,5 +2132,15 @@ module = "bin/sfx.wasm"
         assert!(unibus.module.ends_with("spores/unibus/bin/unibus.wasm"));
         assert!(registry.refused().is_empty());
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod vfs_profile_tests {
+    #[test]
+    fn a_cid_only_command_opens_the_same_vfs_host() {
+        let requires = vec!["soil:vfs-cid".to_owned()];
+        assert!(super::needs_vfs(&requires));
+        assert!(!super::needs_vfs(&["soil:records".to_owned()]));
     }
 }

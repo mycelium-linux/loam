@@ -100,6 +100,7 @@ First-party runtime capabilities:
 |---|---|---|
 | Workspace namespace | `soil:vfs` | native |
 | Workspace mutation | `soil:vfs-mut` | native |
+| Content lookup | `soil:vfs-cid` | native |
 | Durable records | `soil:records` | native |
 | Host event bus | `soil:unibus` | native |
 | Surface handoff | `soil:surface` | native |

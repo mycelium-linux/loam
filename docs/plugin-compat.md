@@ -34,3 +34,34 @@ Example upgrade matrix:
 | `0.1.0` | 1.2.0 | 1.2.0 | compatible |
 | `0.1.0` | 1.2.0 | 1.0.0 | compatible if it reads `payload` or `params` |
 | `0.2.0` | 1.2.0 | 1.2.0 | refused: adapter imports an older IPC version |
+
+## Host capability WIT
+
+Loam's runtime contracts are versioned WIT packages. A Spore import is matched
+by package name and version; a host update that changes either is a new row, not
+a silent replacement. `scripts/check-wit.sh` asserts these exact package versions
+before CI accepts a change.
+
+| WIT package | Version | Source of truth | SHA-256 |
+|---|---|---|---|
+| `soil:vfs` | `1.0.0` | `wit/soil-vfs.wit` | `7d1b230c845d08f0537e167adfdc60683180092f38a83a9abe63020c4849ecaa` |
+| `soil:vfs-mut` | `0.1.0` | `wit/soil-vfs-mut.wit` | `af8525f1c59b69371c06e3b5f63c9af426601d1ae90ca610351efb1d3ca4acbb` |
+| `soil:vfs-cid` | `0.2.0` | `crates/loam/wit/vfs/deps/soil-vfs-cid/package.wit` | `755f3525ea582ff4810fe1e6bd2cef4ec865591d35ee5804bd865d112239d925` |
+| `soil:index` | `1.2.0` | `wit/soil-index.wit` | `38128fa15223674d125b97688c1cd2c92aa35115cd2467b88c4d3187be29e365` |
+| `soil:records` | `0.1.0` | `wit/soil-records.wit` | `ad83cacc68fa4e0416519d92ee11b2659070851c66ed9a9a1a14e856ced569f3` |
+| `soil:inference` | `0.3.0` | `wit/soil-inference.wit` | `a80aec12420af690191e2dc0e266115776184c5d366b5667f8df77e52a2d916f` |
+| `soil:http` | `0.2.0` | `crates/loam/wit/http/soil-http.wit` | `deebce0875195c08b0cbe2316b75adae9db6aa928692b2531f84f44aa4248d37` |
+| `soil:streams` | `0.1.0` | `crates/loam/wit/stream/stream.wit` | `e7baaca27c6162c6d44f38a9f760182a9cf2f3e66cd16782528b9f17c905675d` |
+
+The language-facing Soil repository currently publishes `soil:http@0.1.0`,
+`soil:inference@0.4.0`, and `soil:streams@0.1.0`. Those are **different
+packages** from the host contracts above, not copies to overwrite in place.
+Reconciling them requires the Soil/Tend owner to publish the host contract or
+Loam to import the language-facing package; do not copy one tree over the other.
+
+`soil:vfs-cid@0.2.0` adds `read(content-id, offset, length)`: the host performs
+`find` then `soil:vfs.read`, returns `stale` if the path no longer reports the
+requested identity, and never treats a path as authority for a CID. It does not
+add a registry, URI scheme, or durable handle. `find` and `read` remain
+read-only and require the same linked `soil:vfs` grant. A command that declares
+only `soil:vfs-cid` still opens the same VFS root and is refused without it.

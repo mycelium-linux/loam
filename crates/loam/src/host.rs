@@ -430,6 +430,18 @@ impl cid::Host for WasiHost {
             .ok_or(cid::Error::Denied)?
             .find(content_id, offset, limit)
     }
+
+    fn read(
+        &mut self,
+        content_id: String,
+        offset: u64,
+        length: u32,
+    ) -> std::result::Result<vfs::Chunk, cid::Error> {
+        self.vfs
+            .as_mut()
+            .ok_or(cid::Error::Denied)?
+            .read_by_content(&content_id, offset, length)
+    }
 }
 
 impl index::Host for WasiHost {
