@@ -33,6 +33,23 @@ own `[grants]`. A consumer still has to declare or be granted the interface it
 calls: the runner links only providers covered by the consumer's
 `requires`/grants, so an installed but ungranted provider is a missing binding.
 
+## Versioned dependency pins
+
+A package may pin the exact provider package/version it was built against:
+
+```toml
+[deps]
+"acme.echo" = "0.1.0"
+```
+
+The installed provider is still resolved by its canonical WIT interface; the
+pin is checked against that provider's package id and version before composition
+or image planning. A missing pin, a provider whose version does not match, or a
+provider that exports a different interface version fails closed. The same pin
+set follows the provider while its own imports are composed transitively, so a
+consumer cannot silently select an older or newer adapter. This augments the
+existing registry; it does not add a second registry, daemon or install format.
+
 ## Complete minimal example
 
 This is a function-only plugin with a native sidecar. The adapter is wasm; the

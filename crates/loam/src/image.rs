@@ -88,7 +88,7 @@ impl ImageHostPlan {
         }
         if !module_imports {
             for grant in manifest.grants.keys() {
-                if grant.contains('/') && providers.get(grant).is_some() {
+                if grant.contains('/') && providers.resolve(grant, &manifest.deps)?.is_some() {
                     candidates.insert(grant.clone());
                 }
             }
@@ -112,7 +112,7 @@ impl ImageHostPlan {
                 });
                 continue;
             }
-            let Some(provider) = providers.get(&interface) else {
+            let Some(provider) = providers.resolve(&interface, &manifest.deps)? else {
                 refused.push(ImageRefusal {
                     reason: format!("no provider for {interface}"),
                     interface,
