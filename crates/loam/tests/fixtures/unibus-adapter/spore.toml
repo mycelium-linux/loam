@@ -1,0 +1,17 @@
+schema = 1
+[spore]
+id = "loam.unibus.adapter"
+name = "unibus-adapter"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+summary = "Pure Unibus adapter fixture: one input kind to one output kind"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[launch]
+default = "native"
+surfaces = ["native"]
+[grants]
+"soil:unibus" = "observe and publish one explicitly named adapter kind pair"

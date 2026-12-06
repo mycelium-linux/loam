@@ -267,6 +267,26 @@ returns. That is an external scheduler plus the existing image host, not a new
 Loam scheduler or a guest busy loop. A generic event callback would require a
 new WIT seam and is not claimed here.
 
+## Pure Unibus adapter fixture
+
+`crates/loam/tests/fixtures/unibus-adapter` is a native fixture that proves the
+adapter path without a resident loop:
+
+- it imports only `soil:unibus/bus@0.1.0` and declares only the `soil:unibus`
+  grant;
+- `probe` polls one explicit input kind, copies each body to one explicit
+  output kind, and returns the number forwarded;
+- with no input event it returns `0` and publishes nothing;
+- the test starts it on the shared engine from `shared_engine()`, publishes one
+  input frame, and verifies the exact body appears on the output kind.
+
+The host still decides when to call `probe`. This fixture is not a daemon
+replacement and does not retire a native job. A production adapter needs an
+explicit host trigger (the event scheduler seam remains gated) plus an
+equivalence and rollback receipt before its original native job is removed.
+
+`scripts/build-unibus-adapter.sh` rebuilds the checked-in module from source.
+
 ## Boundaries
 
 ```text

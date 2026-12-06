@@ -1,0 +1,6 @@
+package loam:unibus-adapter@0.1.0;
+
+world adapter {
+  import soil:unibus/bus@0.1.0;
+  export probe: func() -> u32;
+}
