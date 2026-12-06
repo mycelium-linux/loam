@@ -1258,6 +1258,69 @@ mod live_tests {
     }
 
     #[test]
+    fn compiled_replacement_runs_on_the_marbles_alpha_image() {
+        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/marbles-live");
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let vfs = dir.path().join("vfs");
+        let records = dir.path().join("records");
+        std::fs::create_dir_all(&records).unwrap();
+        let replacement_path = dir.path().join("replacement.wasm");
+        let replacement = replacement_wat();
+        std::fs::write(&replacement_path, &replacement).unwrap();
+        let replacement_sha = format!("{:x}", Sha256::digest(&replacement));
+        let actor = "marbles@example.test";
+        let binding = || crate::command::RecordsBinding {
+            root: records.clone(),
+            book: "test/live".into(),
+            collection: "records".into(),
+        };
+        let mut image = LiveImage::start(
+            &plan,
+            Some(binding()),
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        let before = image.repl("(call)", Some(actor), None).unwrap();
+        let base_sha = image.status().module_sha256;
+        let patched = image
+            .repl("(patch record-count 7)", Some(actor), Some(1))
+            .unwrap();
+        assert_eq!(patched["generation"], 2);
+        let replaced = image
+            .repl(
+                &format!("(replace {} {replacement_sha})", replacement_path.display()),
+                Some(actor),
+                Some(2),
+            )
+            .unwrap();
+        assert_eq!(replaced["generation"], 3);
+        assert_eq!(replaced["instance"], before["instance"]);
+        assert_eq!(replaced["pid"], before["pid"]);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        drop(image);
+
+        let mut image = LiveImage::start(
+            &plan,
+            Some(binding()),
+            Some(actor),
+            Some(&vfs),
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        assert_eq!(image.status().generation, 3);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        let rolled = image
+            .repl("(rollback-artifact)", Some(actor), Some(3))
+            .unwrap();
+        assert_eq!(rolled["generation"], 4);
+        assert_eq!(rolled["module_sha256"], base_sha);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+    }
+
+    #[test]
     fn a_replacement_without_probe_is_refused_before_activation() {
         let dir = tempfile::tempdir().unwrap();
         let package = package(dir.path());

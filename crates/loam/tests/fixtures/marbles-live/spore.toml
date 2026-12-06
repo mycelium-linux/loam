@@ -1,0 +1,18 @@
+schema = 1
+[spore]
+id = "marbles.live.image"
+name = "marbles-live-image"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+summary = "Composed live image with records and a safe-point handler"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[launch]
+default = "native"
+surfaces = ["native"]
+[grants]
+"soil:records" = "read the isolated records fixture"
+"loam:image" = "use the host-owned live handler"
