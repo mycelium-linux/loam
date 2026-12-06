@@ -19,6 +19,7 @@
 <div>Recipient: <strong id="recipient">__RECIPIENT__</strong></div>
 <div>Expires: <strong id="expires">__EXPIRES__</strong></div>
 <div>Nonce: <strong id="nonce">__NONCE__</strong></div>
+<input type="hidden" id="nonce-value" value="__NONCE__">
 </div>
 <form id="handoff" method="post" action="/api/geode-handoff/__REQUEST_ID__/seal">
 <label for="secret">Credential value</label>
@@ -28,6 +29,33 @@
 <button type="submit">Approve and encrypt</button>
 </form>
 <p class="warn">Do not paste this value into chat, logs, or a terminal.</p>
-<script src="/geode-handoff.js"></script>
+<script>
+"use strict";
+const form = document.getElementById("handoff");
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const secretField = document.getElementById("secret");
+  try {
+    const response = await fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-geode-handoff": "1" },
+      body: JSON.stringify({
+        secret: secretField.value,
+        approved_by: document.getElementById("approval").value,
+        nonce: document.getElementById("nonce-value").value
+      })
+    });
+    if (!response.ok) { alert("The handoff was refused."); return; }
+    const result = await response.json();
+    document.getElementById("request-id").textContent = result.reference || "sealed";
+    form.hidden = true;
+  } catch (_) {
+    alert("The handoff could not be completed.");
+  } finally {
+    secretField.value = "";
+  }
+});
+</script>
 </body>
 </html>

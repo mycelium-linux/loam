@@ -143,6 +143,7 @@ impl HandoffStore {
         &self,
         request_id: &str,
         approved_by: &str,
+        nonce: &str,
         secret: &[u8],
         label: &str,
         now_ms: u64,
@@ -157,6 +158,9 @@ impl HandoffStore {
         if approved_by != request.principal {
             return Err("approval principal does not match the request".into());
         }
+        if nonce != request.nonce {
+            return Err("handoff nonce does not match the request".into());
+        }
         let reference = GeodeRef::parse(&format!("geode://handoff/{request_id}/secret"))
             .map_err(|error| error.to_string())?;
         let meta = SecretMeta {
@@ -165,7 +169,7 @@ impl HandoffStore {
             created_at: request.created_at_ms / 1000,
             rotated_at: now_ms / 1000,
             last_used_at: None,
-            expires_at: Some(request.expires_at_ms / 1000),
+            expires_at: Some(ceil_secs(request.expires_at_ms)),
             purposes: [Purpose::parse("handoff.consume").map_err(|e| e.to_string())?]
                 .into_iter()
                 .collect(),
@@ -177,20 +181,26 @@ impl HandoffStore {
             &reference,
             &record,
             now_ms / 1000,
-            request.expires_at_ms / 1000,
+            ceil_secs(request.expires_at_ms),
         )
         .map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
         let temp = self.sealed_temp(request_id);
         write_new(&temp, &bytes)?;
         let sealed_request = self.sealed_request(request_id);
+        // Publish the request state first, but keep `pending` until the
+        // ciphertext is installed. A crash in this window leaves a retryable
+        // pending request, not a sealed request with no envelope.
         if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
             let _ = fs::remove_file(&temp);
             return Err(format!("handoff request was already sealed: {error}"));
         }
+        if let Err(error) = fs::rename(&temp, self.sealed_envelope(request_id)) {
+            let _ = fs::remove_file(&sealed_request);
+            let _ = fs::remove_file(&temp);
+            return Err(format!("install sealed envelope: {error}"));
+        }
         let _ = fs::remove_file(self.pending(request_id));
-        fs::rename(&temp, self.sealed_envelope(request_id))
-            .map_err(|error| format!("install sealed envelope: {error}"))?;
         Ok(format!("handoff:{request_id}"))
     }
 
@@ -217,7 +227,13 @@ impl HandoffStore {
         let sealed = self.sealed_envelope(request_id);
         let consumed = self.consumed_envelope(request_id);
         if let Err(error) = fs::hard_link(&sealed, &consumed) {
-            return Err(format!("handoff was already redeemed: {error}"));
+            if consumed.is_file() {
+                return Err("handoff was already redeemed".into());
+            }
+            if !sealed.is_file() {
+                return Err("handoff is not sealed".into());
+            }
+            return Err(format!("claim handoff envelope: {error}"));
         }
         let _ = fs::remove_file(&sealed);
         let bytes =
@@ -239,10 +255,12 @@ impl HandoffStore {
             at_ms: now_ms,
             reference: format!("handoff-receipt:{}", request_id),
         };
-        write_new(
+        // The secret is already consumed at this point. A receipt write failure
+        // must not make a successful delivery look retryable.
+        let _ = write_new(
             &self.receipt(request_id),
             &serde_json::to_vec(&receipt).map_err(|e| e.to_string())?,
-        )?;
+        );
         if outcome == "failed-write" {
             return Err("handoff write failed after redemption".into());
         }
@@ -253,25 +271,49 @@ impl HandoffStore {
         if !safe_id(request_id) {
             return Err("invalid request id".into());
         }
-        for (path, state) in [
-            (self.pending(request_id), "pending"),
-            (self.sealed_request(request_id), "sealed"),
-            (self.consumed_envelope(request_id), "consumed"),
-        ] {
-            if path.is_file() {
-                let request = if path.ends_with("request.json") || state == "pending" {
-                    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
-                } else {
-                    serde_json::from_slice(
-                        &fs::read(self.sealed_request(request_id)).map_err(|e| e.to_string())?,
-                    )
-                    .map_err(|e| e.to_string())?
-                };
-                return Ok((request, state));
-            }
+        if self.consumed_envelope(request_id).is_file() {
+            return Ok((self.read_sealed_request(request_id)?, "consumed"));
+        }
+        if self.sealed_request(request_id).is_file() {
+            return Ok((self.read_sealed_request(request_id)?, "sealed"));
+        }
+        if self.pending(request_id).is_file() {
+            return Ok((self.read_pending(request_id)?, "pending"));
         }
         Err("handoff request not found".into())
+    }
+
+    /// Remove expired requests and receipts. Ciphertext is removed from every
+    /// state; receipts are retained only while the request is live.
+    pub fn prune(&self, now_ms: u64) -> Result<usize, String> {
+        let mut removed = 0;
+        for dir in ["pending", "sealed", "consumed", "receipts"] {
+            let path = self.root.join(dir);
+            for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
+                let file = entry.path();
+                let Some(id) = file
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.split('.').next())
+                else {
+                    continue;
+                };
+                if !safe_id(id) {
+                    continue;
+                }
+                let request = self.load(id).ok().map(|(request, _)| request);
+                if request
+                    .as_ref()
+                    .is_some_and(|request| now_ms < request.expires_at_ms)
+                {
+                    continue;
+                }
+                if fs::remove_file(&file).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        Ok(removed)
     }
 
     fn read_pending(&self, request_id: &str) -> Result<HandoffRequest, String> {
@@ -312,6 +354,10 @@ impl HandoffStore {
     fn receipt(&self, id: &str) -> PathBuf {
         self.root.join("receipts").join(format!("{id}.json"))
     }
+}
+
+fn ceil_secs(ms: u64) -> u64 {
+    ms.saturating_add(999) / 1000
 }
 
 fn public_fingerprint(public: &[u8; 32]) -> String {
@@ -379,9 +425,28 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Fixed browser component. It contains no third-party scripts and never
-/// interpolates a secret. Metadata placeholders are escaped by the host.
-pub fn ui_html() -> &'static str {
+/// interpolates a secret. Metadata placeholders are escaped here, so a caller
+/// cannot inject markup through principal/audience.
+pub fn render_ui(request: &HandoffRequest) -> String {
     include_str!("../ui/geode-handoff.html")
+        .replace("__REQUEST_ID__", &escape_html(&request.request_id))
+        .replace("__PRINCIPAL__", &escape_html(&request.principal))
+        .replace("__AUDIENCE__", &escape_html(&request.audience))
+        .replace("__RECIPIENT__", &escape_html(&request.recipient))
+        .replace(
+            "__EXPIRES__",
+            &escape_html(&request.expires_at_ms.to_string()),
+        )
+        .replace("__NONCE__", &escape_html(&request.nonce))
+}
+
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 #[cfg(test)]
@@ -418,6 +483,7 @@ mod tests {
                 .seal(
                     &req.request_id,
                     "principal:avery",
+                    &req.nonce,
                     secret,
                     "telegram",
                     now_ms()
@@ -452,6 +518,7 @@ mod tests {
             .seal(
                 &req.request_id,
                 "principal:avery",
+                &req.nonce,
                 b"synthetic",
                 "telegram",
                 now_ms(),
@@ -494,6 +561,7 @@ mod tests {
                 .seal(
                     &req.request_id,
                     "principal:other",
+                    &req.nonce,
                     b"synthetic",
                     "x",
                     now_ms()
@@ -505,6 +573,7 @@ mod tests {
                 .seal(
                     &req.request_id,
                     "principal:avery",
+                    &req.nonce,
                     b"synthetic",
                     "x",
                     req.expires_at_ms
@@ -521,6 +590,7 @@ mod tests {
             .seal(
                 &req.request_id,
                 "principal:avery",
+                &req.nonce,
                 b"synthetic",
                 "telegram",
                 now_ms(),
@@ -555,6 +625,7 @@ mod tests {
             .seal(
                 &req.request_id,
                 "principal:avery",
+                &req.nonce,
                 b"synthetic",
                 "telegram",
                 now_ms(),
@@ -576,11 +647,85 @@ mod tests {
 
     #[test]
     fn ui_is_fixed_and_third_party_free() {
-        let html = ui_html();
+        let (_dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        let html = render_ui(&req);
         assert!(html.contains("id=\"secret\""));
         assert!(!html.contains("<script src=\"http"));
         assert!(!html.contains("https://"));
-        assert!(html.contains("__REQUEST_ID__"));
+        assert!(!html.contains("__REQUEST_ID__"));
+        assert!(!html.contains("__PRINCIPAL__"));
+    }
+
+    #[test]
+    fn status_walks_pending_sealed_consumed_then_expired() {
+        let (_dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        assert_eq!(
+            store.status(&req.request_id, now_ms()).unwrap().state,
+            "pending"
+        );
+        store
+            .seal(
+                &req.request_id,
+                "principal:avery",
+                &req.nonce,
+                b"synthetic",
+                "telegram",
+                now_ms(),
+            )
+            .unwrap();
+        assert_eq!(
+            store.status(&req.request_id, now_ms()).unwrap().state,
+            "sealed"
+        );
+        store
+            .redeem(&req.request_id, &recipient, now_ms(), |_| Ok(()))
+            .unwrap();
+        assert_eq!(
+            store.status(&req.request_id, now_ms()).unwrap().state,
+            "consumed"
+        );
+        assert_eq!(
+            store
+                .status(&req.request_id, req.expires_at_ms)
+                .unwrap()
+                .state,
+            "expired"
+        );
+    }
+
+    #[test]
+    fn prune_removes_expired_ciphertext() {
+        let (_dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        store
+            .seal(
+                &req.request_id,
+                "principal:avery",
+                &req.nonce,
+                b"synthetic",
+                "telegram",
+                now_ms(),
+            )
+            .unwrap();
+        assert!(store.prune(req.expires_at_ms + 1).unwrap() >= 1);
+        assert!(
+            store
+                .status(&req.request_id, req.expires_at_ms + 1)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn escaped_metadata_cannot_inject_markup() {
+        let (_dir, store, recipient) = setup();
+        let req = store
+            .create(recipient.public_bytes(), "a\"<b>", "b<>&", 60_000, now_ms())
+            .unwrap();
+        let html = render_ui(&req);
+        assert!(!html.contains("<b>"));
+        assert!(html.contains("&lt;"));
     }
 
     fn walk(path: &Path) -> Vec<PathBuf> {
