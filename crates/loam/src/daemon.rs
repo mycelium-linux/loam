@@ -1676,6 +1676,7 @@ impl Daemon {
             let native = match crate::live_image::LiveImage::start(
                 &typed_plan,
                 records,
+                self.bus.clone(),
                 principal,
                 vfs_root.as_deref(),
                 &policy,

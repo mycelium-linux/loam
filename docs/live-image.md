@@ -228,6 +228,34 @@ cannot silently replace each other.
 This is durable safe-point activation, not code replacement. It still cannot
 replace `module.wasm`, change WIT, widen a grant, or edit the signed package.
 
+## Unibus subscription boundary
+
+`ImageHostPlan` already treats `soil:unibus` as a host capability. The native
+live image now links the same `BusHost` used by commands and services, but only
+when the image actually imports `soil:unibus/...`. If the plan names that import
+and `loamd` has no `--unibus-config`/`UNIBUS_CONFIG`, start fails closed rather
+than instantiating a component whose bus calls would be unavailable.
+
+The live Unibus tail has no durable cursor: any non-empty cursor after reconnect
+is `stale`, and `poll` is a bounded host drain, not a subscription callback.
+A handler therefore persists its own *event-id dedupe key* and a reconciliation
+watermark in Records/VFS, and uses the authoritative feed (`agents_events` or
+the existing completion records) to backfill missed live frames. It must not
+treat the transport request id as a dedupe claim or claim exactly-once delivery.
+
+The live-image tests include an environment-gated real-router case. Point
+`LOAM_UNIBUS_ROUTER` at an `unibus-router` binary; the test starts a disposable
+loopback router, starts the native image with the existing `BusHost`, and proves
+publish/poll over the real transport. Without that variable the deterministic
+MemoryBus test still covers the linked host path.
+
+There is no Loam owned timer/callback in this slice. A fixture may use the
+existing launchd/systemd scheduler to call the closed `image eval (call)`
+command; the guest's exported probe performs one bounded poll/handler pass and
+returns. That is an external scheduler plus the existing image host, not a new
+Loam scheduler or a guest busy loop. A generic event callback would require a
+new WIT seam and is not claimed here.
+
 ## Boundaries
 
 ```text
