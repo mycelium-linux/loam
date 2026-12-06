@@ -1,0 +1,599 @@
+//! First-pass native Geode credential handoff state machine.
+//!
+//! The browser and the host API are deliberately separate: this module owns the
+//! durable, non-secret request metadata, recipient-bound ciphertext, atomic
+//! single-use redemption and the sanitized audit receipt. It never accepts or
+//! persists a session token, and it never logs or serializes plaintext.
+//!
+//! Crypto is the already-reviewed `geode::replica` envelope: X25519 recipient
+//! binding, ChaCha20-Poly1305, HKDF over the exact reference/metadata/expiry AAD.
+//! No custom cipher is introduced here.
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use geode::{
+    CredentialKind, GeodeRef, Purpose, RecipientKey, ReplicaEnvelope, SecretBytes, SecretMeta,
+    StoredRecord,
+};
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+
+const REQUEST_VERSION: u32 = 1;
+const MAX_LIFETIME_MS: u64 = 15 * 60 * 1000;
+const MAX_SECRET_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffRequest {
+    pub version: u32,
+    pub request_id: String,
+    /// SHA-256 fingerprint of the recipient X25519 public key. Non-secret.
+    pub recipient: String,
+    pub recipient_public: String,
+    pub principal: String,
+    pub audience: String,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    /// Nonsecret replay binding for the browser form.
+    pub nonce: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffStatus {
+    pub request_id: String,
+    pub state: String,
+    pub principal: String,
+    pub audience: String,
+    pub recipient: String,
+    pub expires_at_ms: u64,
+    pub nonce: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandoffReceipt {
+    pub request_id: String,
+    pub principal: String,
+    pub recipient: String,
+    pub outcome: String,
+    pub at_ms: u64,
+    /// Opaque, nonredeemable completion reference.
+    pub reference: String,
+}
+
+pub struct HandoffStore {
+    root: PathBuf,
+}
+
+impl HandoffStore {
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, String> {
+        let root = root.into();
+        for dir in ["pending", "sealed", "consumed", "receipts"] {
+            let path = root.join(dir);
+            fs::create_dir_all(&path)
+                .map_err(|error| format!("create handoff {}: {error}", path.display()))?;
+            private_directory(&path)?;
+        }
+        Ok(Self { root })
+    }
+
+    /// Create a short-lived, recipient-bound request. `recipient_public` is the
+    /// recipient's X25519 public key, not a bearer token.
+    pub fn create(
+        &self,
+        recipient_public: [u8; 32],
+        principal: &str,
+        audience: &str,
+        lifetime_ms: u64,
+        now_ms: u64,
+    ) -> Result<HandoffRequest, String> {
+        if principal.trim().is_empty() || audience.trim().is_empty() {
+            return Err("principal and audience are required".into());
+        }
+        if lifetime_ms == 0 || lifetime_ms > MAX_LIFETIME_MS {
+            return Err("handoff lifetime is out of bounds".into());
+        }
+        let mut nonce = [0u8; 16];
+        let mut id = [0u8; 16];
+        OsRng.fill_bytes(&mut nonce);
+        OsRng.fill_bytes(&mut id);
+        let request = HandoffRequest {
+            version: REQUEST_VERSION,
+            request_id: hex(&id),
+            recipient: public_fingerprint(&recipient_public),
+            recipient_public: hex(&recipient_public),
+            principal: principal.into(),
+            audience: audience.into(),
+            created_at_ms: now_ms,
+            expires_at_ms: now_ms + lifetime_ms,
+            nonce: hex(&nonce),
+        };
+        // Replace the placeholder fingerprint with the real public-key hash.
+        let path = self.pending(&request.request_id);
+        write_new(
+            &path,
+            &serde_json::to_vec(&request).map_err(|e| e.to_string())?,
+        )?;
+        Ok(request)
+    }
+
+    pub fn status(&self, request_id: &str, now_ms: u64) -> Result<HandoffStatus, String> {
+        self.load(request_id).map(|(request, state)| HandoffStatus {
+            request_id: request.request_id,
+            state: if now_ms >= request.expires_at_ms {
+                "expired".into()
+            } else {
+                state.into()
+            },
+            principal: request.principal,
+            audience: request.audience,
+            recipient: request.recipient,
+            expires_at_ms: request.expires_at_ms,
+            nonce: request.nonce,
+        })
+    }
+
+    /// Explicit approval + seal. The caller must be the request principal and
+    /// the request must still be pending. Only one caller can seal a request.
+    pub fn seal(
+        &self,
+        request_id: &str,
+        approved_by: &str,
+        secret: &[u8],
+        label: &str,
+        now_ms: u64,
+    ) -> Result<String, String> {
+        if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
+            return Err("secret size is out of bounds".into());
+        }
+        let request = self.read_pending(request_id)?;
+        if now_ms >= request.expires_at_ms {
+            return Err("handoff request expired".into());
+        }
+        if approved_by != request.principal {
+            return Err("approval principal does not match the request".into());
+        }
+        let reference = GeodeRef::parse(&format!("geode://handoff/{request_id}/secret"))
+            .map_err(|error| error.to_string())?;
+        let meta = SecretMeta {
+            kind: CredentialKind::Opaque,
+            label: Some(label.into()),
+            created_at: request.created_at_ms / 1000,
+            rotated_at: now_ms / 1000,
+            last_used_at: None,
+            expires_at: Some(request.expires_at_ms / 1000),
+            purposes: [Purpose::parse("handoff.consume").map_err(|e| e.to_string())?]
+                .into_iter()
+                .collect(),
+        };
+        let record = StoredRecord::new(SecretBytes::new(secret.to_vec()), meta);
+        let public = parse_public(&request.recipient_public)?;
+        let envelope = ReplicaEnvelope::seal(
+            &public,
+            &reference,
+            &record,
+            now_ms / 1000,
+            request.expires_at_ms / 1000,
+        )
+        .map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
+        let temp = self.sealed_temp(request_id);
+        write_new(&temp, &bytes)?;
+        let sealed_request = self.sealed_request(request_id);
+        if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("handoff request was already sealed: {error}"));
+        }
+        let _ = fs::remove_file(self.pending(request_id));
+        fs::rename(&temp, self.sealed_envelope(request_id))
+            .map_err(|error| format!("install sealed envelope: {error}"))?;
+        Ok(format!("handoff:{request_id}"))
+    }
+
+    /// Atomic single-use redemption. The ciphertext is claimed before decrypt or
+    /// write, so a crash/failed write loses the secret rather than allowing a
+    /// second redemption. The receipt contains no plaintext.
+    pub fn redeem<F>(
+        &self,
+        request_id: &str,
+        recipient: &RecipientKey,
+        now_ms: u64,
+        mut write: F,
+    ) -> Result<HandoffReceipt, String>
+    where
+        F: FnMut(&[u8]) -> Result<(), String>,
+    {
+        let request = self.read_sealed_request(request_id)?;
+        if now_ms >= request.expires_at_ms {
+            return Err("handoff request expired".into());
+        }
+        if recipient.fingerprint() != request.recipient {
+            return Err("recipient does not match the request".into());
+        }
+        let sealed = self.sealed_envelope(request_id);
+        let consumed = self.consumed_envelope(request_id);
+        if let Err(error) = fs::hard_link(&sealed, &consumed) {
+            return Err(format!("handoff was already redeemed: {error}"));
+        }
+        let _ = fs::remove_file(&sealed);
+        let bytes =
+            fs::read(&consumed).map_err(|error| format!("read claimed envelope: {error}"))?;
+        let envelope: ReplicaEnvelope =
+            serde_json::from_slice(&bytes).map_err(|error| format!("decode envelope: {error}"))?;
+        let record = envelope
+            .open(recipient, now_ms / 1000)
+            .map_err(|error| error.to_string())?;
+        let outcome = match write(record.secret.expose()) {
+            Ok(()) => "redeemed",
+            Err(_) => "failed-write",
+        };
+        let receipt = HandoffReceipt {
+            request_id: request.request_id,
+            principal: request.principal,
+            recipient: request.recipient,
+            outcome: outcome.into(),
+            at_ms: now_ms,
+            reference: format!("handoff-receipt:{}", request_id),
+        };
+        write_new(
+            &self.receipt(request_id),
+            &serde_json::to_vec(&receipt).map_err(|e| e.to_string())?,
+        )?;
+        if outcome == "failed-write" {
+            return Err("handoff write failed after redemption".into());
+        }
+        Ok(receipt)
+    }
+
+    fn load(&self, request_id: &str) -> Result<(HandoffRequest, &'static str), String> {
+        if !safe_id(request_id) {
+            return Err("invalid request id".into());
+        }
+        for (path, state) in [
+            (self.pending(request_id), "pending"),
+            (self.sealed_request(request_id), "sealed"),
+            (self.consumed_envelope(request_id), "consumed"),
+        ] {
+            if path.is_file() {
+                let request = if path.ends_with("request.json") || state == "pending" {
+                    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
+                } else {
+                    serde_json::from_slice(
+                        &fs::read(self.sealed_request(request_id)).map_err(|e| e.to_string())?,
+                    )
+                    .map_err(|e| e.to_string())?
+                };
+                return Ok((request, state));
+            }
+        }
+        Err("handoff request not found".into())
+    }
+
+    fn read_pending(&self, request_id: &str) -> Result<HandoffRequest, String> {
+        if !safe_id(request_id) {
+            return Err("invalid request id".into());
+        }
+        let bytes = fs::read(self.pending(request_id))
+            .map_err(|_| "handoff request is not pending".to_string())?;
+        serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))
+    }
+
+    fn read_sealed_request(&self, request_id: &str) -> Result<HandoffRequest, String> {
+        if !safe_id(request_id) {
+            return Err("invalid request id".into());
+        }
+        let bytes = fs::read(self.sealed_request(request_id))
+            .map_err(|_| "handoff request is not sealed".to_string())?;
+        serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))
+    }
+
+    fn pending(&self, id: &str) -> PathBuf {
+        self.root.join("pending").join(format!("{id}.json"))
+    }
+    fn sealed_temp(&self, id: &str) -> PathBuf {
+        self.root.join("sealed").join(format!("{id}.tmp"))
+    }
+    fn sealed_request(&self, id: &str) -> PathBuf {
+        self.root.join("sealed").join(format!("{id}.request.json"))
+    }
+    fn sealed_envelope(&self, id: &str) -> PathBuf {
+        self.root.join("sealed").join(format!("{id}.envelope.json"))
+    }
+    fn consumed_envelope(&self, id: &str) -> PathBuf {
+        self.root
+            .join("consumed")
+            .join(format!("{id}.envelope.json"))
+    }
+    fn receipt(&self, id: &str) -> PathBuf {
+        self.root.join("receipts").join(format!("{id}.json"))
+    }
+}
+
+fn public_fingerprint(public: &[u8; 32]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(public))
+}
+
+fn parse_public(value: &str) -> Result<[u8; 32], String> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("recipient public key must be 32-byte hex".into());
+    }
+    let mut bytes = [0u8; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)
+            .map_err(|_| "recipient public key is not valid hex")?;
+    }
+    Ok(bytes)
+}
+
+fn safe_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn private_directory(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|error| format!("chmod {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or("missing handoff parent")?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("create {}: {error}", path.display()))?;
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        let _ = fs::remove_file(path);
+        return Err(format!("write {}: {error}", path.display()));
+    }
+    drop(file);
+    private_directory(parent)?;
+    Ok(())
+}
+
+#[cfg(test)]
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Fixed browser component. It contains no third-party scripts and never
+/// interpolates a secret. Metadata placeholders are escaped by the host.
+pub fn ui_html() -> &'static str {
+    include_str!("../ui/geode-handoff.html")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    fn setup() -> (tempfile::TempDir, HandoffStore, RecipientKey) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HandoffStore::open(dir.path().join("handoff")).unwrap();
+        let recipient = RecipientKey::from_bytes([7u8; 32]);
+        (dir, store, recipient)
+    }
+
+    fn request(store: &HandoffStore, recipient: &RecipientKey) -> HandoffRequest {
+        store
+            .create(
+                recipient.public_bytes(),
+                "principal:avery",
+                "theseusai_bot",
+                60_000,
+                now_ms(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn synthetic_secret_is_recipient_bound_and_leaves_no_plaintext() {
+        let (dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        let secret = b"SYNTHETIC-GEODE-HANDOFF-1206";
+        assert!(
+            store
+                .seal(
+                    &req.request_id,
+                    "principal:avery",
+                    secret,
+                    "telegram",
+                    now_ms()
+                )
+                .is_ok()
+        );
+        for entry in walk(dir.path()) {
+            let bytes = fs::read(&entry).unwrap();
+            assert!(!bytes.windows(secret.len()).any(|window| window == secret));
+        }
+        let mut written = Vec::new();
+        let receipt = store
+            .redeem(&req.request_id, &recipient, now_ms(), |bytes| {
+                written.extend_from_slice(bytes);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(written, secret);
+        assert_eq!(receipt.outcome, "redeemed");
+        assert!(
+            !serde_json::to_string(&receipt)
+                .unwrap()
+                .contains("SYNTHETIC")
+        );
+    }
+
+    #[test]
+    fn wrong_recipient_and_replay_are_denied() {
+        let (_dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        store
+            .seal(
+                &req.request_id,
+                "principal:avery",
+                b"synthetic",
+                "telegram",
+                now_ms(),
+            )
+            .unwrap();
+        assert!(
+            store
+                .redeem(
+                    &req.request_id,
+                    &RecipientKey::generate(),
+                    now_ms(),
+                    |_| Ok(())
+                )
+                .is_err()
+        );
+        store
+            .redeem(&req.request_id, &recipient, now_ms(), |_| Ok(()))
+            .unwrap();
+        assert!(
+            store
+                .redeem(&req.request_id, &recipient, now_ms(), |_| Ok(()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn expiry_and_approval_mismatch_are_denied() {
+        let (_dir, store, recipient) = setup();
+        let req = store
+            .create(
+                recipient.public_bytes(),
+                "principal:avery",
+                "bot",
+                1_000,
+                now_ms(),
+            )
+            .unwrap();
+        assert!(
+            store
+                .seal(
+                    &req.request_id,
+                    "principal:other",
+                    b"synthetic",
+                    "x",
+                    now_ms()
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .seal(
+                    &req.request_id,
+                    "principal:avery",
+                    b"synthetic",
+                    "x",
+                    req.expires_at_ms
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn racing_redemptions_have_one_winner() {
+        let (_dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        store
+            .seal(
+                &req.request_id,
+                "principal:avery",
+                b"synthetic",
+                "telegram",
+                now_ms(),
+            )
+            .unwrap();
+        let store = Arc::new(store);
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let store = Arc::clone(&store);
+            let recipient = RecipientKey::from_bytes([7u8; 32]);
+            let barrier = Arc::clone(&barrier);
+            let id = req.request_id.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                store.redeem(&id, &recipient, now_ms(), |_| Ok(())).is_ok()
+            }));
+        }
+        let wins = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|won| *won)
+            .count();
+        assert_eq!(wins, 1);
+    }
+
+    #[test]
+    fn failed_write_consumes_the_one_shot() {
+        let (_dir, store, recipient) = setup();
+        let req = request(&store, &recipient);
+        store
+            .seal(
+                &req.request_id,
+                "principal:avery",
+                b"synthetic",
+                "telegram",
+                now_ms(),
+            )
+            .unwrap();
+        assert!(
+            store
+                .redeem(&req.request_id, &recipient, now_ms(), |_| Err(
+                    "disk full".into()
+                ))
+                .is_err()
+        );
+        assert!(
+            store
+                .redeem(&req.request_id, &recipient, now_ms(), |_| Ok(()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn ui_is_fixed_and_third_party_free() {
+        let html = ui_html();
+        assert!(html.contains("id=\"secret\""));
+        assert!(!html.contains("<script src=\"http"));
+        assert!(!html.contains("https://"));
+        assert!(html.contains("__REQUEST_ID__"));
+    }
+
+    fn walk(path: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(path).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(walk(&path));
+            } else {
+                out.push(path);
+            }
+        }
+        out
+    }
+}

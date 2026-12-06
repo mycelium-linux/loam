@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Geode credential handoff</title>
+<style>
+:root{font-family:system-ui,sans-serif;background:#f7f5ef;color:#111411}main{max-width:36rem;margin:8vh auto;padding:2rem}label{display:block;margin:1rem 0 .4rem;font-weight:600}input,textarea,button{width:100%;box-sizing:border-box;padding:.8rem;font:inherit}textarea{min-height:9rem;resize:vertical}button{margin-top:1.2rem;background:#247a3b;color:white;border:0;cursor:pointer}.meta{border-top:1px solid #c8cac5;margin-top:1.5rem;padding-top:1rem;font-size:.92rem}.warn{color:#8a5a00}</style>
+</head>
+<body>
+<main>
+<h1>Geode credential handoff</h1>
+<p>Review the request, then enter the credential. Nothing is sent to the messenger. The secret is encrypted for the named recipient and expires with the request.</p>
+<div class="meta">
+<div>Request: <strong id="request-id">__REQUEST_ID__</strong></div>
+<div>Principal: <strong id="principal">__PRINCIPAL__</strong></div>
+<div>Audience: <strong id="audience">__AUDIENCE__</strong></div>
+<div>Recipient: <strong id="recipient">__RECIPIENT__</strong></div>
+<div>Expires: <strong id="expires">__EXPIRES__</strong></div>
+<div>Nonce: <strong id="nonce">__NONCE__</strong></div>
+</div>
+<form id="handoff" method="post" action="/api/geode-handoff/__REQUEST_ID__/seal">
+<label for="secret">Credential value</label>
+<textarea id="secret" name="secret" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea>
+<label for="approval">Approval</label>
+<input id="approval" name="approved_by" value="__PRINCIPAL__" readonly>
+<button type="submit">Approve and encrypt</button>
+</form>
+<p class="warn">Do not paste this value into chat, logs, or a terminal.</p>
+<script src="/geode-handoff.js"></script>
+</body>
+</html>
