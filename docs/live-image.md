@@ -50,6 +50,31 @@ The host owns `ImageHandlerState` in the per-image `WasiHost`. A patch updates
 that state and increments the image generation. It does not rewrite bytes,
 replace the component, restart a process, or widen a grant.
 
+## Guest state versus host handler
+
+The current safe point changes **host-owned handler state** and nothing else.
+The guest component is still the same compiled module, in the same Store, with
+the same instance token and PID. Its linear memory and static guest state are
+therefore preserved across a handler patch; a test guest counter confirms that
+the next call sees the same instance and a later probe still uses the patched
+handler.
+
+Full compiled-Soil function/module replacement is **not implemented** here.
+There is no module/WIT swap or guest-code safe point in this slice, and grants
+are unchanged. The bounded prerequisite that is implemented is:
+
+- regenerated `instance` token on restart, stable across safe-point patches;
+- persisted patch and activation records carrying the exact package lock/base
+  digest and module SHA-256;
+- generation fencing, including refusal of any activation below the first
+  durable fence (generation 2);
+- VFS-version CAS on the activation head;
+- restart replay and rollback through the same activation store;
+- malformed or self-parented patch records refused without bricking start.
+
+A future guest replacement must add its own safe point and byte/fingerprint
+validation; it cannot be represented as this host-handler patch.
+
 ## Control surface
 
 ```sh
@@ -167,8 +192,9 @@ replace `module.wasm`, change WIT, widen a grant, or edit the signed package.
 ## Boundaries
 
 ```text
-Guest static state is not independently observable; the retained state receipt
-  is the per-image host handler plus the same Store/PID/generation.
+Guest static state is preserved in-process but is not independently observable;
+  the retained receipt is the same Store/instance/PID/generation plus the host
+  handler state. It is not proof of compiled guest-code replacement.
 Resource exports and async exports still follow Loam's existing linker limits.
 The source-overlay `loam edit` patch path is separate and still says
   restart_required: false because it does not replace a module.

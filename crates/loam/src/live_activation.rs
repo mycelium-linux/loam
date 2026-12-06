@@ -307,6 +307,15 @@ mod imp {
                     activation.schema
                 );
             }
+            // The first durable activation is generation 2: generation 1 is the
+            // built-in image. Anything below that is not a durable fence and
+            // must never be applied as if it were.
+            if activation.generation < 2 {
+                bail!(
+                    "activation generation {} is below the first durable fence (2)",
+                    activation.generation
+                );
+            }
             check_identity(
                 spore,
                 base_digest,
@@ -353,6 +362,9 @@ mod imp {
                 serde_json::from_slice(&bytes).with_context(|| format!("parse patch {id}"))?;
             if patch.id != id {
                 bail!("patch file {id} names a different id");
+            }
+            if patch.parent.as_deref() == Some(id) {
+                bail!("patch {id} names itself as its parent");
             }
             let mut material = patch.clone();
             material.id.clear();
