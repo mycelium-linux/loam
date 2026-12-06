@@ -111,7 +111,7 @@ impl HandoffStore {
             principal: principal.into(),
             audience: audience.into(),
             created_at_ms: now_ms,
-            expires_at_ms: now_ms + lifetime_ms,
+            expires_at_ms: now_ms.saturating_add(lifetime_ms),
             nonce: hex(&nonce),
         };
         let path = self.pending(&request.request_id);
@@ -566,8 +566,13 @@ fn hex(bytes: &[u8]) -> String {
 /// interpolates a secret. Metadata placeholders are escaped here, so a caller
 /// cannot inject markup through principal/audience.
 pub fn render_ui(request: &HandoffRequest) -> String {
+    let request_id = if safe_id(&request.request_id) {
+        request.request_id.as_str()
+    } else {
+        "invalid"
+    };
     include_str!("../ui/geode-handoff.html")
-        .replace("__REQUEST_ID__", &escape_html(&request.request_id))
+        .replace("__REQUEST_ID__", &escape_html(request_id))
         .replace("__PRINCIPAL__", &escape_html(&request.principal))
         .replace("__AUDIENCE__", &escape_html(&request.audience))
         .replace("__RECIPIENT__", &escape_html(&request.recipient))
