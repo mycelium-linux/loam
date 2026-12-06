@@ -144,7 +144,13 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
             .composition_cache
             .clone()
             .unwrap_or_else(|| options.root.join(LOAM_DIR).join(CACHE_DIR));
-        let composition_key = compose(&staging_pkg, &staged_entries, &providers, &cache)?;
+        let composition_key = compose(
+            &staging_pkg,
+            &staged_entries,
+            &providers,
+            &cache,
+            manifest.as_ref().map(|manifest| &manifest.deps),
+        )?;
 
         let final_package = options.root.join(&package_dir);
         for entry in &staged_entries {
@@ -444,11 +450,13 @@ fn compose(
     entries: &[CommandEntry],
     providers: &PluginRegistry,
     cache: &Path,
+    deps: Option<&BTreeMap<String, String>>,
 ) -> Result<Option<String>> {
+    let mut current_deps = deps.cloned().unwrap_or_default();
     let mut needs_composition = false;
     for entry in entries {
         for import in imports(&entry.module)? {
-            if let Some(provider) = providers.get(&import) {
+            if let Some(provider) = providers.resolve(&import, &current_deps)? {
                 // A sidecar-backed adapter is still a wasm provider; its
                 // adapter can be linked at runtime, and that keeps the
                 // consumer's import in the module so the runner can find the
@@ -480,8 +488,9 @@ fn compose(
     loop {
         let mut chosen: Option<(String, std::path::PathBuf)> = None;
         for import in imports(&current)? {
-            if let Some(provider) = providers.get(&import) {
+            if let Some(provider) = providers.resolve(&import, &current_deps)? {
                 if provider.native.is_none() {
+                    current_deps = provider.deps.clone();
                     chosen = Some((import, provider.module.clone()));
                     break;
                 }
@@ -845,6 +854,46 @@ mod tests {
         package
     }
 
+    fn dependency_provider_package(root: &Path) -> PathBuf {
+        let package = root.join("loam-echo-provider");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("module.wasm"),
+            wat::parse_str(FUNCTION_PROVIDER.replace("test:echo", "loam:test")).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            "schema = 1\n[spore]\nid = \"test.echo\"\nname = \"echo\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nsummary = \"test provider\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"canvas\"\nsurfaces = [\"canvas\"]\n",
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        package
+    }
+
+    fn consumer_spore_package(root: &Path, name: &str, provider_version: &str) -> PathBuf {
+        let package = root.join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("module.wasm"),
+            wat::parse_str(FUNCTION_CONSUMER.replace("test:echo", "loam:test")).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            format!(
+                "schema = 1\n[spore]\nid = \"test.consumer\"\nname = \"{name}\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nsummary = \"test consumer\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"canvas\"\nsurfaces = [\"canvas\"]\n[deps]\n\"test.echo\" = \"{provider_version}\"\n[grants]\n\"loam:test\" = \"consume echo\"\n[[commands]]\nname = \"{name}\"\nsummary = \"test consumer\"\nmodule = \"module.wasm\"\n"
+            ),
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        package
+    }
+
     #[test]
     fn a_dev_install_is_discoverable_without_passing_the_flag_again() {
         let source = tempfile::tempdir().unwrap();
@@ -892,6 +941,26 @@ mod tests {
             .join(&report.generation);
         assert!(generation.join("runtime.wasm").is_file());
         assert!(generation.join("runtime.key").is_file());
+    }
+
+    #[test]
+    fn a_package_dependency_pin_selects_an_exact_provider_and_rejects_mismatch() {
+        let source = tempfile::tempdir().unwrap();
+        let providers = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let provider = dependency_provider_package(source.path());
+        install(options(&provider, providers.path(), true)).unwrap();
+
+        let consumer = consumer_spore_package(source.path(), "dep-consumer", "0.1.0");
+        let mut opts = options(&consumer, root.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        install(opts).unwrap();
+
+        let mismatch = consumer_spore_package(source.path(), "dep-consumer-bad", "0.2.0");
+        let mut opts = options(&mismatch, root.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        let error = install(opts).unwrap_err().to_string();
+        assert!(error.contains("dependency pin"), "{error}");
     }
 
     #[test]

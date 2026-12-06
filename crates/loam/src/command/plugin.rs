@@ -39,6 +39,9 @@ pub struct PluginEntry {
     pub module: PathBuf,
     pub provides: Vec<String>,
     pub requires: Vec<String>,
+    /// Exact WIT/provider dependency pins declared by this package.
+    #[serde(default)]
+    pub deps: std::collections::BTreeMap<String, String>,
     /// The declared sidecar command, if this is a native-sidecar plugin.
     pub native: Option<String>,
     /// Resolved local sidecar path. `None` for a wasm-only plugin or a bare
@@ -193,6 +196,32 @@ impl PluginRegistry {
 
     pub fn get(&self, interface: &str) -> Option<&PluginEntry> {
         self.plugins.get(interface)
+    }
+
+    /// Resolve a provider by its canonical interface and enforce the consumer's
+    /// exact package/version pins. An empty pin map preserves the old exact
+    /// interface resolution. A pin that names the selected provider's id must
+    /// match its package version; a mismatch is incompatible, not a fallback.
+    pub fn resolve(
+        &self,
+        interface: &str,
+        deps: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Option<&PluginEntry>> {
+        let Some(entry) = self.get(interface) else {
+            return Ok(None);
+        };
+        if let Some(expected) = deps.get(&entry.id)
+            && expected != &entry.version
+        {
+            bail!(
+                "provider {} version {} does not satisfy dependency pin {} = {}",
+                entry.id,
+                entry.version,
+                entry.id,
+                expected
+            );
+        }
+        Ok(Some(entry))
     }
 
     pub fn interfaces(&self) -> impl Iterator<Item = (&str, &PluginEntry)> {
@@ -410,6 +439,7 @@ pub fn inspect_package(package: &Path, allow_unsigned_dev: bool) -> Result<Optio
         module: module_path,
         provides,
         requires: manifest.grants.keys().cloned().collect(),
+        deps: manifest.deps.clone(),
         native: sidecar,
         sidecar_path,
         lock_digest: lock.digest,
