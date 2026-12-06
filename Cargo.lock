@@ -3265,7 +3265,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "loam"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3320,14 +3320,14 @@ dependencies = [
 
 [[package]]
 name = "loam-ble-api"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
 ]
 
 [[package]]
 name = "loam-ble-host"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "btleplug",
@@ -3345,7 +3345,7 @@ dependencies = [
 
 [[package]]
 name = "loam-ble-sim"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "loam-ble-api",
@@ -3353,7 +3353,7 @@ dependencies = [
 
 [[package]]
 name = "loam-consent"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "loam-media"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "audiopus",
@@ -3380,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "loam-surface"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "pollster",
@@ -5837,7 +5837,7 @@ dependencies = [
 
 [[package]]
 name = "soil-codec"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "audiopus",
  "hound",
@@ -5846,7 +5846,7 @@ dependencies = [
 
 [[package]]
 name = "soil-inference"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -5858,7 +5858,7 @@ dependencies = [
 
 [[package]]
 name = "soil-inference-host"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5875,7 +5875,7 @@ dependencies = [
 
 [[package]]
 name = "soil-scrub"
-version = "0.1.0"
+version = "0.1.1-alpha.1"
 dependencies = [
  "blake3",
  "rand 0.9.5",
