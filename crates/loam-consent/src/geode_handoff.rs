@@ -133,19 +133,30 @@ impl HandoffStore {
         if !safe_id(request_id) {
             return Err("invalid request id".into());
         }
-        self.load(request_id).map(|(request, state)| HandoffStatus {
+        let (request, state) = self.load(request_id)?;
+        let state = if now_ms >= request.expires_at_ms {
+            "expired".into()
+        } else if state == "consumed" {
+            self.receipt_state(request_id)
+                .unwrap_or_else(|| "consumed".into())
+        } else {
+            state.into()
+        };
+        Ok(HandoffStatus {
             request_id: request.request_id,
-            state: if now_ms >= request.expires_at_ms {
-                "expired".into()
-            } else {
-                state.into()
-            },
+            state,
             principal: request.principal,
             audience: request.audience,
             recipient: request.recipient,
             expires_at_ms: request.expires_at_ms,
             nonce: request.nonce,
         })
+    }
+
+    fn receipt_state(&self, request_id: &str) -> Option<String> {
+        let bytes = fs::read(self.receipt(request_id)).ok()?;
+        let receipt: HandoffReceipt = serde_json::from_slice(&bytes).ok()?;
+        Some(receipt.outcome)
     }
 
     /// Explicit approval + seal. The caller must be the request principal and
@@ -191,7 +202,7 @@ impl HandoffStore {
         }
         if sealed_request.is_file() && sealed_envelope.is_file() {
             let _ = fs::remove_file(self.pending(request_id));
-            return Ok(format!("handoff:{request_id}"));
+            return Err("handoff was already sealed".into());
         }
         let reference = GeodeRef::parse(&format!("geode://handoff/{request_id}/secret"))
             .map_err(|error| error.to_string())?;
@@ -239,7 +250,7 @@ impl HandoffStore {
         sync_dir(sealed_envelope.parent().ok_or("missing sealed directory")?)?;
         if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
             if sealed_request.is_file() {
-                return Ok(format!("handoff:{request_id}"));
+                return Err("handoff was already sealed".into());
             }
             let _ = fs::remove_file(&sealed_envelope);
             return Err(format!("publish sealed request: {error}"));
@@ -812,7 +823,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.status(&req.request_id, now_ms()).unwrap().state,
-            "consumed"
+            "redeemed"
         );
         assert_eq!(
             store
