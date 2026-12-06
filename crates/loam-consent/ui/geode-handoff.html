@@ -43,7 +43,7 @@ button.addEventListener("click", async () => {
         nonce: document.getElementById("nonce-value").value
       })
     });
-    if (!response.ok) { alert("The handoff was refused."); return; }
+    if (!response.ok) { alert("The handoff was refused."); button.disabled = false; return; }
     const result = await response.json();
     document.getElementById("request-id").textContent = result.reference || "sealed";
     document.getElementById("handoff").hidden = true;

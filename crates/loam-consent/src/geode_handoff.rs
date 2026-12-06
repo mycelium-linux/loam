@@ -128,6 +128,9 @@ impl HandoffStore {
     }
 
     pub fn status(&self, request_id: &str, now_ms: u64) -> Result<HandoffStatus, String> {
+        if !safe_id(request_id) {
+            return Err("invalid request id".into());
+        }
         self.load(request_id).map(|(request, state)| HandoffStatus {
             request_id: request.request_id,
             state: if now_ms >= request.expires_at_ms {
@@ -154,10 +157,19 @@ impl HandoffStore {
         label: &str,
         now_ms: u64,
     ) -> Result<String, String> {
+        if !safe_id(request_id) {
+            return Err("invalid request id".into());
+        }
         if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
             return Err("secret size is out of bounds".into());
         }
         let _lock = self.lock(request_id)?;
+        let sealed_request = self.sealed_request(request_id);
+        let sealed_envelope = self.sealed_envelope(request_id);
+        if sealed_request.is_file() && sealed_envelope.is_file() {
+            let _ = fs::remove_file(self.pending(request_id));
+            return Ok(format!("handoff:{request_id}"));
+        }
         let request = self.read_pending(request_id)?;
         if now_ms >= request.expires_at_ms {
             return Err("handoff request expired".into());
@@ -185,6 +197,9 @@ impl HandoffStore {
         };
         let record = StoredRecord::new(SecretBytes::new(secret.to_vec()), meta);
         let public = parse_public(&request.recipient_public)?;
+        if public_fingerprint(&public) != request.recipient {
+            return Err("recipient public key does not match the request fingerprint".into());
+        }
         let envelope = ReplicaEnvelope::seal(
             &public,
             &reference,
@@ -194,12 +209,6 @@ impl HandoffStore {
         )
         .map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
-        let sealed_request = self.sealed_request(request_id);
-        let sealed_envelope = self.sealed_envelope(request_id);
-        if sealed_request.is_file() && sealed_envelope.is_file() {
-            let _ = fs::remove_file(self.pending(request_id));
-            return Ok(format!("handoff:{request_id}"));
-        }
         if sealed_request.is_file() && !sealed_envelope.is_file() {
             // Recover a crash from an older publish order.
             let _ = fs::remove_file(&sealed_request);
@@ -308,11 +317,10 @@ impl HandoffStore {
         Err("handoff request not found".into())
     }
 
-    /// Remove expired requests and receipts. Ciphertext is removed from every
-    /// state; receipts are retained only while the request is live.
+    /// Remove expired request and ciphertext state. Sanitized receipts are retained.
     pub fn prune(&self, now_ms: u64) -> Result<usize, String> {
         let mut removed = 0;
-        for dir in ["pending", "sealed", "consumed"] {
+        for dir in ["consumed", "sealed", "pending"] {
             let path = self.root.join(dir);
             for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
                 let file = entry.path();
@@ -369,6 +377,9 @@ impl HandoffStore {
     }
 
     fn lock(&self, id: &str) -> Result<fs::File, String> {
+        if !safe_id(id) {
+            return Err("invalid request id".into());
+        }
         let path = self.root.join("locks").join(format!("{id}.lock"));
         let file = fs::OpenOptions::new()
             .read(true)
