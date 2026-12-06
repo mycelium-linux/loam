@@ -774,3 +774,44 @@ fn handles_must_be_a_media_type_or_an_extension_glob() {
         "a Spore that opens nothing is honest, not invalid"
     );
 }
+
+#[test]
+fn soil_source_manifest_keeps_launch_and_plugin_and_validates() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("spore.soil"),
+        r#"(spore
+             (id "fpl.demo") (name "demo") (version "0.1.0")
+             (license "MIT") (summary "demo")
+             (module (path "module.wasm"))
+             (plugin (sidecar "sidecar/demo"))
+             (surfaces (surface "canvas" (kind "canvas") (entry "ui/main.lua")))
+             (launch (default "canvas") (surfaces "canvas") (native "demo-host")))"#,
+    )
+    .unwrap();
+    let manifest = soil::spore::load_source(root.path()).expect("valid soil source");
+    assert_eq!(manifest.launch.default, "canvas");
+    assert_eq!(manifest.launch.surfaces, vec!["canvas"]);
+    assert_eq!(manifest.launch.native.as_deref(), Some("demo-host"));
+    assert_eq!(
+        manifest.plugin.expect("plugin").sidecar.as_deref(),
+        Some("sidecar/demo")
+    );
+}
+
+#[test]
+fn soil_source_with_empty_declared_launch_is_still_valid() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("spore.soil"),
+        r#"(spore
+             (id "fpl.demo") (name "demo") (version "0.1.0")
+             (license "MIT") (summary "demo")
+             (module (path "module.wasm"))
+             (surfaces (surface "web" (kind "web") (entry "index.html"))))"#,
+    )
+    .unwrap();
+    let manifest = soil::spore::load_source(root.path()).expect("derived launch");
+    assert_eq!(manifest.launch.default, "web");
+    assert_eq!(manifest.launch.surfaces, vec!["web"]);
+}

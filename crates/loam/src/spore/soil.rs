@@ -28,7 +28,8 @@
 //! ```
 
 use super::{
-    Anycast, Error, MAX_LEASE_SECS, Result, SporeCommand, Surface, SurfaceKind, default_lease_secs,
+    Anycast, Error, MAX_LEASE_SECS, Plugin, Result, SporeCommand, Surface, SurfaceKind,
+    default_lease_secs,
 };
 use std::collections::BTreeSet;
 
@@ -52,6 +53,13 @@ pub struct SoilManifest {
     pub homepage: Option<String>,
     pub description: Option<String>,
     pub module: Option<String>,
+    /// The source declaration of the surface a bare launch opens, plus its
+    /// optional presentation overrides. When absent, the reader derives the
+    /// same conservative default from `surfaces` that it used before launch
+    /// declarations were carried.
+    pub launch: Option<SoilLaunch>,
+    /// The native sidecar behind a wasm adapter, if the package ships one.
+    pub plugin: Option<Plugin>,
     pub anycast: Option<Anycast>,
     pub surfaces: Vec<Surface>,
     /// Declared grants: the request half of consent. The host decides.
@@ -60,6 +68,16 @@ pub struct SoilManifest {
     pub web: Option<crate::spore::Web>,
     /// Commands this Spore installs into a shell's virtual PATH.
     pub commands: Vec<SporeCommand>,
+}
+
+/// A `(launch ...)` form. All fields are optional so an older source manifest
+/// keeps its derived default; a declared field is never silently discarded.
+#[derive(Debug, Clone, Default)]
+pub struct SoilLaunch {
+    pub default: Option<String>,
+    pub surfaces: Vec<String>,
+    pub canvas_module: Option<String>,
+    pub native: Option<String>,
 }
 
 impl SoilManifest {
@@ -87,6 +105,8 @@ impl SoilManifest {
         let mut homepage = None;
         let mut description = None;
         let mut module = None;
+        let mut launch = None;
+        let mut plugin = None;
         let mut anycast = None;
         let mut surfaces = Vec::new();
         let mut grants = std::collections::BTreeMap::new();
@@ -112,7 +132,26 @@ impl SoilManifest {
                 "summary" => summary = string(items.get(1)),
                 "homepage" => homepage = string(items.get(1)),
                 "description" => description = string(items.get(1)),
-                "module" => module = string(items.get(1)),
+                "module" => {
+                    module = match items.get(1) {
+                        Some(Sexp::List(inner))
+                            if string(inner.first()).as_deref() == Some("path") =>
+                        {
+                            string(inner.get(1))
+                        }
+                        other => string(other),
+                    }
+                }
+                "launch" => launch = Some(parse_launch(items)?),
+                "plugin" => {
+                    if let Some(Sexp::List(inner)) = items.get(1)
+                        && string(inner.first()).as_deref() == Some("sidecar")
+                    {
+                        plugin = Some(Plugin {
+                            sidecar: string(inner.get(1)),
+                        });
+                    }
+                }
                 "anycast" => anycast = parse_anycast(items)?,
                 "surfaces" => surfaces = parse_surfaces(items)?,
                 // (commands (command (name "say") (summary "…") (module "bin/say.wasm")) ...)
@@ -199,6 +238,8 @@ impl SoilManifest {
             homepage,
             description,
             module,
+            launch,
+            plugin,
             anycast,
             surfaces,
             grants,
@@ -206,6 +247,26 @@ impl SoilManifest {
             commands,
         })
     }
+}
+
+fn parse_launch(items: &[Sexp]) -> Result<SoilLaunch> {
+    let mut launch = SoilLaunch::default();
+    for field in items.iter().skip(1) {
+        let Sexp::List(pair) = field else {
+            continue;
+        };
+        let Some(Sexp::Atom(key)) = pair.first() else {
+            continue;
+        };
+        match key.as_str() {
+            "default" => launch.default = string(pair.get(1)),
+            "surfaces" => launch.surfaces = strings(pair.get(1)),
+            "canvas-module" | "canvas_module" => launch.canvas_module = string(pair.get(1)),
+            "native" => launch.native = string(pair.get(1)),
+            _ => {}
+        }
+    }
+    Ok(launch)
 }
 
 /// A package name derived from an id when the manifest does not spell one out.
@@ -638,6 +699,28 @@ mod tests {
         assert_eq!(manifest.surfaces[0].kind, SurfaceKind::Web);
         assert!(manifest.grants.contains_key("soil:vfs"));
         assert!(manifest.grants.contains_key("soil:vfs-mut"));
+    }
+
+    #[test]
+    fn reads_declared_launch_and_plugin_without_dropping_them() {
+        let manifest = SoilManifest::parse(
+            r#"(spore
+                 (id "fpl.demo") (name "demo") (version "0.1.0")
+                 (license "MIT") (summary "demo")
+                 (module (path "module.wasm"))
+                 (plugin (sidecar "sidecar/demo"))
+                 (surfaces (surface "canvas" (kind "canvas") (entry "ui/main.lua")))
+                 (launch (default "canvas") (surfaces "canvas") (native "demo-host")))"#,
+        )
+        .expect("a soil manifest");
+        let launch = manifest.launch.expect("declared launch");
+        assert_eq!(launch.default.as_deref(), Some("canvas"));
+        assert_eq!(launch.surfaces, vec!["canvas"]);
+        assert_eq!(launch.native.as_deref(), Some("demo-host"));
+        assert_eq!(
+            manifest.plugin.expect("declared plugin").sidecar.as_deref(),
+            Some("sidecar/demo")
+        );
     }
 
     #[test]

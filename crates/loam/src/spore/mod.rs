@@ -988,18 +988,36 @@ impl Manifest {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{name} Spore"));
-        let launch_default = soil
+        let derived_default = soil
             .surfaces
             .first()
             .map(|surface| surface.name.clone())
             .unwrap_or_else(|| "web".to_owned());
-        let launch_surfaces = if soil.surfaces.is_empty() {
+        let derived_surfaces = if soil.surfaces.is_empty() {
             vec!["web".to_owned()]
         } else {
             soil.surfaces
                 .iter()
                 .map(|surface| surface.kind.as_str().to_owned())
                 .collect()
+        };
+        let launch = match soil.launch {
+            Some(declared) => Launch {
+                default: declared.default.unwrap_or(derived_default),
+                surfaces: if declared.surfaces.is_empty() {
+                    derived_surfaces
+                } else {
+                    declared.surfaces
+                },
+                canvas_module: declared.canvas_module,
+                native: declared.native,
+            },
+            None => Launch {
+                default: derived_default,
+                surfaces: derived_surfaces,
+                canvas_module: None,
+                native: None,
+            },
         };
         Ok(Self {
             schema: soil.schema,
@@ -1026,12 +1044,7 @@ impl Manifest {
             },
             module: soil.module.map(|path| Module { path, sha256: None }),
             ui: None,
-            launch: Launch {
-                default: launch_default,
-                surfaces: launch_surfaces,
-                canvas_module: None,
-                native: None,
-            },
+            launch,
             deps: BTreeMap::new(),
             grants: soil.grants,
             records: None,
@@ -1052,7 +1065,7 @@ impl Manifest {
             surfaces: soil.surfaces,
             web: soil.web,
             commands: soil.commands,
-            plugin: None,
+            plugin: soil.plugin,
         })
     }
 
