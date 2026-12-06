@@ -127,6 +127,78 @@ async fn verifies_signs_and_publishes_one_event() {
 }
 
 #[tokio::test]
+async fn accepts_telegram_secret_token_and_dedupes_on_update_id() {
+    let sink = Arc::new(MemoryBus::default());
+    let mut static_credentials = StaticCredentials::new();
+    static_credentials
+        .insert_hmac(CREDENTIAL, SECRET.to_vec(), "verify confluence webhooks")
+        .unwrap();
+    let credentials: Arc<dyn CredentialProvider> = Arc::new(static_credentials);
+    let (address, task) = start(sink.clone(), Arc::clone(&credentials)).await;
+
+    // Telegram sends a verbatim token, so the configured token is the host-held
+    // HMAC of a fixed message. The guest checks it with `soil:creds/verify`.
+    let handle = credentials.resolve(CREDENTIAL).unwrap();
+    let token = credentials
+        .sign(
+            &handle.id,
+            Algorithm::HmacSha256,
+            b"confluence/telegram-webhook-token/v1",
+        )
+        .unwrap();
+    let token = token
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let body = r#"{"update_id":987654321,"message":{"message_id":7,"text":"hello"}}"#;
+    let headers = [
+        ("content-type", "application/json"),
+        ("x-telegram-bot-api-secret-token", token.as_str()),
+    ];
+
+    let response = send(
+        address,
+        &post("confluence.test", "/webhooks/telegram", body, &headers),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 202"), "{response}");
+    let reply: Value = serde_json::from_str(&response_body(&response)).unwrap();
+    assert_eq!(reply["status"], 202);
+    assert_eq!(reply["duplicate"], false);
+
+    let frames = sink.frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].kind, "confluence.webhook.received.v1");
+    let event: Value = serde_json::from_slice(&frames[0].body).unwrap();
+    assert_eq!(event["provider"], "telegram");
+    assert_eq!(event["scheme"], "telegram-secret-token");
+    assert_eq!(event["delivery_id"], "987654321");
+    assert_eq!(event["event_type"], "message");
+    assert_eq!(event["body"]["update_id"], 987654321);
+    assert!(
+        !event["headers"]
+            .as_object()
+            .unwrap()
+            .contains_key("x-telegram-bot-api-secret-token"),
+        "the secret token must not reach a consumer: {event}"
+    );
+
+    let bad = [
+        ("content-type", "application/json"),
+        ("x-telegram-bot-api-secret-token", "00"),
+    ];
+    let response = send(
+        address,
+        &post("confluence.test", "/webhooks/telegram", body, &bad),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    assert_eq!(sink.frames().len(), 1);
+
+    task.abort();
+}
+
+#[tokio::test]
 async fn rejects_bad_signatures_stale_timestamps_and_wrong_methods() {
     let sink = Arc::new(MemoryBus::default());
     let mut static_credentials = StaticCredentials::new();
