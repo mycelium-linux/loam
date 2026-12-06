@@ -983,6 +983,12 @@ struct ExecutionContextConfig {
     principal_actor: Option<String>,
     #[serde(default)]
     principal_kind: Option<String>,
+    #[serde(default)]
+    image_scopes: Option<Vec<String>>,
+    #[serde(default)]
+    image_signing_key: Option<String>,
+    #[serde(default)]
+    image_patch_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -994,6 +1000,9 @@ struct ExecutionContext {
     records_collection: Option<String>,
     principal_actor: Option<String>,
     principal_kind: Option<String>,
+    image_scopes: Option<Vec<String>>,
+    image_signing_key: Option<String>,
+    image_patch_keys: Vec<String>,
 }
 
 impl ExecutionContext {
@@ -1073,6 +1082,11 @@ fn read_execution_context_from(dir: &Path, id: &str) -> Result<ExecutionContext>
         principal_kind: config
             .principal_kind
             .filter(|value| !value.trim().is_empty()),
+        image_scopes: config.image_scopes,
+        image_signing_key: config
+            .image_signing_key
+            .filter(|value| !value.trim().is_empty()),
+        image_patch_keys: config.image_patch_keys,
     })
 }
 
@@ -1644,11 +1658,27 @@ impl Daemon {
             let principal = execution
                 .as_ref()
                 .and_then(|execution| execution.principal_actor.as_deref());
+            let policy = match crate::live_image::LivePolicy::from_parts(
+                execution
+                    .as_ref()
+                    .and_then(|execution| execution.image_scopes.clone()),
+                execution
+                    .as_ref()
+                    .and_then(|execution| execution.image_signing_key.clone()),
+                execution
+                    .as_ref()
+                    .map(|execution| execution.image_patch_keys.clone())
+                    .unwrap_or_default(),
+            ) {
+                Ok(policy) => policy,
+                Err(failure) => return error(format!("image policy: {failure:#}")),
+            };
             let native = match crate::live_image::LiveImage::start(
                 &typed_plan,
                 records,
                 principal,
                 vfs_root.as_deref(),
+                &policy,
             ) {
                 Ok(native) => native,
                 Err(failure) => return error(format!("start native image: {failure:#}")),
