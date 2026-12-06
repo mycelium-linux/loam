@@ -784,7 +784,7 @@ pub const DEFAULT_WEB_ENTRY: &str = "web/index.html";
 /// every byte the package ships — so a per-asset content id would be a second
 /// version of the same fact, kept in a second place, drifting against the
 /// first. Do not add one.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surface {
     /// The name `launch(id, surface)` takes and [`Launch::default`] may name.
@@ -1002,7 +1002,7 @@ impl Manifest {
                 .collect()
         };
         Ok(Self {
-            schema: SCHEMA,
+            schema: soil.schema,
             spore: SporeMeta {
                 id: soil.id,
                 name,
