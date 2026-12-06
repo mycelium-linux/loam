@@ -1276,6 +1276,75 @@ mod live_tests {
         assert_eq!(page.frames[0].body, br#"{"ok":true}"#);
     }
 
+    fn unibus_adapter_package(root: &Path) -> PathBuf {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unibus-adapter");
+        let package = root.join("unibus-adapter");
+        std::fs::create_dir_all(package.join("signatures")).unwrap();
+        for name in ["spore.toml", "module.wasm"] {
+            std::fs::copy(source.join(name), package.join(name)).unwrap();
+        }
+        let manifest = crate::spore::load_source(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        std::fs::write(package.join(crate::spore::LOCK_NAME), lock.render()).unwrap();
+        std::fs::write(package.join("signatures/test.asc"), b"test").unwrap();
+        package
+    }
+
+    #[test]
+    fn a_pure_unibus_adapter_is_idle_until_called_and_forwards_one_kind() {
+        use crate::unibus::{Bus, BusHost, MemoryBus, bus as unibus_api};
+
+        let dir = tempfile::tempdir().unwrap();
+        let package = unibus_adapter_package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        assert_eq!(
+            plan.grants.keys().cloned().collect::<Vec<_>>(),
+            vec!["soil:unibus".to_string()]
+        );
+        assert_eq!(
+            plan.host_interfaces(),
+            vec!["soil:unibus/bus@0.1.0".to_string()]
+        );
+        assert!(plan.imports.is_empty());
+        assert!(plan.refused.is_empty());
+
+        let bus = Arc::new(MemoryBus::default());
+        let engine = shared_engine().unwrap();
+        let actor = "adapter-test@example.invalid";
+        let mut image = LiveImage::start_with_engine(
+            &plan,
+            None,
+            Some(bus.clone()),
+            Some(actor),
+            None,
+            &LivePolicy::all(),
+            engine,
+        )
+        .unwrap();
+
+        // No bus event: the guest does no work and publishes nothing.
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 0);
+        let mut host = BusHost::new(Some(bus.clone()));
+        assert!(
+            unibus_api::Host::poll(&mut host, vec!["loam.adapter.out.v1".into()], None, 8)
+                .unwrap()
+                .frames
+                .is_empty()
+        );
+
+        // One event wakes one bounded pass. The guest does not own a timer.
+        bus.publish("loam.adapter.in.v1", br#"{"n":1}"#, None, 0)
+            .unwrap();
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 1);
+        let page =
+            unibus_api::Host::poll(&mut host, vec!["loam.adapter.out.v1".into()], None, 8).unwrap();
+        assert_eq!(page.frames.len(), 1);
+        assert_eq!(page.frames[0].body, br#"{"n":1}"#);
+
+        // MemoryBus is a retained test double, not a live tail; the production
+        // path drains the input. The no-event probe above is the idle proof.
+    }
+
     #[test]
     fn a_real_disposable_router_serves_bus_host_publish_and_poll() {
         use crate::unibus::{Bus, BusHost, UnibusBus, bus as unibus_api};
