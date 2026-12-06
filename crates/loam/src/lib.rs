@@ -78,6 +78,8 @@ pub mod instance;
 pub mod live_activation;
 #[cfg(feature = "wasi")]
 pub mod live_image;
+#[cfg(feature = "wasi")]
+pub mod live_replacement;
 #[cfg(feature = "principal")]
 pub mod local_identity;
 #[cfg(feature = "wasi")]

@@ -75,6 +75,42 @@ are unchanged. The bounded prerequisite that is implemented is:
 A future guest replacement must add its own safe point and byte/fingerprint
 validation; it cannot be represented as this host-handler patch.
 
+## Compiled artifact replacement
+
+A second, explicitly separate activation head supports replacing the compiled
+component artifact without changing the image identity, grants, imports or
+consumer WIT. It uses the same `LiveImage` Store, linker and handler state:
+
+```sh
+loamd image eval live '(replace /path/to/replacement.wasm SHA256)' \
+  --actor person@example.test --expect 2 --socket SOCK
+loamd image eval live '(rollback-artifact)' \
+  --actor person@example.test --expect 3 --socket SOCK
+```
+
+The caller must name the exact 64-hex SHA-256 fingerprint. Loam verifies the
+bytes before compiling, instantiates the candidate with the existing linker,
+and only then commits the activation. A wrong fingerprint, incompatible
+imports, missing `probe`, or failed instantiation leaves the old instance
+running. The artifact is persisted through VFS at
+`loam/images/artifacts/<sha>.wasm`; the activation head is
+`loam/images/<spore>/replacement.json`.
+
+The replacement record carries the exact package/base fingerprint and base
+module SHA-256, a parent artifact for rollback, a generation, actor and
+timestamp. The head uses VFS version CAS. The generation is at least the
+current image generation + 1, so a replacement cannot reuse the handler-patch
+generation. Restart replay selects the persisted artifact and rollback selects
+its parent or the original base artifact.
+
+This is **compiled component replacement**, not arbitrary Wasm stack or linear
+memory mutation. A replacement gets a new component instance and therefore a
+fresh guest heap/stack; host-owned handler state and the image identity are
+preserved. The minimal replaceable boundary is the existing exported `probe`
+surface plus the existing host handler; no new WIT or grant is added. The
+`replace` scope is explicit in the execution context alongside `patch`,
+`activate` and `rollback`.
+
 ## Control surface
 
 ```sh
@@ -93,8 +129,9 @@ loamd image eval live '(rollback)' \
 ```
 
 `image eval` is a closed vocabulary: `(inspect)`, `(call)`, `(clear)`,
-`(activate)`, `(rollback)`, and `(patch record-count N)`. It is not a Soil
-reader, does not accept arbitrary source, and cannot call a capability. The
+`(activate)`, `(rollback)`, `(rollback-artifact)`, `(replace PATH SHA256)`,
+and `(patch record-count N)`. It is not a Soil reader, does not accept
+arbitrary source, and cannot call a capability. The
 actor must equal the image context's principal. `--expect` is the optimistic
 CAS generation; a stale value is refused before the handler changes.
 
@@ -147,6 +184,8 @@ records into that ordinary VFS namespace:
 loam/images/<spore-id>/activation.json
 loam/images/<spore-id>/patches/<patch-id>.json
 loam/images/<spore-id>/patches/<patch-id>.asc
+loam/images/<spore-id>/replacement.json
+loam/images/artifacts/<artifact-sha256>.wasm
 ```
 
 A patch names the exact package lock digest and module SHA-256 it was made

@@ -30,6 +30,7 @@ use crate::{
     image::ImageHostPlan,
     image_handler::{ImageHandler, ImageHandlerState},
     live_activation::{ActivationStore, ActivationView, MAX_PATCH_VALUE},
+    live_replacement::{ReplacementStore, View as ReplacementView},
     policy::WasiHostPolicy,
     records_host::RecordsBookHost,
 };
@@ -44,6 +45,7 @@ pub enum ImageScope {
     Patch,
     Activate,
     Rollback,
+    Replace,
 }
 
 impl ImageScope {
@@ -54,6 +56,7 @@ impl ImageScope {
             "patch" => Ok(Self::Patch),
             "activate" => Ok(Self::Activate),
             "rollback" => Ok(Self::Rollback),
+            "replace" => Ok(Self::Replace),
             other => bail!("unknown image scope {other:?}"),
         }
     }
@@ -65,6 +68,7 @@ impl ImageScope {
             Self::Patch => "patch",
             Self::Activate => "activate",
             Self::Rollback => "rollback",
+            Self::Replace => "replace",
         }
     }
 }
@@ -85,6 +89,7 @@ impl LivePolicy {
                 ImageScope::Patch,
                 ImageScope::Activate,
                 ImageScope::Rollback,
+                ImageScope::Replace,
             ],
             signing_key: None,
             trusted_patch_keys: Vec::new(),
@@ -131,6 +136,7 @@ pub struct LiveStatus {
     pub pid: u32,
     pub generation: u64,
     pub module_sha256: String,
+    pub base_module_sha256: String,
     pub handler: ImageHandlerState,
     pub records_linked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,15 +145,23 @@ pub struct LiveStatus {
     pub desired: Option<ActivationView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desired_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<ReplacementView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement_error: Option<String>,
 }
 
 pub struct LiveImage {
     engine: Engine,
     store: Store<WasiHost>,
     instance: Instance,
+    linker: Linker<WasiHost>,
     handler: ImageHandler,
     instance_id: String,
     module_sha256: String,
+    base_module_sha256: String,
+    base_module_bytes: Vec<u8>,
+    artifact_sha256: String,
     spore_id: String,
     base_digest: String,
     generation: u64,
@@ -157,6 +171,9 @@ pub struct LiveImage {
     activation: Option<ActivationView>,
     desired: Option<ActivationView>,
     desired_error: Option<String>,
+    replacement_store: Option<ReplacementStore>,
+    replacement: Option<ReplacementView>,
+    replacement_error: Option<String>,
     scopes: Vec<ImageScope>,
 }
 
@@ -280,7 +297,7 @@ impl LiveImage {
 
         let mut store = Store::new(&engine, builder.build()?);
         store.set_epoch_deadline(1);
-        let instance = linker
+        let mut instance = linker
             .instantiate(&mut store, &component)
             .map_err(anyhow::Error::from)
             .context("instantiate live image component")?;
@@ -291,13 +308,54 @@ impl LiveImage {
             .map_err(anyhow::Error::from)
             .context("live image must export probe: func() -> u32")?;
 
+        let mut replacement_store = vfs_root.map(ReplacementStore::open).transpose()?;
+        let mut replacement = None;
+        let mut replacement_error = None;
+        let mut active_sha = module_sha256.clone();
+        if let Some(replacement_store) = replacement_store.as_mut() {
+            match replacement_store.current(&manifest.spore.id, &base_digest, &module_sha256) {
+                Ok(Some(current)) => {
+                    if current.actor == principal {
+                        let artifact = if current.artifact_sha256 == module_sha256 {
+                            None
+                        } else {
+                            Some(replacement_store.artifact(&current.artifact_sha256)?)
+                        };
+                        let active_bytes = artifact.as_deref().unwrap_or(&bytes);
+                        let active_component = Component::new(&engine, active_bytes)
+                            .map_err(anyhow::Error::from)
+                            .context("compile replacement component")?;
+                        let candidate = linker
+                            .instantiate(&mut store, &active_component)
+                            .map_err(anyhow::Error::from)
+                            .context("instantiate replacement component")?;
+                        candidate
+                            .get_typed_func::<(), (u32,)>(&mut store, "probe")
+                            .map_err(anyhow::Error::from)
+                            .context("replacement must export probe: func() -> u32")?;
+                        instance = candidate;
+                        active_sha = current.artifact_sha256.clone();
+                        generation = generation.max(current.generation);
+                        replacement = Some(current.view());
+                    } else {
+                        replacement_error = Some(
+                            "replacement activation was authored by another principal; local activation is required"
+                                .to_string(),
+                        );
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => replacement_error = Some(format!("{error:#}")),
+            }
+        }
+
         let started_ms = now_ms();
         let mut hasher = Sha256::new();
         hasher.update(manifest.spore.id.as_bytes());
         hasher.update(b"\0");
         hasher.update(base_digest.as_bytes());
         hasher.update(b"\0");
-        hasher.update(module_sha256.as_bytes());
+        hasher.update(active_sha.as_bytes());
         hasher.update(b"\0");
         hasher.update(std::process::id().to_be_bytes());
         hasher.update(b"\0");
@@ -307,9 +365,13 @@ impl LiveImage {
             engine,
             store,
             instance,
+            linker,
             handler,
             instance_id,
-            module_sha256,
+            module_sha256: active_sha.clone(),
+            base_module_sha256: module_sha256,
+            base_module_bytes: bytes,
+            artifact_sha256: active_sha,
             spore_id: manifest.spore.id.clone(),
             base_digest,
             generation,
@@ -319,8 +381,97 @@ impl LiveImage {
             activation,
             desired,
             desired_error,
+            replacement_store,
+            replacement,
+            replacement_error,
             scopes: policy.scopes.clone(),
         })
+    }
+
+    fn stage_component(&mut self, bytes: &[u8]) -> Result<Instance> {
+        let component = Component::new(&self.engine, bytes)
+            .map_err(anyhow::Error::from)
+            .context("compile replacement component")?;
+        let instance = self
+            .linker
+            .instantiate(&mut self.store, &component)
+            .map_err(anyhow::Error::from)
+            .context("instantiate replacement component")?;
+        instance
+            .get_typed_func::<(), (u32,)>(&mut self.store, "probe")
+            .map_err(anyhow::Error::from)
+            .context("replacement must export probe: func() -> u32")?;
+        Ok(instance)
+    }
+
+    fn replace_artifact(&mut self, path: &str, expected_sha: &str, actor: &str) -> Result<()> {
+        let bytes =
+            std::fs::read(path).with_context(|| format!("read replacement artifact {path}"))?;
+        if bytes.len() > crate::live_replacement::MAX_ARTIFACT_BYTES {
+            bail!("replacement artifact exceeds the artifact bound");
+        }
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        if sha != expected_sha {
+            bail!("replacement artifact fingerprint mismatch: expected {expected_sha}, got {sha}");
+        }
+        let instance = self.stage_component(&bytes)?;
+        let Some(store) = self.replacement_store.as_mut() else {
+            bail!("compiled replacement requires a durable VFS root");
+        };
+        let (_, version) = store.current_with_version(
+            &self.spore_id,
+            &self.base_digest,
+            &self.base_module_sha256,
+        )?;
+        store.put_artifact(&sha, &bytes)?;
+        let parent = self
+            .replacement
+            .as_ref()
+            .map(|view| view.artifact_sha256.clone())
+            .unwrap_or_else(|| self.base_module_sha256.clone());
+        let (activated, view, _) = store.activate(
+            &self.spore_id,
+            &self.base_digest,
+            &self.base_module_sha256,
+            &sha,
+            Some(parent),
+            actor,
+            version,
+            self.generation.saturating_add(1),
+        )?;
+        self.instance = instance;
+        self.module_sha256 = sha.clone();
+        self.artifact_sha256 = sha;
+        self.generation = activated.generation;
+        self.replacement = Some(view);
+        self.replacement_error = None;
+        Ok(())
+    }
+
+    fn rollback_replacement(&mut self, actor: &str) -> Result<()> {
+        let Some(store) = self.replacement_store.as_mut() else {
+            bail!("compiled rollback requires a durable VFS root");
+        };
+        let (activated, view, bytes) = store.rollback(
+            &self.spore_id,
+            &self.base_digest,
+            &self.base_module_sha256,
+            actor,
+            self.generation.saturating_add(1),
+        )?;
+        let base = self.base_module_bytes.clone();
+        let instance = if bytes.is_empty() {
+            self.stage_component(&base)?
+        } else {
+            self.stage_component(&bytes)?
+        };
+        self.instance = instance;
+        self.module_sha256 = activated.artifact_sha256.clone();
+        self.artifact_sha256 = activated.artifact_sha256.clone();
+        self.generation = activated.generation;
+        self.replacement = Some(view);
+        self.replacement_error = None;
+        Ok(())
     }
 
     fn probe(&mut self) -> Result<u32> {
@@ -390,6 +541,19 @@ impl LiveImage {
                 self.set_activation(actor, None)?;
                 Ok(serde_json::to_value(self.status())?)
             }
+            Repl::Replace {
+                path,
+                artifact_sha256,
+            } => {
+                self.check_generation(expected_generation)?;
+                self.replace_artifact(&path, &artifact_sha256, actor)?;
+                Ok(serde_json::to_value(self.status())?)
+            }
+            Repl::ReplaceRollback => {
+                self.check_generation(expected_generation)?;
+                self.rollback_replacement(actor)?;
+                Ok(serde_json::to_value(self.status())?)
+            }
             Repl::Patch { name, value } => {
                 if name != "record-count" {
                     bail!("unknown live handler {name:?}");
@@ -409,7 +573,7 @@ impl LiveImage {
                 let (activated, view) = store.adopt(
                     &self.spore_id,
                     &self.base_digest,
-                    &self.module_sha256,
+                    &self.base_module_sha256,
                     actor,
                 )?;
                 self.apply_activation(&activated, Some(view))?;
@@ -424,7 +588,7 @@ impl LiveImage {
                 let (activated, view) = store.rollback(
                     &self.spore_id,
                     &self.base_digest,
-                    &self.module_sha256,
+                    &self.base_module_sha256,
                     actor,
                 )?;
                 self.apply_activation(&activated, Some(view))?;
@@ -439,7 +603,7 @@ impl LiveImage {
             let (activated, view) = store.activate(
                 &self.spore_id,
                 &self.base_digest,
-                &self.module_sha256,
+                &self.base_module_sha256,
                 actor,
                 value,
             )?;
@@ -508,11 +672,14 @@ impl LiveImage {
             pid: std::process::id(),
             generation: self.generation,
             module_sha256: self.module_sha256.clone(),
+            base_module_sha256: self.base_module_sha256.clone(),
             handler,
             records_linked: self.records_linked,
             activation: self.activation.clone(),
             desired: self.desired.clone(),
             desired_error: self.desired_error.clone(),
+            replacement: self.replacement.clone(),
+            replacement_error: self.replacement_error.clone(),
         }
     }
 
@@ -541,7 +708,15 @@ enum Repl {
     Clear,
     Activate,
     Rollback,
-    Patch { name: String, value: u32 },
+    Replace {
+        path: String,
+        artifact_sha256: String,
+    },
+    ReplaceRollback,
+    Patch {
+        name: String,
+        value: u32,
+    },
 }
 
 impl Repl {
@@ -552,6 +727,7 @@ impl Repl {
             Self::Clear | Self::Patch { .. } => ImageScope::Patch,
             Self::Activate => ImageScope::Activate,
             Self::Rollback => ImageScope::Rollback,
+            Self::Replace { .. } | Self::ReplaceRollback => ImageScope::Replace,
         }
     }
 }
@@ -580,12 +756,25 @@ fn parse_repl(source: &str) -> Result<Repl> {
         ("clear", []) => Ok(Repl::Clear),
         ("activate", []) => Ok(Repl::Activate),
         ("rollback", []) => Ok(Repl::Rollback),
+        ("rollback-artifact", []) => Ok(Repl::ReplaceRollback),
+        ("replace", [path, sha]) => {
+            if path.len() > MAX_REPL_BYTES
+                || sha.len() != 64
+                || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                bail!("replace needs a bounded path and a 64-hex artifact sha");
+            }
+            Ok(Repl::Replace {
+                path: (*path).to_string(),
+                artifact_sha256: (*sha).to_ascii_lowercase(),
+            })
+        }
         ("patch", [name, value]) => Ok(Repl::Patch {
             name: (*name).to_string(),
             value: value.parse().context("patch value must be a u32")?,
         }),
         _ => bail!(
-            "unsupported image repl command; use (inspect), (call), (clear), (activate), (rollback), or (patch NAME VALUE)"
+            "unsupported image repl command; use (inspect), (call), (clear), (activate), (rollback), (rollback-artifact), (replace PATH SHA256), or (patch NAME VALUE)"
         ),
     }
 }
@@ -612,6 +801,19 @@ mod tests {
         assert!(parse_repl("(patch record-count -1)").is_err());
         assert!(parse_repl("(patch record-count nope)").is_err());
         assert!(parse_repl("(patch record-count 7 8)").is_err());
+        let sha = "a".repeat(64);
+        assert_eq!(
+            parse_repl(&format!("(replace /tmp/a.wasm {sha})")).unwrap(),
+            Repl::Replace {
+                path: "/tmp/a.wasm".into(),
+                artifact_sha256: sha,
+            }
+        );
+        assert_eq!(
+            parse_repl("(rollback-artifact)").unwrap(),
+            Repl::ReplaceRollback
+        );
+        assert!(parse_repl("(replace /tmp/a.wasm short)").is_err());
     }
 }
 
@@ -953,6 +1155,134 @@ mod live_tests {
             status.desired_error
         );
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
+    }
+
+    fn replacement_wat() -> Vec<u8> {
+        wat::parse_str(LIVE.replace("i32.const 3", "i32.const 4")).unwrap()
+    }
+
+    #[test]
+    fn compiled_artifact_replacement_preserves_image_identity_and_host_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let vfs = dir.path().join("vfs");
+        let replacement_path = dir.path().join("replacement.wasm");
+        let replacement = replacement_wat();
+        std::fs::write(&replacement_path, &replacement).unwrap();
+        let replacement_sha = format!("{:x}", Sha256::digest(&replacement));
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let base_sha = image.status().module_sha256;
+        let before = image.repl("(call)", Some(actor), None).unwrap();
+        assert_eq!(before["probe"], 3);
+        let patched = image
+            .repl("(patch record-count 7)", Some(actor), Some(1))
+            .unwrap();
+        assert_eq!(patched["generation"], 2);
+        let replaced = image
+            .repl(
+                &format!("(replace {} {replacement_sha})", replacement_path.display()),
+                Some(actor),
+                Some(2),
+            )
+            .unwrap();
+        assert_eq!(replaced["generation"], 3);
+        assert_eq!(replaced["instance"], before["instance"]);
+        assert_eq!(replaced["pid"], before["pid"]);
+        assert_eq!(replaced["module_sha256"], replacement_sha);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        assert_eq!(
+            image.repl("(call)", Some(actor), None).unwrap()["instance"],
+            before["instance"]
+        );
+        let stale = image
+            .repl(
+                &format!("(replace {} {replacement_sha})", replacement_path.display()),
+                Some(actor),
+                Some(2),
+            )
+            .unwrap_err();
+        assert!(
+            stale.to_string().contains("stale image generation"),
+            "{stale:#}"
+        );
+        drop(image);
+
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let status = image.status();
+        assert_eq!(status.generation, 3);
+        assert_eq!(status.module_sha256, replacement_sha);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        let rolled = image
+            .repl("(rollback-artifact)", Some(actor), Some(3))
+            .unwrap();
+        assert_eq!(rolled["generation"], 4);
+        assert_eq!(rolled["module_sha256"], base_sha);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+    }
+
+    #[test]
+    fn a_wrong_artifact_fingerprint_does_not_change_the_running_instance() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let vfs = dir.path().join("vfs");
+        let replacement_path = dir.path().join("replacement.wasm");
+        std::fs::write(&replacement_path, replacement_wat()).unwrap();
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let before = image.repl("(call)", Some(actor), None).unwrap();
+        let error = image
+            .repl(
+                &format!(
+                    "(replace {} {})",
+                    replacement_path.display(),
+                    "0".repeat(64)
+                ),
+                Some(actor),
+                Some(1),
+            )
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("fingerprint mismatch"),
+            "{error:#}"
+        );
+        let after = image.repl("(call)", Some(actor), None).unwrap();
+        assert_eq!(after["instance"], before["instance"]);
+        assert_eq!(after["generation"], before["generation"]);
+        assert_eq!(after["probe"], 3);
+    }
+
+    #[test]
+    fn a_replacement_without_probe_is_refused_before_activation() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let vfs = dir.path().join("vfs");
+        let replacement_path = dir.path().join("empty.wasm");
+        let bytes = wat::parse_str("(component)").unwrap();
+        std::fs::write(&replacement_path, &bytes).unwrap();
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let before = image.repl("(call)", Some(actor), None).unwrap();
+        let error = image
+            .repl(
+                &format!("(replace {} {sha})", replacement_path.display()),
+                Some(actor),
+                Some(1),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("probe"), "{error:#}");
+        let after = image.repl("(call)", Some(actor), None).unwrap();
+        assert_eq!(after["instance"], before["instance"]);
+        assert_eq!(after["probe"], before["probe"]);
+        assert_eq!(after["generation"], before["generation"]);
     }
 
     #[test]
