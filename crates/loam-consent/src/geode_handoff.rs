@@ -168,6 +168,9 @@ impl HandoffStore {
         let _lock = self.lock(request_id)?;
         let sealed_request = self.sealed_request(request_id);
         let sealed_envelope = self.sealed_envelope(request_id);
+        if self.consumed_envelope(request_id).is_file() {
+            return Err("handoff was already redeemed".into());
+        }
         let request = if self.pending(request_id).is_file() {
             self.read_pending(request_id)?
         } else if sealed_request.is_file() {
@@ -282,11 +285,20 @@ impl HandoffStore {
         sync_dir(consumed.parent().ok_or("missing consumed directory")?)?;
         let bytes =
             fs::read(&consumed).map_err(|error| format!("read claimed envelope: {error}"))?;
-        let envelope: ReplicaEnvelope =
-            serde_json::from_slice(&bytes).map_err(|error| format!("decode envelope: {error}"))?;
-        let record = envelope
-            .open(recipient, now_ms / 1000)
-            .map_err(|error| error.to_string())?;
+        let envelope: ReplicaEnvelope = match serde_json::from_slice(&bytes) {
+            Ok(envelope) => envelope,
+            Err(error) => {
+                self.failed_receipt(&request, now_ms, "failed-open");
+                return Err(format!("decode envelope: {error}"));
+            }
+        };
+        let record = match envelope.open(recipient, now_ms / 1000) {
+            Ok(record) => record,
+            Err(error) => {
+                self.failed_receipt(&request, now_ms, "failed-open");
+                return Err(error.to_string());
+            }
+        };
         let write_error = write(record.secret.expose()).err();
         let outcome = if write_error.is_some() {
             "failed-write"
@@ -311,6 +323,20 @@ impl HandoffStore {
             return Err(format!("handoff write failed after redemption: {error}"));
         }
         Ok(receipt)
+    }
+
+    fn failed_receipt(&self, request: &HandoffRequest, now_ms: u64, outcome: &str) {
+        let receipt = HandoffReceipt {
+            request_id: request.request_id.clone(),
+            principal: request.principal.clone(),
+            recipient: request.recipient.clone(),
+            outcome: outcome.into(),
+            at_ms: now_ms,
+            reference: format!("handoff-receipt:{}", request.request_id),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&receipt) {
+            let _ = write_new(&self.receipt(&request.request_id), &bytes);
+        }
     }
 
     fn load(&self, request_id: &str) -> Result<(HandoffRequest, &'static str), String> {
@@ -361,7 +387,7 @@ impl HandoffStore {
             if now_ms < expires_at_ms {
                 continue;
             }
-            for dir in ["pending", "sealed", "consumed", "locks"] {
+            for dir in ["pending", "sealed", "consumed"] {
                 let path = self.root.join(dir);
                 for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
                     let file = entry.path();
