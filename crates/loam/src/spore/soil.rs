@@ -30,10 +30,17 @@
 use super::{
     Anycast, Error, MAX_LEASE_SECS, Result, SporeCommand, Surface, SurfaceKind, default_lease_secs,
 };
+use std::collections::BTreeSet;
+
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+const MAX_MANIFEST_DEPTH: usize = 64;
+const MAX_MANIFEST_FORMS: usize = 2_048;
+const MAX_FIELD_BYTES: usize = 16 * 1024;
 
 /// The subset of a `spore.soil` manifest a daemon needs to route a surface.
 #[derive(Debug, Clone)]
 pub struct SoilManifest {
+    pub schema: u32,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -71,6 +78,7 @@ impl SoilManifest {
             })
             .ok_or_else(|| Error::Invalid("spore.soil has no (spore ...) form".into()))?;
 
+        let mut schema = None;
         let mut id = None;
         let mut name = None;
         let mut version = None;
@@ -84,14 +92,19 @@ impl SoilManifest {
         let mut grants = std::collections::BTreeMap::new();
         let mut web = None;
         let mut commands = Vec::new();
+        let mut seen = BTreeSet::new();
         for field in spore.iter().skip(1) {
             let Sexp::List(items) = field else {
-                continue;
+                return Err(Error::Invalid("spore field must be a list".into()));
             };
             let Some(Sexp::Atom(key)) = items.first() else {
-                continue;
+                return Err(Error::Invalid("spore field needs a name".into()));
             };
+            if !seen.insert(key.clone()) {
+                return Err(Error::Invalid(format!("duplicate spore field {key:?}")));
+            }
             match key.as_str() {
+                "schema" => schema = Some(number(items.get(1), "schema")?),
                 "id" => id = string(items.get(1)),
                 "name" => name = string(items.get(1)),
                 "version" => version = string(items.get(1)),
@@ -106,34 +119,78 @@ impl SoilManifest {
                 "commands" => commands = parse_commands(items)?,
                 // (grants ("soil:vfs" "why it is needed") ...)
                 "grants" => {
+                    let mut grant_names = BTreeSet::new();
                     for grant in items.iter().skip(1) {
-                        let Sexp::List(pair) = grant else { continue };
-                        if let Some(name) = string(pair.first()) {
-                            let reason = string(pair.get(1)).unwrap_or_default();
-                            grants.insert(name, reason);
+                        let Sexp::List(pair) = grant else {
+                            return Err(Error::Invalid(
+                                "grant must be a (name reason) pair".into(),
+                            ));
+                        };
+                        let Some(name) = string(pair.first()) else {
+                            return Err(Error::Invalid("grant needs a name".into()));
+                        };
+                        if !grant_names.insert(name.clone()) {
+                            return Err(Error::Invalid(format!("duplicate grant {name:?}")));
                         }
+                        let reason = string(pair.get(1)).unwrap_or_default();
+                        grants.insert(name, reason);
                     }
                 }
                 // (web (vfs-root "studio"))
                 "web" => {
+                    let mut web_seen = BTreeSet::new();
                     for field in items.iter().skip(1) {
-                        let Sexp::List(pair) = field else { continue };
-                        if let (Some(Sexp::Atom(key)), Some(value)) =
-                            (pair.first(), string(pair.get(1)))
-                            && key == "vfs-root"
-                        {
-                            web = Some(crate::spore::Web { vfs_root: value });
+                        let Sexp::List(pair) = field else {
+                            return Err(Error::Invalid("web field must be a list".into()));
+                        };
+                        let Some(Sexp::Atom(key)) = pair.first() else {
+                            return Err(Error::Invalid("web field needs a name".into()));
+                        };
+                        if !web_seen.insert(key.clone()) {
+                            return Err(Error::Invalid(format!("duplicate web field {key:?}")));
+                        }
+                        match key.as_str() {
+                            "vfs-root" => {
+                                let value = string(pair.get(1)).ok_or_else(|| {
+                                    Error::Invalid("web vfs-root needs a value".into())
+                                })?;
+                                if !value.is_empty() && !safe_relative(&value) {
+                                    return Err(Error::Invalid(format!(
+                                        "web vfs-root {value:?} is not a bounded relative path"
+                                    )));
+                                }
+                                web = Some(crate::spore::Web { vfs_root: value });
+                            }
+                            other => {
+                                return Err(Error::Invalid(format!("unknown web field {other:?}")));
+                            }
                         }
                     }
                 }
-                _ => {}
+                other => {
+                    return Err(Error::Invalid(format!("unknown spore field {other:?}")));
+                }
             }
         }
 
+        let schema = schema.unwrap_or(1);
+        if schema != 1 {
+            return Err(Error::Invalid(format!(
+                "spore.soil schema {schema} is not 1"
+            )));
+        }
         let id = id.ok_or_else(|| Error::Invalid("spore.soil has no id".into()))?;
         let version = version.ok_or_else(|| Error::Invalid("spore.soil has no version".into()))?;
         let name = name.unwrap_or_else(|| default_name(&id));
+        if let Some(path) = &module
+            && !safe_relative(path)
+        {
+            return Err(Error::Invalid(format!(
+                "module path {path:?} is not a bounded relative path"
+            )));
+        }
         Ok(Self {
+            schema,
             id,
             name,
             version,
@@ -169,25 +226,25 @@ fn parse_anycast(items: &[Sexp]) -> Result<Option<Anycast>> {
     let mut kind = None;
     let mut alpns = Vec::new();
     let mut ttl_secs = default_lease_secs();
+    let mut seen = BTreeSet::new();
     for item in items.iter().skip(1) {
         let Sexp::List(pair) = item else {
-            continue;
+            return Err(Error::Invalid("anycast field must be a list".into()));
         };
         let Some(Sexp::Atom(key)) = pair.first() else {
-            continue;
+            return Err(Error::Invalid("anycast field needs a name".into()));
         };
+        if !seen.insert(key.clone()) {
+            return Err(Error::Invalid(format!("duplicate anycast field {key:?}")));
+        }
         match key.as_str() {
             "name" => name = string(pair.get(1)),
             "kind" => kind = string(pair.get(1)),
             "alpns" => alpns = strings(pair.get(1)),
             "ttl_secs" | "ttl-secs" => {
-                if let Some(Sexp::Atom(value)) = pair.get(1) {
-                    ttl_secs = value
-                        .parse()
-                        .map_err(|_| Error::Invalid("anycast ttl_secs must be a number".into()))?;
-                }
+                ttl_secs = number(pair.get(1), "anycast ttl_secs")? as u64;
             }
-            _ => {}
+            other => return Err(Error::Invalid(format!("unknown anycast field {other:?}"))),
         }
     }
     let name = name.ok_or_else(|| Error::Invalid("anycast needs a name".into()))?;
@@ -207,53 +264,82 @@ fn parse_anycast(items: &[Sexp]) -> Result<Option<Anycast>> {
 
 fn parse_surfaces(items: &[Sexp]) -> Result<Vec<Surface>> {
     let mut surfaces = Vec::new();
+    let mut names = BTreeSet::new();
     for item in items.iter().skip(1) {
         let Sexp::List(surface) = item else {
-            continue;
+            return Err(Error::Invalid("surface must be a list".into()));
         };
         let Some(Sexp::Atom(head)) = surface.first() else {
-            continue;
+            return Err(Error::Invalid("surface needs a name".into()));
         };
         if head != "surface" {
-            continue;
+            return Err(Error::Invalid(format!("unknown surface form {head:?}")));
         }
         let name =
             string(surface.get(1)).ok_or_else(|| Error::Invalid("surface needs a name".into()))?;
+        if !safe_relative(&name) {
+            return Err(Error::Invalid(format!(
+                "surface name {name:?} is not a bounded id"
+            )));
+        }
+        if !names.insert(name.clone()) {
+            return Err(Error::Invalid(format!("duplicate surface {name:?}")));
+        }
         let mut kind = None;
         let mut entry = None;
         let mut requires = None;
+        let mut seen = BTreeSet::new();
         for field in surface.iter().skip(2) {
             let Sexp::List(pair) = field else {
-                continue;
+                return Err(Error::Invalid("surface field must be a list".into()));
             };
             let Some(Sexp::Atom(key)) = pair.first() else {
-                continue;
+                return Err(Error::Invalid("surface field needs a name".into()));
             };
+            if !seen.insert(key.clone()) {
+                return Err(Error::Invalid(format!("duplicate surface field {key:?}")));
+            }
             match key.as_str() {
                 "kind" => {
                     let value = string(pair.get(1))
                         .ok_or_else(|| Error::Invalid("surface kind needs a value".into()))?;
                     kind = SurfaceKind::parse(&value);
                 }
-                "entry" => entry = string(pair.get(1)),
-                "assets" => {
-                    if let Some(assets) = string(pair.get(1)) {
-                        entry = Some(if assets.ends_with('/') {
-                            format!("{assets}index.html")
-                        } else {
-                            assets
-                        });
+                "entry" => {
+                    let value = string(pair.get(1))
+                        .ok_or_else(|| Error::Invalid("surface entry needs a value".into()))?;
+                    if !safe_relative(&value) {
+                        return Err(Error::Invalid(format!(
+                            "surface entry {value:?} is not a bounded relative path"
+                        )));
                     }
+                    entry = Some(value);
+                }
+                "assets" => {
+                    let assets = string(pair.get(1))
+                        .ok_or_else(|| Error::Invalid("surface assets needs a value".into()))?;
+                    let value = if assets.ends_with('/') {
+                        format!("{assets}index.html")
+                    } else {
+                        assets
+                    };
+                    if !safe_relative(&value) {
+                        return Err(Error::Invalid(format!(
+                            "surface assets {value:?} is not a bounded relative path"
+                        )));
+                    }
+                    entry = Some(value);
                 }
                 "requires" => requires = string(pair.get(1)),
-                _ => {}
+                // A command/world surface may name its WIT world; this reader
+                // routes presentation and does not need the world name.
+                "world" => {}
+                other => return Err(Error::Invalid(format!("unknown surface field {other:?}"))),
             }
         }
         let Some(kind) = kind.or_else(|| SurfaceKind::parse(&name)) else {
-            // This reader answers one question: what does a router serve? A
-            // `cli` or build-only surface is real in the source manifest but
-            // has no presentation route here, so skip it rather than dropping
-            // the whole manifest (and the web surface beside it).
+            // A source manifest may declare a build-only surface. It has no
+            // host route here, but it must still be a known kind.
             continue;
         };
         surfaces.push(Surface {
@@ -273,39 +359,47 @@ fn parse_surfaces(items: &[Sexp]) -> Result<Vec<Surface>> {
 /// `grants` section: a command is a face of the package, not a second policy.
 fn parse_commands(items: &[Sexp]) -> Result<Vec<SporeCommand>> {
     let mut commands = Vec::new();
+    let mut names = BTreeSet::new();
     for item in items.iter().skip(1) {
         let Sexp::List(command) = item else {
-            continue;
+            return Err(Error::Invalid("command must be a list".into()));
         };
         let Some(Sexp::Atom(head)) = command.first() else {
-            continue;
+            return Err(Error::Invalid("command needs a name".into()));
         };
         if head != "command" {
-            continue;
+            return Err(Error::Invalid(format!("unknown command form {head:?}")));
         }
         let (mut name, mut summary, mut module) = (None, None, None);
+        let mut seen = BTreeSet::new();
         for field in command.iter().skip(1) {
             let Sexp::List(pair) = field else {
-                continue;
+                return Err(Error::Invalid("command field must be a list".into()));
             };
             let Some(Sexp::Atom(key)) = pair.first() else {
-                continue;
+                return Err(Error::Invalid("command field needs a name".into()));
             };
+            if !seen.insert(key.clone()) {
+                return Err(Error::Invalid(format!("duplicate command field {key:?}")));
+            }
             match key.as_str() {
                 "name" => name = string(pair.get(1)),
                 "summary" => summary = string(pair.get(1)),
                 "module" => module = string(pair.get(1)),
-                _ => {}
+                other => return Err(Error::Invalid(format!("unknown command field {other:?}"))),
             }
         }
         let name = name.ok_or_else(|| Error::Invalid("command needs a name".into()))?;
+        if !names.insert(name.clone()) {
+            return Err(Error::Invalid(format!("duplicate command {name:?}")));
+        }
         let summary =
             summary.ok_or_else(|| Error::Invalid(format!("command {name:?} needs a summary")))?;
         let module =
             module.ok_or_else(|| Error::Invalid(format!("command {name:?} needs a module")))?;
-        if !module.ends_with(".wasm") {
+        if !module.ends_with(".wasm") || !safe_relative(&module) {
             return Err(Error::Invalid(format!(
-                "command {name:?} module must end in .wasm"
+                "command {name:?} module must be a bounded .wasm path"
             )));
         }
         commands.push(SporeCommand {
@@ -315,6 +409,24 @@ fn parse_commands(items: &[Sexp]) -> Result<Vec<SporeCommand>> {
         });
     }
     Ok(commands)
+}
+
+fn number(value: Option<&Sexp>, field: &str) -> Result<u32> {
+    match value {
+        Some(Sexp::Atom(value)) | Some(Sexp::String(value)) => value
+            .parse()
+            .map_err(|_| Error::Invalid(format!("{field} must be a non-negative integer"))),
+        _ => Err(Error::Invalid(format!("{field} needs a number"))),
+    }
+}
+
+fn safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_FIELD_BYTES
+        && !path.chars().any(char::is_control)
+        && !path.starts_with('/')
+        && !path.split('/').any(|part| part == "..")
+        && !path.contains('\\')
 }
 
 pub(crate) fn string(value: Option<&Sexp>) -> Option<String> {
@@ -343,6 +455,12 @@ pub(crate) enum Sexp {
 }
 
 pub(crate) fn parse_sexps(source: &str) -> std::result::Result<Vec<Sexp>, String> {
+    if source.len() > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "manifest is {} bytes; limit is {MAX_MANIFEST_BYTES}",
+            source.len()
+        ));
+    }
     let mut stack = vec![Vec::new()];
     let mut chars = source.char_indices().peekable();
     while let Some((_, ch)) = chars.next() {
@@ -354,7 +472,12 @@ pub(crate) fn parse_sexps(source: &str) -> std::result::Result<Vec<Sexp>, String
                     }
                 }
             }
-            '(' => stack.push(Vec::new()),
+            '(' => {
+                if stack.len() > MAX_MANIFEST_DEPTH {
+                    return Err(format!("manifest nesting exceeds {MAX_MANIFEST_DEPTH}"));
+                }
+                stack.push(Vec::new());
+            }
             ')' => {
                 let list = stack.pop().ok_or_else(|| "unbalanced )".to_owned())?;
                 stack
@@ -376,6 +499,9 @@ pub(crate) fn parse_sexps(source: &str) -> std::result::Result<Vec<Sexp>, String
                         Some(ch) => value.push(ch),
                         None => return Err("unterminated string".to_owned()),
                     }
+                    if value.len() > MAX_FIELD_BYTES {
+                        return Err(format!("manifest string exceeds {MAX_FIELD_BYTES} bytes"));
+                    }
                 }
                 stack
                     .last_mut()
@@ -391,6 +517,15 @@ pub(crate) fn parse_sexps(source: &str) -> std::result::Result<Vec<Sexp>, String
                     }
                     atom.push(*next);
                     chars.next();
+                    if atom.len() > MAX_FIELD_BYTES {
+                        return Err(format!("manifest atom exceeds {MAX_FIELD_BYTES} bytes"));
+                    }
+                }
+                if stack
+                    .last()
+                    .is_some_and(|items| items.len() >= MAX_MANIFEST_FORMS)
+                {
+                    return Err(format!("manifest list exceeds {MAX_MANIFEST_FORMS} items"));
                 }
                 stack
                     .last_mut()
@@ -542,5 +677,114 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn an_equivalent_toml_and_soil_manifest_normalize_semantically() {
+        use crate::spore::Manifest;
+        let toml = r#"
+schema = 1
+[spore]
+id = "org.mycelium.notes"
+name = "notes"
+version = "0.1.0"
+license = "MIT"
+summary = "Personal notes"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[launch]
+default = "web"
+surfaces = ["web"]
+[[surfaces]]
+name = "web"
+kind = "web"
+entry = "web/index.html"
+[grants]
+"soil:vfs" = "read notes"
+[web]
+vfs_root = "notes"
+"#;
+        let soil = r#"
+(spore
+  (schema 1)
+  (id "org.mycelium.notes")
+  (name "notes")
+  (version "0.1.0")
+  (license "MIT")
+  (summary "Personal notes")
+  (module "module.wasm")
+  (surfaces (surface "web" (kind "web") (entry "web/index.html")))
+  (grants ("soil:vfs" "read notes"))
+  (web (vfs-root "notes")))
+"#;
+        let from_toml = Manifest::parse(toml).expect("toml manifest");
+        let from_soil = Manifest::from_soil(SoilManifest::parse(soil).expect("soil manifest"))
+            .expect("normalized soil manifest");
+        assert_eq!(from_toml.spore.id, from_soil.spore.id);
+        assert_eq!(from_toml.spore.name, from_soil.spore.name);
+        assert_eq!(from_toml.spore.version, from_soil.spore.version);
+        assert_eq!(
+            from_toml.module.as_ref().map(|module| &module.path),
+            from_soil.module.as_ref().map(|module| &module.path)
+        );
+        assert_eq!(from_toml.surfaces, from_soil.surfaces);
+        assert_eq!(from_toml.grants, from_soil.grants);
+        assert_eq!(
+            from_toml.web.as_ref().map(|web| &web.vfs_root),
+            from_soil.web.as_ref().map(|web| &web.vfs_root)
+        );
+    }
+
+    #[test]
+    fn reads_existing_repository_soil_manifests() {
+        let home = include_str!("../../../../examples/spores/home/spore.soil");
+        let stream = include_str!("../../fixtures/stream-echo/spore.soil");
+        let home = SoilManifest::parse(home).expect("home spore.soil");
+        let stream = SoilManifest::parse(stream).expect("stream-echo spore.soil");
+        assert_eq!(home.id, "org.mycelium.home");
+        assert_eq!(home.schema, 1);
+        assert_eq!(home.web.expect("home web root").vfs_root, "");
+        assert!(home.grants.contains_key("soil:vfs"));
+        assert_eq!(stream.commands.len(), 1);
+        assert_eq!(stream.commands[0].name, "stream-echo");
+        assert_eq!(stream.schema, 1);
+    }
+
+    #[test]
+    fn rejects_duplicate_unknown_and_unsafe_fields() {
+        for source in [
+            r#"(spore (id "a:b") (id "a:c") (version "0.1.0"))"#,
+            r#"(spore (id "a:b") (version "0.1.0") (surprise "x"))"#,
+            r#"(spore (id "a:b") (version "0.1.0")
+                  (surfaces (surface "web" (kind "web")) (surface "web" (kind "web"))))"#,
+            r#"(spore (id "a:b") (version "0.1.0") (module "../escape.wasm"))"#,
+            r#"(spore (id "a:b") (version "0.1.0") (web (vfs-root "../fpl")))"#,
+            r#"(spore (id "a:b") (version "0.1.0") (grants ("soil:vfs" "a") ("soil:vfs" "b")))"#,
+            r#"(spore (id "a:b") (version "0.1.0") (schema 2))"#,
+        ] {
+            assert!(SoilManifest::parse(source).is_err(), "accepted {source}");
+        }
+    }
+
+    #[test]
+    fn bounds_manifest_size_depth_and_atom_length() {
+        let oversized = format!(
+            r#"(spore (id "a:b") (version "0.1.0")) ;{}"#,
+            "x".repeat(super::MAX_MANIFEST_BYTES)
+        );
+        assert!(SoilManifest::parse(&oversized).is_err());
+        let deep = format!(
+            r#"(spore (id "a:b") (version "0.1.0") {}{})"#,
+            "(".repeat(super::MAX_MANIFEST_DEPTH + 2),
+            ")".repeat(super::MAX_MANIFEST_DEPTH + 2)
+        );
+        assert!(SoilManifest::parse(&deep).is_err());
+        let atom = format!(
+            r#"(spore (id "a:b") (version "0.1.0") (summary "{}"))"#,
+            "x".repeat(super::MAX_FIELD_BYTES + 1)
+        );
+        assert!(SoilManifest::parse(&atom).is_err());
     }
 }
