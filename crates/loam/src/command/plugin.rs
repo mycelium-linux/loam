@@ -34,6 +34,7 @@ use wasmtime::{
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginEntry {
     pub id: String,
+    pub name: String,
     pub version: String,
     pub package: PathBuf,
     pub module: PathBuf,
@@ -107,6 +108,7 @@ impl PluginRegistry {
                         .context(format!("read plugin root {}", root.display())));
                 }
             };
+            let mut packages = Vec::new();
             for entry in directory {
                 let entry =
                     entry.with_context(|| format!("read plugin root {}", root.display()))?;
@@ -115,12 +117,16 @@ impl PluginRegistry {
                 }
                 let package = entry.path();
                 if package.is_dir() {
-                    let name = package
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    registry.collect(&package, dev_packages.contains(&name));
+                    packages.push(package);
                 }
+            }
+            packages.sort();
+            for package in packages {
+                let name = package
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                registry.collect(&package, dev_packages.contains(&name));
             }
         }
         Ok(registry)
@@ -434,6 +440,7 @@ pub fn inspect_package(package: &Path, allow_unsigned_dev: bool) -> Result<Optio
 
     Ok(Some(PluginEntry {
         id: manifest.spore.id.clone(),
+        name: manifest.spore.name.clone(),
         version: manifest.spore.version.clone(),
         package: package.to_path_buf(),
         module: module_path,
@@ -872,6 +879,7 @@ fn plugin_row(interface: &str, entry: &PluginEntry) -> serde_json::Value {
     json!({
         "interface": interface,
         "provider_id": entry.id,
+        "provider_name": entry.name,
         "provider_version": entry.version,
         "package": entry.package,
         "module": entry.module,

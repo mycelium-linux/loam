@@ -5,7 +5,7 @@
 //! before the active package pointer changes. The source tree is never written.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
@@ -39,6 +39,17 @@ pub struct InstallOptions {
     pub composition_cache: Option<PathBuf>,
 }
 
+/// One exact installed dependency pin read back from the provider registry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyPin {
+    pub name: String,
+    pub id: String,
+    pub version: String,
+    pub lock_digest: String,
+    pub package: PathBuf,
+    pub module: PathBuf,
+}
+
 /// What an install changed.
 #[derive(Debug, Clone, Serialize)]
 pub struct InstallReport {
@@ -52,6 +63,8 @@ pub struct InstallReport {
     pub composition_key: Option<String>,
     pub warm: bool,
     pub dev: bool,
+    #[serde(default)]
+    pub dependencies: Vec<DependencyPin>,
 }
 
 /// One managed install.
@@ -71,6 +84,8 @@ pub struct InstallRecord {
     pub composition_key: Option<String>,
     pub warm: bool,
     pub dev: bool,
+    #[serde(default)]
+    pub dependencies: Vec<DependencyPin>,
     pub installed_at: u64,
     /// Set by `loam status` when the active generation or package link is
     /// missing. It is not persisted; a clean status leaves it absent.
@@ -131,7 +146,7 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
     fs::create_dir_all(&staging_pkg)
         .with_context(|| format!("create {}", staging_pkg.display()))?;
 
-    let result = (|| -> Result<(String, Option<String>, bool)> {
+    let result = (|| -> Result<(String, Option<String>, bool, Vec<DependencyPin>)> {
         copy_package(&source, &staging_pkg, is_spore)?;
         copy_signatures(&source, &staging_pkg)?;
         let staged_entries = command::package_commands(&staging_pkg)?;
@@ -144,6 +159,10 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
             .composition_cache
             .clone()
             .unwrap_or_else(|| options.root.join(LOAM_DIR).join(CACHE_DIR));
+        let dependencies = match &manifest {
+            Some(manifest) => resolve_dependencies(manifest, &providers)?,
+            None => Vec::new(),
+        };
         let composition_key = compose(
             &staging_pkg,
             &staged_entries,
@@ -173,10 +192,15 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
             fs::rename(&staging_pkg, &destination)
                 .with_context(|| format!("move staged package to {}", destination.display()))?;
         }
-        Ok((generation, composition_key, !staged_entries.is_empty()))
+        Ok((
+            generation,
+            composition_key,
+            !staged_entries.is_empty(),
+            dependencies,
+        ))
     })();
 
-    let (generation, composition_key, warm) = match result {
+    let (generation, composition_key, warm, dependencies) = match result {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_dir_all(&staging_root);
@@ -198,6 +222,7 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
         composition_key: composition_key.clone(),
         warm,
         dev,
+        dependencies: dependencies.clone(),
         installed_at: now(),
         drift: None,
     };
@@ -218,6 +243,7 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
         composition_key,
         warm,
         dev,
+        dependencies,
     })
 }
 
@@ -306,6 +332,7 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         composition_key: rolled_back.composition_key,
         warm: rolled_back.warm,
         dev: rolled_back.dev,
+        dependencies: rolled_back.dependencies,
     })
 }
 
@@ -445,6 +472,102 @@ fn copy_package(source: &Path, destination: &Path, is_spore: bool) -> Result<()>
     Ok(())
 }
 
+fn dependency_candidates<'a>(
+    name: &str,
+    providers: &'a PluginRegistry,
+) -> Vec<&'a crate::command::plugin::PluginEntry> {
+    let mut seen = BTreeSet::new();
+    providers
+        .entries()
+        .filter(|entry| entry.id == name || entry.name == name)
+        .filter(|entry| seen.insert(entry.package.clone()))
+        .collect()
+}
+
+fn resolve_dependencies(
+    manifest: &Manifest,
+    providers: &PluginRegistry,
+) -> Result<Vec<DependencyPin>> {
+    let mut pins = Vec::new();
+    for (name, version) in &manifest.deps {
+        let candidates = dependency_candidates(name, providers);
+        match candidates.as_slice() {
+            [] => bail!(
+                "missing dependency {name} {version}; searched {}",
+                provider_roots(providers)
+            ),
+            [entry] if entry.version != *version => bail!(
+                "dependency {name} requires {version}, installed {} {} (dependency pin mismatch)",
+                entry.id,
+                entry.version
+            ),
+            [entry] => pins.push(DependencyPin {
+                name: name.clone(),
+                id: entry.id.clone(),
+                version: entry.version.clone(),
+                lock_digest: entry.lock_digest.clone(),
+                package: entry.package.clone(),
+                module: entry.module.clone(),
+            }),
+            entries => bail!(
+                "ambiguous dependency {name}: {} installed packages match ({})",
+                entries.len(),
+                entries
+                    .iter()
+                    .map(|entry| format!(
+                        "{} {} at {}",
+                        entry.id,
+                        entry.version,
+                        entry.package.display()
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        }
+    }
+    let mut visiting = BTreeSet::new();
+    visiting.insert(manifest.spore.id.clone());
+    let mut done = BTreeSet::new();
+    check_dependency_cycles(&manifest.deps, providers, &mut visiting, &mut done)?;
+    Ok(pins)
+}
+
+fn check_dependency_cycles(
+    deps: &BTreeMap<String, String>,
+    providers: &PluginRegistry,
+    visiting: &mut BTreeSet<String>,
+    done: &mut BTreeSet<String>,
+) -> Result<()> {
+    for name in deps.keys() {
+        for entry in dependency_candidates(name, providers) {
+            if visiting.contains(&entry.id) {
+                bail!("dependency cycle involving {}", entry.id);
+            }
+            if done.contains(&entry.id) {
+                continue;
+            }
+            let manifest = crate::spore::load_source(&entry.package)
+                .with_context(|| format!("read dependency manifest {}", entry.package.display()))?;
+            visiting.insert(entry.id.clone());
+            check_dependency_cycles(&manifest.deps, providers, visiting, done)?;
+            visiting.remove(&entry.id);
+            done.insert(entry.id.clone());
+        }
+    }
+    Ok(())
+}
+
+fn ambiguous_provider<'a>(
+    providers: &'a PluginRegistry,
+    import: &str,
+) -> Option<&'a crate::command::plugin::PluginRefusal> {
+    let marker = format!("{import} is already provided by");
+    providers
+        .refused()
+        .iter()
+        .find(|refusal| refusal.reason.starts_with(&marker))
+}
+
 fn compose(
     package: &Path,
     entries: &[CommandEntry],
@@ -456,6 +579,9 @@ fn compose(
     let mut needs_composition = false;
     for entry in entries {
         for import in imports(&entry.module)? {
+            if let Some(refusal) = ambiguous_provider(providers, &import) {
+                bail!("ambiguous provider for {import}: {}", refusal.reason);
+            }
             if let Some(provider) = providers.resolve(&import, &current_deps)? {
                 // A sidecar-backed adapter is still a wasm provider; its
                 // adapter can be linked at runtime, and that keeps the
@@ -488,6 +614,9 @@ fn compose(
     loop {
         let mut chosen: Option<(String, std::path::PathBuf)> = None;
         for import in imports(&current)? {
+            if let Some(refusal) = ambiguous_provider(providers, &import) {
+                bail!("ambiguous provider for {import}: {}", refusal.reason);
+            }
             if let Some(provider) = providers.resolve(&import, &current_deps)? {
                 if provider.native.is_none() {
                     current_deps = provider.deps.clone();
@@ -837,6 +966,89 @@ mod tests {
         package
     }
 
+    const COMPOSABLE_A: &str = r#"
+        (component
+          (import "soil:records/records@0.1.0" (instance))
+          (core module $m
+            (func (export "answer") (result i32) i32.const 42))
+          (core instance $i (instantiate $m))
+          (func $answer (result u32) (canon lift (core func $i "answer")))
+          (instance $api (export "answer" (func $answer)))
+          (export "fungos:lib/api@0.1.0" (instance $api)))
+    "#;
+
+    const COMPOSABLE_B: &str = r#"
+        (component
+          (import "fungos:lib/api@0.1.0"
+            (instance $lib (export "answer" (func $lib_answer (result u32)))))
+          (alias export $lib "answer" (func $lib_answer))
+          (core func $answer (canon lower (func $lib_answer)))
+          (core module $m
+            (import "" "answer" (func $answer (result i32)))
+            (func (export "run") (result i32) call $answer))
+          (core instance $i
+            (instantiate $m (with "" (instance (export "answer" (func $answer))))))
+          (func $run (result u32) (canon lift (core func $i "run")))
+          (instance $api (export "run" (func $run)))
+          (instance $cli (export "run" (func $run)))
+          (export "fungos:app/run@0.1.0" (instance $api))
+          (export "wasi:cli/run@0.2.0" (instance $cli)))
+    "#;
+
+    #[allow(clippy::too_many_arguments)]
+    fn composable_package(
+        root: &Path,
+        dir: &str,
+        id: &str,
+        name: &str,
+        version: &str,
+        wat: &str,
+        grants: &str,
+        deps: &str,
+    ) -> PathBuf {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("signatures")).unwrap();
+        fs::write(package.join("module.wasm"), wat::parse_str(wat).unwrap()).unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            format!(
+                "schema = 1\n[spore]\nid = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\nlicense = \"MIT\"\nsummary = \"composable test package\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"native\"\nsurfaces = [\"native\"]\n\n[[commands]]\nname = \"{name}\"\nsummary = \"run {name}\"\nmodule = \"module.wasm\"\n[grants]\n{grants}\n[deps]\n{deps}"
+            ),
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        fs::write(package.join("signatures/test.asc"), b"test signature").unwrap();
+        package
+    }
+
+    fn composable_a(root: &Path) -> PathBuf {
+        composable_package(
+            root,
+            "lib-a",
+            "fungos.lib",
+            "lib",
+            "0.1.0",
+            COMPOSABLE_A,
+            "\"soil:records\" = \"native records import\"\n",
+            "",
+        )
+    }
+
+    fn composable_b(root: &Path, deps: &str, grants: &str) -> PathBuf {
+        composable_package(
+            root,
+            "app-b",
+            "fungos.app",
+            "app",
+            "0.1.0",
+            COMPOSABLE_B,
+            grants,
+            deps,
+        )
+    }
+
     fn consumer_command_package(root: &Path, name: &str) -> PathBuf {
         let package = root.join(name);
         fs::create_dir_all(&package).unwrap();
@@ -918,6 +1130,178 @@ mod tests {
         opts.provider_roots = vec![providers.path().to_path_buf()];
         let error = install(opts).unwrap_err().to_string();
         assert!(error.contains("test:echo/echo@0.2.0"), "{error}");
+    }
+
+    #[test]
+    fn a_dependency_is_pinned_and_installed_provider_links() {
+        let source = tempfile::tempdir().unwrap();
+        let providers = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let a = composable_a(source.path());
+        install(options(&a, providers.path(), true)).unwrap();
+        let b = composable_b(
+            source.path(),
+            "\"lib\" = \"0.1.0\"\n",
+            "\"fungos:lib/api\" = \"call the installed library\"\n",
+        );
+        let mut opts = options(&b, root.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        let report = install(opts).unwrap();
+        assert_eq!(report.dependencies.len(), 1);
+        let pin = &report.dependencies[0];
+        assert_eq!(pin.name, "lib");
+        assert_eq!(pin.id, "fungos.lib");
+        assert_eq!(pin.version, "0.1.0");
+        assert!(pin.lock_digest.len() == 64);
+        let status = status(root.path()).unwrap();
+        assert_eq!(status.installs[0].dependencies, report.dependencies);
+        let registry = PluginRegistry::scan_roots(&[providers.path().to_path_buf()]).unwrap();
+        assert_eq!(registry.get("fungos:lib/api@0.1.0").unwrap().name, "lib");
+    }
+
+    #[test]
+    fn a_missing_dependency_is_refused_before_composition() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let b = composable_b(
+            source.path(),
+            "\"lib\" = \"0.1.0\"\n",
+            "\"fungos:lib/api\" = \"call the installed library\"\n",
+        );
+        let error = install(options(&b, root.path(), true))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("missing dependency lib 0.1.0"), "{error}");
+    }
+
+    #[test]
+    fn an_incompatible_dependency_version_is_refused() {
+        let source = tempfile::tempdir().unwrap();
+        let providers = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let a = composable_package(
+            source.path(),
+            "lib-a",
+            "fungos.lib",
+            "lib",
+            "0.2.0",
+            COMPOSABLE_A,
+            "\"soil:records\" = \"native records import\"\n",
+            "",
+        );
+        install(options(&a, providers.path(), true)).unwrap();
+        let b = composable_b(
+            source.path(),
+            "\"lib\" = \"0.1.0\"\n",
+            "\"fungos:lib/api\" = \"call the installed library\"\n",
+        );
+        let mut opts = options(&b, root.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        let error = install(opts).unwrap_err().to_string();
+        assert!(
+            error.contains("requires 0.1.0, installed fungos.lib 0.2.0"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_provider_is_refused() {
+        let source = tempfile::tempdir().unwrap();
+        let providers = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let a = composable_a(source.path());
+        install(options(&a, providers.path(), true)).unwrap();
+        let second = composable_package(
+            source.path(),
+            "lib-a-second",
+            "fungos.lib.second",
+            "lib2",
+            "0.1.0",
+            COMPOSABLE_A,
+            "\"soil:records\" = \"native records import\"\n",
+            "",
+        );
+        install(options(&second, providers.path(), true)).unwrap();
+        let registry = PluginRegistry::scan_roots(&[providers.path().to_path_buf()]).unwrap();
+        eprintln!(
+            "entries={:?} refused={:?}",
+            registry
+                .entries()
+                .map(|e| (&e.id, &e.name, &e.version))
+                .collect::<Vec<_>>(),
+            registry.refused()
+        );
+        let b = composable_b(
+            source.path(),
+            "\"lib\" = \"0.1.0\"\n",
+            "\"fungos:lib/api\" = \"call the installed library\"\n",
+        );
+        let mut opts = options(&b, root.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        let error = install(opts).unwrap_err().to_string();
+        assert!(error.contains("already provided by"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_grant_is_refused_before_dependency_resolution() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let b = composable_b(source.path(), "\"lib\" = \"0.1.0\"\n", "");
+        let error = install(options(&b, root.path(), true))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("does not declare"), "{error}");
+    }
+
+    #[test]
+    fn a_dependency_cycle_is_refused() {
+        let source = tempfile::tempdir().unwrap();
+        let providers = tempfile::tempdir().unwrap();
+        let a = composable_a(source.path());
+        install(options(&a, providers.path(), true)).unwrap();
+        let b = composable_b(
+            source.path(),
+            "\"lib\" = \"0.1.0\"\n",
+            "\"fungos:lib/api\" = \"call the installed library\"\n",
+        );
+        let mut opts = options(&b, providers.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        install(opts).unwrap();
+        // Make the already-installed library depend back on the app. The
+        // reinstall sees both installed providers and must refuse the cycle.
+        let manifest_path = a.join("spore.toml");
+        let mut manifest = fs::read_to_string(&manifest_path).unwrap();
+        manifest.push_str("\"app\" = \"0.1.0\"\n");
+        fs::write(&manifest_path, manifest).unwrap();
+        let loaded = crate::spore::Manifest::load(&a).unwrap();
+        let lock = crate::spore::compute_lock(&a, &loaded).unwrap();
+        fs::write(a.join("spore.lock"), lock.render()).unwrap();
+        let mut opts = options(&a, providers.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        let error = install(opts).unwrap_err().to_string();
+        assert!(error.contains("dependency cycle"), "{error}");
+    }
+
+    #[test]
+    fn repeated_dependency_install_is_deterministic() {
+        let source = tempfile::tempdir().unwrap();
+        let providers = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let a = composable_a(source.path());
+        install(options(&a, providers.path(), true)).unwrap();
+        let b = composable_b(
+            source.path(),
+            "\"lib\" = \"0.1.0\"\n",
+            "\"fungos:lib/api\" = \"call the installed library\"\n",
+        );
+        let mut opts = options(&b, root.path(), true);
+        opts.provider_roots = vec![providers.path().to_path_buf()];
+        let first = install(opts.clone()).unwrap();
+        let second = install(opts).unwrap();
+        assert_eq!(first.package_digest, second.package_digest);
+        assert_eq!(first.composition_key, second.composition_key);
+        assert_eq!(first.generation, second.generation);
+        assert_eq!(first.dependencies, second.dependencies);
     }
 
     #[test]
