@@ -278,9 +278,28 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
     }
     activate(root, &record.package, &previous)?;
 
+    // The generation is the bytes, but the record's version/digest must name
+    // those bytes too. Leaving the newer lock's identity here makes status and
+    // a later update plan describe a generation that is no longer active.
+    let lock_path = previous_package.join(spore::LOCK_NAME);
+    let (version, package_digest) = match fs::read_to_string(&lock_path) {
+        Ok(source) => {
+            let lock = spore::Lock::parse(&source)?;
+            (lock.version, lock.digest)
+        }
+        // Command packages have no spore.lock; their record is the identity.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            (record.version.clone(), record.package_digest.clone())
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("read {}", lock_path.display()));
+        }
+    };
     let rolled_back = InstallRecord {
         current: previous.clone(),
         previous: Some(record.current.clone()),
+        version,
+        package_digest,
         warm: !entries.is_empty(),
         installed_at: now(),
         drift: None,
@@ -781,6 +800,35 @@ mod tests {
         assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
         let rolled = rollback(root.path(), &first.id).unwrap();
         assert_eq!(rolled.generation, first.generation);
+    }
+
+    #[test]
+    fn rollback_restores_the_recorded_version_and_digest() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = provider_package(source.path(), "logger", &component_bytes());
+        let first = install(options(&package, root.path(), true)).unwrap();
+
+        let manifest_path = package.join("spore.toml");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        fs::write(
+            &manifest_path,
+            manifest.replace("version = \"0.1.0\"", "version = \"0.1.1\""),
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        let second = install(options(&package, root.path(), true)).unwrap();
+        assert_ne!(second.package_digest, first.package_digest);
+
+        let rolled = rollback(root.path(), &first.id).unwrap();
+        assert_eq!(rolled.generation, first.generation);
+        assert_eq!(rolled.version, first.version);
+        assert_eq!(rolled.package_digest, first.package_digest);
+        let status = status(root.path()).unwrap();
+        assert_eq!(status.installs[0].version, first.version);
+        assert_eq!(status.installs[0].package_digest, first.package_digest);
     }
 
     const FUNCTION_PROVIDER: &str = r#"
