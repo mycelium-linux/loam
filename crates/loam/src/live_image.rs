@@ -12,7 +12,10 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -20,7 +23,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use wasmtime::{
-    Engine, Store,
+    Engine, Store, UpdateDeadline,
     component::{Component, Instance, Linker},
 };
 
@@ -37,6 +40,7 @@ use crate::{
 
 const CALL_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_REPL_BYTES: usize = 512;
+const IMAGE_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageScope {
@@ -151,8 +155,70 @@ pub struct LiveStatus {
     pub replacement_error: Option<String>,
 }
 
+/// Per-image cancellation and timeout state.
+///
+/// The engine is shared by native images, so `Engine::increment_epoch()` is a
+/// broadcast. Each Store has its own callback and only interrupts when this
+/// image's stopped/interrupted flag is set; other images continue their call.
+#[derive(Clone)]
+pub struct ImageControl {
+    engine: Engine,
+    stopped: Arc<AtomicBool>,
+    interrupted: Arc<AtomicBool>,
+}
+
+impl ImageControl {
+    fn new(engine: Engine) -> Self {
+        Self {
+            engine,
+            stopped: Arc::new(AtomicBool::new(false)),
+            interrupted: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.engine.increment_epoch();
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    fn is_interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst)
+    }
+
+    fn begin(&self) {
+        self.interrupted.store(false, Ordering::SeqCst);
+    }
+
+    fn finish(&self) {
+        self.interrupted.store(false, Ordering::SeqCst);
+    }
+
+    fn arm(&self) {
+        let control = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(CALL_DEADLINE);
+            if !control.is_stopped() {
+                control.interrupted.store(true, Ordering::SeqCst);
+                control.engine.increment_epoch();
+            }
+        });
+    }
+
+    fn ensure_running(&self) -> Result<()> {
+        if self.is_stopped() {
+            bail!("image is stopped");
+        }
+        Ok(())
+    }
+}
+
 pub struct LiveImage {
     engine: Engine,
+    control: Arc<ImageControl>,
     store: Store<WasiHost>,
     instance: Instance,
     linker: Linker<WasiHost>,
@@ -313,8 +379,9 @@ impl LiveImage {
                 Err(error) => desired_error = Some(format!("{error:#}")),
             }
         }
-        let mut builder =
-            WasiHostBuilder::new(WasiHostPolicy::default()).image_handler(handler.clone());
+        let mut builder = WasiHostBuilder::new(WasiHostPolicy::default())
+            .image_handler(handler.clone())
+            .memory_limit(IMAGE_MEMORY_BYTES);
         if let Some(binding) = records {
             builder = builder.records_book(RecordsBookHost::open(
                 &binding.root,
@@ -341,7 +408,19 @@ impl LiveImage {
         crate::image_handler::add_to_linker::<WasiHost>(&mut linker)
             .context("link loam:image/handler")?;
 
+        let control = Arc::new(ImageControl::new(engine.clone()));
         let mut store = Store::new(&engine, builder.build()?);
+        store.limiter(|host| &mut host.limits);
+        {
+            let control = control.clone();
+            store.epoch_deadline_callback(move |_| {
+                if control.is_stopped() || control.is_interrupted() {
+                    Ok(UpdateDeadline::Interrupt)
+                } else {
+                    Ok(UpdateDeadline::Continue(1))
+                }
+            });
+        }
         store.set_epoch_deadline(1);
         let mut instance = linker
             .instantiate(&mut store, &component)
@@ -418,6 +497,7 @@ impl LiveImage {
         let instance_id = format!("{:x}", hasher.finalize());
         Ok(Self {
             engine,
+            control: control.clone(),
             store,
             instance,
             linker,
@@ -457,13 +537,18 @@ impl LiveImage {
             .map_err(anyhow::Error::from)
             .context("replacement must export probe: func() -> u32")?;
         if let Some(state) = state {
-            instance
+            self.control.ensure_running()?;
+            self.control.begin();
+            self.control.arm();
+            let result = instance
                 .get_typed_func::<(u64,), ()>(&mut self.store, "state-restore")
                 .map_err(anyhow::Error::from)
                 .context("replacement has state but no state-restore")?
                 .call(&mut self.store, (state,))
                 .map_err(anyhow::Error::from)
-                .context("restore replacement state")?;
+                .context("restore replacement state");
+            self.control.finish();
+            result?;
         }
         Ok(instance)
     }
@@ -475,14 +560,20 @@ impl LiveImage {
         else {
             return Ok(None);
         };
-        let (state,) = save
+        self.control.ensure_running()?;
+        self.control.begin();
+        self.control.arm();
+        let result = save
             .call(&mut self.store, ())
             .map_err(anyhow::Error::from)
-            .context("call live image state-save")?;
+            .context("call live image state-save");
+        self.control.finish();
+        let (state,) = result?;
         Ok(Some(state))
     }
 
     fn replace_artifact(&mut self, path: &str, expected_sha: &str, actor: &str) -> Result<()> {
+        self.control.ensure_running()?;
         let bytes =
             std::fs::read(path).with_context(|| format!("read replacement artifact {path}"))?;
         if bytes.len() > crate::live_replacement::MAX_ARTIFACT_BYTES {
@@ -493,7 +584,9 @@ impl LiveImage {
             bail!("replacement artifact fingerprint mismatch: expected {expected_sha}, got {sha}");
         }
         let state = self.state_save()?;
+        self.control.ensure_running()?;
         let instance = self.stage_component(&bytes, state)?;
+        self.control.ensure_running()?;
         let Some(store) = self.replacement_store.as_mut() else {
             bail!("compiled replacement requires a durable VFS root");
         };
@@ -529,7 +622,9 @@ impl LiveImage {
     }
 
     fn rollback_replacement(&mut self, actor: &str) -> Result<()> {
+        self.control.ensure_running()?;
         let state = self.state_save()?;
+        self.control.ensure_running()?;
         let Some(store) = self.replacement_store.as_mut() else {
             bail!("compiled rollback requires a durable VFS root");
         };
@@ -557,34 +652,44 @@ impl LiveImage {
     }
 
     fn probe(&mut self) -> Result<u32> {
-        self.store.set_epoch_deadline(1);
-        arm_deadline(&self.engine);
-        let probe = self
-            .instance
-            .get_typed_func::<(), (u32,)>(&mut self.store, "probe")
-            .map_err(anyhow::Error::from)
-            .context("live image lost probe export")?;
-        let (value,) = probe
-            .call(&mut self.store, ())
-            .map_err(anyhow::Error::from)
-            .context("call live image probe")?;
-        Ok(value)
+        self.control.ensure_running()?;
+        self.control.begin();
+        self.control.arm();
+        let result = (|| {
+            let probe = self
+                .instance
+                .get_typed_func::<(), (u32,)>(&mut self.store, "probe")
+                .map_err(anyhow::Error::from)
+                .context("live image lost probe export")?;
+            let (value,) = probe
+                .call(&mut self.store, ())
+                .map_err(anyhow::Error::from)
+                .context("call live image probe")?;
+            Ok(value)
+        })();
+        self.control.finish();
+        result
     }
 
     #[cfg(test)]
     fn guest_state(&mut self) -> Result<u32> {
-        self.store.set_epoch_deadline(1);
-        arm_deadline(&self.engine);
-        let guest = self
-            .instance
-            .get_typed_func::<(), (u32,)>(&mut self.store, "guest-state")
-            .map_err(anyhow::Error::from)
-            .context("live image lost guest-state export")?;
-        let (value,) = guest
-            .call(&mut self.store, ())
-            .map_err(anyhow::Error::from)
-            .context("call live image guest-state")?;
-        Ok(value)
+        self.control.ensure_running()?;
+        self.control.begin();
+        self.control.arm();
+        let result = (|| {
+            let guest = self
+                .instance
+                .get_typed_func::<(), (u32,)>(&mut self.store, "guest-state")
+                .map_err(anyhow::Error::from)
+                .context("live image lost guest-state export")?;
+            let (value,) = guest
+                .call(&mut self.store, ())
+                .map_err(anyhow::Error::from)
+                .context("call live image guest-state")?;
+            Ok(value)
+        })();
+        self.control.finish();
+        result
     }
 
     pub fn repl(
@@ -681,6 +786,7 @@ impl LiveImage {
     }
 
     fn set_activation(&mut self, actor: &str, value: Option<u32>) -> Result<()> {
+        self.control.ensure_running()?;
         if let Some(store) = self.activation_store.as_mut() {
             let (activated, view) = store.activate(
                 &self.spore_id,
@@ -710,6 +816,7 @@ impl LiveImage {
         activated: &crate::live_activation::Activation,
         view: Option<ActivationView>,
     ) -> Result<()> {
+        self.control.ensure_running()?;
         if activated.value.is_some_and(|value| value > MAX_PATCH_VALUE) {
             bail!("active patch value exceeds the bound {MAX_PATCH_VALUE}");
         }
@@ -736,6 +843,15 @@ impl LiveImage {
             );
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub fn control(&self) -> Arc<ImageControl> {
+        self.control.clone()
+    }
+
+    pub fn stop(&self) {
+        self.control.stop();
     }
 
     pub fn status(&self) -> LiveStatus {
@@ -773,14 +889,6 @@ impl LiveImage {
             .context("native image package has no module")?;
         Ok(plan.package.join(&module.path))
     }
-}
-
-fn arm_deadline(engine: &Engine) {
-    let engine = engine.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(CALL_DEADLINE);
-        engine.increment_epoch();
-    });
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -978,6 +1086,30 @@ mod live_tests {
     fn package(root: &Path) -> PathBuf {
         package_with(root, "live", LIVE, "")
     }
+    const LOOP: &str = r#"
+        (component
+          (core module $m
+            (func (export "probe") (result i32)
+              (loop $l br $l)
+              i32.const 0))
+          (core instance $i (instantiate $m))
+          (func (export "probe") (result u32)
+            (canon lift (core func $i "probe"))))
+    "#;
+
+    const MEMORY_GROW: &str = r#"
+        (component
+          (core module $m
+            (memory (export "memory") 1)
+            (func (export "probe") (result i32)
+              i32.const 2048
+              memory.grow
+              drop
+              memory.size))
+          (core instance $i (instantiate $m))
+          (func (export "probe") (result u32)
+            (canon lift (core func $i "probe"))))
+    "#;
 
     fn unibus_package(root: &Path) -> PathBuf {
         let wat = LIVE.replacen(
@@ -1236,6 +1368,120 @@ mod live_tests {
             .repl("(patch record-count 7)", Some(actor), Some(1))
             .unwrap_err();
         assert!(error.to_string().contains("unsigned"), "{error:#}");
+    }
+
+    #[test]
+    fn stopping_one_image_does_not_trap_another_on_the_shared_engine() {
+        use std::time::{Duration, Instant};
+
+        let dir = tempfile::tempdir().unwrap();
+        let loop_package = package_with(dir.path(), "loop", LOOP, "");
+        let ok_package = package_with(dir.path(), "ok", LIVE, "");
+        let engine = shared_engine().unwrap();
+        let loop_plan = ImageHostPlan::build(&loop_package, &PluginRegistry::empty()).unwrap();
+        let ok_plan = ImageHostPlan::build(&ok_package, &PluginRegistry::empty()).unwrap();
+        let loop_actor = "loop@example.invalid";
+        let ok_actor = "ok@example.invalid";
+        let loop_image = Arc::new(Mutex::new(
+            LiveImage::start_with_engine(
+                &loop_plan,
+                None,
+                None,
+                Some(loop_actor),
+                None,
+                &LivePolicy::all(),
+                engine.clone(),
+            )
+            .unwrap(),
+        ));
+        let mut ok_image = LiveImage::start_with_engine(
+            &ok_plan,
+            None,
+            None,
+            Some(ok_actor),
+            None,
+            &LivePolicy::all(),
+            engine,
+        )
+        .unwrap();
+        let loop_control = loop_image.lock().unwrap().control();
+        let worker = Arc::clone(&loop_image);
+        let block = std::thread::spawn(move || {
+            worker
+                .lock()
+                .unwrap()
+                .repl("(call)", Some(loop_actor), None)
+                .map_err(|error| format!("{error:#}"))
+                .unwrap_err()
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        let value = ok_image.repl("(call)", Some(ok_actor), None).unwrap();
+        assert_eq!(value["probe"], 3);
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "another image was delayed: {:?}",
+            started.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        let stop_started = Instant::now();
+        loop_control.stop();
+        assert!(stop_started.elapsed() < Duration::from_millis(50));
+        let error = block.join().unwrap();
+        assert!(
+            error.contains("interrupt") || error.contains("stopped"),
+            "unexpected loop error: {error}"
+        );
+    }
+
+    #[test]
+    fn a_different_actor_cannot_call_or_mutate_an_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "owner@example.invalid";
+        let mut image = LiveImage::start_with_engine(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            None,
+            &LivePolicy::all(),
+            shared_engine().unwrap(),
+        )
+        .unwrap();
+        let before = image.status().generation;
+        let error = image
+            .repl("(call)", Some("other@example.invalid"), None)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("not authorized"));
+        assert_eq!(image.status().generation, before);
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
+    }
+
+    #[test]
+    fn a_live_image_cannot_grow_past_its_store_memory_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package_with(dir.path(), "memory", MEMORY_GROW, "");
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "memory@example.invalid";
+        let mut image = LiveImage::start_with_engine(
+            &plan,
+            None,
+            None,
+            Some(actor),
+            None,
+            &LivePolicy::all(),
+            shared_engine().unwrap(),
+        )
+        .unwrap();
+        let pages = image.repl("(call)", Some(actor), None).unwrap()["probe"]
+            .as_u64()
+            .expect("probe pages");
+        assert!(
+            pages <= 1024,
+            "guest grew past the 64 MiB store limit: {pages} pages"
+        );
     }
 
     #[test]

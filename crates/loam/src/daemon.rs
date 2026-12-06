@@ -14,9 +14,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead, BufReader, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
     },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -46,6 +49,9 @@ use crate::{
 
 /// How many live instances one daemon may own.
 pub const DEFAULT_MAX_INSTANCES: usize = 8;
+
+/// How many native/external images one daemon may own.
+pub const MAX_IMAGES: usize = 64;
 
 /// A request from `loamd`'s local control client.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -264,7 +270,26 @@ pub fn serve(options: Options) -> Result<()> {
     let listener = bind_socket(&options.socket)?;
     listener.set_nonblocking(true)?;
 
+    let listener_fd = listener.as_raw_fd();
     while !daemon.shutdown.load(Ordering::Relaxed) {
+        // Event-driven accept: poll blocks until a client arrives. The 250 ms
+        // ceiling is only the shutdown check, not a request-latency floor.
+        let mut pollfd = libc::pollfd {
+            fd: listener_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut pollfd, 1, 250) };
+        if ready < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error).context("poll loamd control listener");
+        }
+        if ready == 0 {
+            continue;
+        }
         match listener.accept() {
             Ok((stream, _)) => {
                 let daemon = Arc::clone(&daemon);
@@ -274,9 +299,7 @@ pub fn serve(options: Options) -> Result<()> {
                     }
                 });
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(50));
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(error) => return Err(error).context("accept loamd control connection"),
         }
     }
@@ -882,7 +905,7 @@ struct Daemon {
     /// transport. A Spore `accept`s by protocol, not by transport.
     streams: crate::stream::StreamHub,
     instances: Mutex<BTreeMap<String, InstanceRecord>>,
-    images: Mutex<BTreeMap<String, ImageRecord>>,
+    images: Mutex<BTreeMap<String, Arc<ImageHandle>>>,
     windows: Mutex<BTreeMap<String, WindowRecord>>,
     shutdown: AtomicBool,
 }
@@ -946,6 +969,13 @@ struct InstanceRecord {
     cancel: Option<Engine>,
     output: Option<RunOutput>,
     error: Option<String>,
+}
+
+struct ImageHandle {
+    record: Mutex<ImageRecord>,
+    /// A native image's cancellation control. It is outside the record lock so
+    /// stopping one image never waits for a running guest call.
+    control: Option<Arc<crate::live_image::ImageControl>>,
 }
 
 struct ImageRecord {
@@ -1571,10 +1601,18 @@ impl Daemon {
     }
 
     fn image_list(&self) -> Value {
-        let images = self.images.lock().expect("image lock poisoned");
-        ok(json!({
-            "images": images.values().map(ImageRecord::view).collect::<Vec<_>>(),
-        }))
+        let handles: Vec<_> = self
+            .images
+            .lock()
+            .expect("image lock poisoned")
+            .values()
+            .cloned()
+            .collect();
+        let views = handles
+            .into_iter()
+            .filter_map(|handle| handle.record.lock().ok().map(|record| record.view()))
+            .collect::<Vec<_>>();
+        ok(json!({ "images": views }))
     }
 
     fn plan_for(&self, spore: &str) -> Result<crate::image::ImageHostPlan> {
@@ -1646,9 +1684,14 @@ impl Daemon {
             .is_some_and(|runtime| runtime == Path::new("native"))
             || (explicit_runtime.is_none() && manifest.module.is_some());
 
-        let mut images = self.images.lock().expect("image lock poisoned");
-        if images.contains_key(&id) {
-            return error(format!("image {id:?} already exists"));
+        {
+            let images = self.images.lock().expect("image lock poisoned");
+            if images.contains_key(&id) {
+                return error(format!("image {id:?} already exists"));
+            }
+            if images.len() >= MAX_IMAGES {
+                return error(format!("image limit reached ({MAX_IMAGES})"));
+            }
         }
         let started_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1689,6 +1732,7 @@ impl Daemon {
                 Ok(native) => native,
                 Err(failure) => return error(format!("start native image: {failure:#}")),
             };
+            let control = Some(native.control());
             let record = ImageRecord {
                 id: id.clone(),
                 spore,
@@ -1709,8 +1753,21 @@ impl Daemon {
                     .as_ref()
                     .and_then(|execution| execution.principal_kind.clone()),
             };
-            images.insert(id.clone(), record);
-            return ok(json!({"id": id, "view": images[&id].view()}));
+            let handle = Arc::new(ImageHandle {
+                record: Mutex::new(record),
+                control,
+            });
+            let view = handle
+                .record
+                .lock()
+                .expect("image record lock poisoned")
+                .view();
+            let mut images = self.images.lock().expect("image lock poisoned");
+            if images.contains_key(&id) {
+                return error(format!("image {id:?} already exists"));
+            }
+            images.insert(id.clone(), handle);
+            return ok(json!({"id": id, "view": view}));
         }
 
         let runtime = explicit_runtime.unwrap_or_else(|| PathBuf::from("soil-image"));
@@ -1789,8 +1846,21 @@ impl Daemon {
         }));
         match response {
             Ok(response) => {
-                images.insert(id.clone(), record);
-                ok(json!({"id": id, "response": response, "view": images[&id].view()}))
+                let handle = Arc::new(ImageHandle {
+                    record: Mutex::new(record),
+                    control: None,
+                });
+                let view = handle
+                    .record
+                    .lock()
+                    .expect("image record lock poisoned")
+                    .view();
+                let mut images = self.images.lock().expect("image lock poisoned");
+                if images.contains_key(&id) {
+                    return error(format!("image {id:?} already exists"));
+                }
+                images.insert(id.clone(), handle);
+                ok(json!({"id": id, "response": response, "view": view}))
             }
             Err(failure) => {
                 if let Some(child) = record.child.as_mut() {
@@ -1808,10 +1878,23 @@ impl Daemon {
         actor: Option<&str>,
         expected_generation: Option<u64>,
     ) -> Value {
-        let mut images = self.images.lock().expect("image lock poisoned");
-        let Some(image) = images.get_mut(id) else {
+        let handle = self
+            .images
+            .lock()
+            .expect("image lock poisoned")
+            .get(id)
+            .cloned();
+        let Some(handle) = handle else {
             return error(format!("unknown image {id:?}"));
         };
+        if handle
+            .control
+            .as_ref()
+            .is_some_and(|control| control.is_stopped())
+        {
+            return error(format!("image {id:?} is stopped"));
+        }
+        let mut image = handle.record.lock().expect("image record lock poisoned");
         if let Some(native) = image.native.as_mut() {
             return match native.repl(source, actor, expected_generation) {
                 Ok(response) => ok(response),
@@ -1825,10 +1908,16 @@ impl Daemon {
     }
 
     fn image_status(&self, id: &str) -> Value {
-        let mut images = self.images.lock().expect("image lock poisoned");
-        let Some(image) = images.get_mut(id) else {
+        let handle = self
+            .images
+            .lock()
+            .expect("image lock poisoned")
+            .get(id)
+            .cloned();
+        let Some(handle) = handle else {
             return error(format!("unknown image {id:?}"));
         };
+        let mut image = handle.record.lock().expect("image record lock poisoned");
         if let Some(native) = image.native.as_ref() {
             let runtime = native.status();
             return ok(json!({"view": image.view(), "runtime": runtime}));
@@ -1840,14 +1929,16 @@ impl Daemon {
     }
 
     fn image_stop(&self, id: &str) -> Value {
-        let mut images = self.images.lock().expect("image lock poisoned");
-        let Some(mut image) = images.remove(id) else {
+        let handle = self.images.lock().expect("image lock poisoned").remove(id);
+        let Some(handle) = handle else {
             return error(format!("unknown image {id:?}"));
         };
-        if image.native.is_some() {
-            image.native = None;
+        if let Some(control) = &handle.control {
+            // Short lookup, then signal without waiting for the guest call.
+            control.stop();
             return ok(json!({"id": id, "state": "stopped", "mode": "native"}));
         }
+        let mut image = handle.record.lock().expect("image record lock poisoned");
         let response = image.request(json!({"op": "stop"}));
         if let Some(child) = image.child.as_mut() {
             let _ = child.kill();
@@ -2302,19 +2393,24 @@ impl Daemon {
         for engine in engines {
             engine.increment_epoch();
         }
-        let mut images = self.images.lock().expect("image lock poisoned");
-        for image in images.values_mut() {
-            if image.native.is_some() {
-                image.native = None;
+        let images = {
+            let mut images = self.images.lock().expect("image lock poisoned");
+            std::mem::take(&mut *images)
+        }
+        .into_values()
+        .collect::<Vec<_>>();
+        for handle in images {
+            if let Some(control) = &handle.control {
+                control.stop();
                 continue;
             }
+            let mut image = handle.record.lock().expect("image record lock poisoned");
             let _ = image.request(json!({"op": "stop"}));
             if let Some(child) = image.child.as_mut() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
         }
-        images.clear();
         let mut windows = self.windows.lock().expect("window lock poisoned");
         for window in windows.values_mut() {
             let _ = window.child.kill();
