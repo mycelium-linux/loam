@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use wasmtime::{Config, Engine};
+use wasmtime::Engine;
 
 use crate::{
     command::{
@@ -533,8 +533,7 @@ fn compose(
 }
 
 fn imports(module: &Path) -> Result<Vec<String>> {
-    let mut config = Config::new();
-    config.wasm_component_model(true);
+    let config = crate::wasmtime_config();
     let engine = Engine::new(&config)?;
     let component = wasmtime::component::Component::from_file(&engine, module)
         .map_err(|error| anyhow::anyhow!("read component {}: {error}", module.display()))?;

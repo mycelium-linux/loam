@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use wasmtime::{
-    Config, Engine, Store,
+    Engine, Store,
     component::{Component, Instance, Linker},
 };
 
@@ -228,8 +228,7 @@ impl LiveImage {
             bail!("native image imports soil:unibus but no unibus binding is configured");
         }
 
-        let mut config = Config::new();
-        config.wasm_component_model(true);
+        let mut config = crate::wasmtime_config();
         config.epoch_interruption(true);
         let engine = Engine::new(&config)?;
         let component = Component::new(&engine, &bytes)
@@ -347,6 +346,15 @@ impl LiveImage {
                             .get_typed_func::<(), (u32,)>(&mut store, "probe")
                             .map_err(anyhow::Error::from)
                             .context("replacement must export probe: func() -> u32")?;
+                        if let Some(state) = current.state {
+                            candidate
+                                .get_typed_func::<(u64,), ()>(&mut store, "state-restore")
+                                .map_err(anyhow::Error::from)
+                                .context("replacement activation has state but no state-restore")?
+                                .call(&mut store, (state,))
+                                .map_err(anyhow::Error::from)
+                                .context("restore replacement state")?;
+                        }
                         instance = candidate;
                         active_sha = current.artifact_sha256.clone();
                         generation = generation.max(current.generation);
@@ -402,7 +410,7 @@ impl LiveImage {
         })
     }
 
-    fn stage_component(&mut self, bytes: &[u8]) -> Result<Instance> {
+    fn stage_component(&mut self, bytes: &[u8], state: Option<u64>) -> Result<Instance> {
         let component = Component::new(&self.engine, bytes)
             .map_err(anyhow::Error::from)
             .context("compile replacement component")?;
@@ -415,7 +423,30 @@ impl LiveImage {
             .get_typed_func::<(), (u32,)>(&mut self.store, "probe")
             .map_err(anyhow::Error::from)
             .context("replacement must export probe: func() -> u32")?;
+        if let Some(state) = state {
+            instance
+                .get_typed_func::<(u64,), ()>(&mut self.store, "state-restore")
+                .map_err(anyhow::Error::from)
+                .context("replacement has state but no state-restore")?
+                .call(&mut self.store, (state,))
+                .map_err(anyhow::Error::from)
+                .context("restore replacement state")?;
+        }
         Ok(instance)
+    }
+
+    fn state_save(&mut self) -> Result<Option<u64>> {
+        let Ok(save) = self
+            .instance
+            .get_typed_func::<(), (u64,)>(&mut self.store, "state-save")
+        else {
+            return Ok(None);
+        };
+        let (state,) = save
+            .call(&mut self.store, ())
+            .map_err(anyhow::Error::from)
+            .context("call live image state-save")?;
+        Ok(Some(state))
     }
 
     fn replace_artifact(&mut self, path: &str, expected_sha: &str, actor: &str) -> Result<()> {
@@ -428,7 +459,8 @@ impl LiveImage {
         if sha != expected_sha {
             bail!("replacement artifact fingerprint mismatch: expected {expected_sha}, got {sha}");
         }
-        let instance = self.stage_component(&bytes)?;
+        let state = self.state_save()?;
+        let instance = self.stage_component(&bytes, state)?;
         let Some(store) = self.replacement_store.as_mut() else {
             bail!("compiled replacement requires a durable VFS root");
         };
@@ -452,6 +484,7 @@ impl LiveImage {
             actor,
             version,
             self.generation.saturating_add(1),
+            state,
         )?;
         self.instance = instance;
         self.module_sha256 = sha.clone();
@@ -463,6 +496,7 @@ impl LiveImage {
     }
 
     fn rollback_replacement(&mut self, actor: &str) -> Result<()> {
+        let state = self.state_save()?;
         let Some(store) = self.replacement_store.as_mut() else {
             bail!("compiled rollback requires a durable VFS root");
         };
@@ -472,12 +506,13 @@ impl LiveImage {
             &self.base_module_sha256,
             actor,
             self.generation.saturating_add(1),
+            state,
         )?;
         let base = self.base_module_bytes.clone();
         let instance = if bytes.is_empty() {
-            self.stage_component(&base)?
+            self.stage_component(&base, state)?
         } else {
-            self.stage_component(&bytes)?
+            self.stage_component(&bytes, state)?
         };
         self.instance = instance;
         self.module_sha256 = activated.artifact_sha256.clone();
@@ -866,7 +901,14 @@ mod live_tests {
                 call $value
               end)
             (func (export "guest-state") (result i32)
-              global.get $guest_hits))
+              global.get $guest_hits)
+            (func (export "state-save") (result i64)
+              global.get $guest_hits
+              i64.extend_i32_u)
+            (func (export "state-restore") (param i64)
+              local.get 0
+              i32.wrap_i64
+              global.set $guest_hits))
           (core instance $i
             (instantiate $m
               (with "" (instance
@@ -875,7 +917,11 @@ mod live_tests {
           (func (export "probe") (result u32)
             (canon lift (core func $i "probe")))
           (func (export "guest-state") (result u32)
-            (canon lift (core func $i "guest-state"))))
+            (canon lift (core func $i "guest-state")))
+          (func (export "state-save") (result u64)
+            (canon lift (core func $i "state-save")))
+          (func (export "state-restore") (param "value" u64)
+            (canon lift (core func $i "state-restore"))))
     "#;
 
     fn package_with(root: &Path, name: &str, wat: &str, grants: &str) -> PathBuf {
@@ -1292,6 +1338,54 @@ mod live_tests {
         let _ = child.wait();
     }
 
+    const GC_WAT: &str = r#"
+        (component
+          (import "loam:image/handler@0.1.0"
+            (instance $h
+              (export "override" (func $override (result s32)))
+              (export "value" (func $value (result u32)))
+              (export "calls" (func $calls (result u64)))))
+          (alias export $h "override" (func $override))
+          (core func $override_core (canon lower (func $override)))
+          (core module $m
+            (import "" "override" (func $override (result i32)))
+            (type $box (struct (field i32)))
+            (func (export "probe") (result i32)
+              i32.const 7
+              struct.new $box
+              drop
+              call $override
+              drop
+              i32.const 9))
+          (core instance $i
+            (instantiate $m
+              (with "" (instance (export "override" (func $override_core))))))
+          (func (export "probe") (result u32)
+            (canon lift (core func $i "probe"))))
+    "#;
+
+    #[test]
+    fn a_gc_component_runs_with_the_bounded_engine_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package_with(dir.path(), "gc", GC_WAT, "");
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        assert_eq!(
+            image
+                .repl("(call)", Some("test@example.invalid"), None)
+                .unwrap()["probe"],
+            9
+        );
+    }
+
     #[test]
     fn a_host_handler_patch_preserves_the_same_instance_and_guest_state() {
         let dir = tempfile::tempdir().unwrap();
@@ -1442,6 +1536,20 @@ mod live_tests {
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
     }
 
+    fn stateless_replacement_wat() -> Vec<u8> {
+        let wat = LIVE
+            .replace(
+                "\n            (func (export \"state-save\") (result i64)\n              global.get $guest_hits\n              i64.extend_i32_u)\n            (func (export \"state-restore\") (param i64)\n              local.get 0\n              i32.wrap_i64\n              global.set $guest_hits)",
+                "",
+            )
+            .replace(
+                "\n          (func (export \"state-save\") (result u64)\n            (canon lift (core func $i \"state-save\")))\n          (func (export \"state-restore\") (param \"value\" u64)\n            (canon lift (core func $i \"state-restore\")))",
+                "",
+            )
+            .replace("i32.const 3", "i32.const 4");
+        wat::parse_str(wat).unwrap()
+    }
+
     fn replacement_wat() -> Vec<u8> {
         wat::parse_str(LIVE.replace("i32.const 3", "i32.const 4")).unwrap()
     }
@@ -1484,7 +1592,9 @@ mod live_tests {
         assert_eq!(replaced["instance"], before["instance"]);
         assert_eq!(replaced["pid"], before["pid"]);
         assert_eq!(replaced["module_sha256"], replacement_sha);
+        assert_eq!(image.guest_state().unwrap(), 1);
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        assert_eq!(image.guest_state().unwrap(), 2);
         assert_eq!(
             image.repl("(call)", Some(actor), None).unwrap()["instance"],
             before["instance"]
@@ -1514,13 +1624,17 @@ mod live_tests {
         let status = image.status();
         assert_eq!(status.generation, 3);
         assert_eq!(status.module_sha256, replacement_sha);
+        assert_eq!(image.guest_state().unwrap(), 1);
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        assert_eq!(image.guest_state().unwrap(), 2);
         let rolled = image
             .repl("(rollback-artifact)", Some(actor), Some(3))
             .unwrap();
         assert_eq!(rolled["generation"], 4);
         assert_eq!(rolled["module_sha256"], base_sha);
+        assert_eq!(image.guest_state().unwrap(), 2);
         assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 7);
+        assert_eq!(image.guest_state().unwrap(), 3);
     }
 
     #[test]
@@ -1572,7 +1686,7 @@ mod live_tests {
         let records = dir.path().join("records");
         std::fs::create_dir_all(&records).unwrap();
         let replacement_path = dir.path().join("replacement.wasm");
-        let replacement = replacement_wat();
+        let replacement = stateless_replacement_wat();
         std::fs::write(&replacement_path, &replacement).unwrap();
         let replacement_sha = format!("{:x}", Sha256::digest(&replacement));
         let actor = "marbles@example.test";
