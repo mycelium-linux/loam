@@ -177,6 +177,17 @@ pub struct LiveImage {
     scopes: Vec<ImageScope>,
 }
 
+/// Build the one Wasmtime engine shared by native images in a daemon.
+///
+/// The engine owns compilation caches and configuration; each image still gets
+/// its own Store, instance, linker and handler state. Sharing it avoids
+/// reinitializing a runtime per image without sharing guest memory or authority.
+pub fn shared_engine() -> Result<Engine> {
+    let mut config = crate::wasmtime_config();
+    config.epoch_interruption(true);
+    Engine::new(&config).map_err(anyhow::Error::from)
+}
+
 impl LiveImage {
     pub fn start(
         plan: &ImageHostPlan,
@@ -185,6 +196,31 @@ impl LiveImage {
         principal: Option<&str>,
         vfs_root: Option<&std::path::Path>,
         policy: &LivePolicy,
+    ) -> Result<Self> {
+        Self::start_with_engine(
+            plan,
+            records,
+            bus,
+            principal,
+            vfs_root,
+            policy,
+            shared_engine()?,
+        )
+    }
+
+    /// Start a native image on an already-created engine.
+    ///
+    /// A daemon uses this to share one engine across isolated images. The
+    /// engine is not authority: grants, Stores, linkers and principals remain
+    /// per image.
+    pub fn start_with_engine(
+        plan: &ImageHostPlan,
+        records: Option<RecordsBinding>,
+        bus: Option<Arc<dyn crate::unibus::Bus>>,
+        principal: Option<&str>,
+        vfs_root: Option<&std::path::Path>,
+        policy: &LivePolicy,
+        engine: Engine,
     ) -> Result<Self> {
         let Some(principal) = principal.filter(|actor| !actor.trim().is_empty()) else {
             bail!("a native image requires a named principal");
@@ -228,9 +264,6 @@ impl LiveImage {
             bail!("native image imports soil:unibus but no unibus binding is configured");
         }
 
-        let mut config = crate::wasmtime_config();
-        config.epoch_interruption(true);
-        let engine = Engine::new(&config)?;
         let component = Component::new(&engine, &bytes)
             .map_err(anyhow::Error::from)
             .context("compile live image component")?;
@@ -958,6 +991,40 @@ mod live_tests {
             &wat,
             "\"soil:unibus\" = \"live bus\"\n",
         )
+    }
+
+    #[test]
+    fn two_images_share_one_engine_but_keep_isolated_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = package_with(dir.path(), "first-image", LIVE, "");
+        let second = package_with(dir.path(), "second-image", LIVE, "");
+        let registry = PluginRegistry::empty();
+        let first_plan = ImageHostPlan::build(&first, &registry).unwrap();
+        let second_plan = ImageHostPlan::build(&second, &registry).unwrap();
+        let engine = shared_engine().unwrap();
+        let a = LiveImage::start_with_engine(
+            &first_plan,
+            None,
+            None,
+            Some("person@example.test"),
+            None,
+            &LivePolicy::all(),
+            engine.clone(),
+        )
+        .unwrap();
+        let b = LiveImage::start_with_engine(
+            &second_plan,
+            None,
+            None,
+            Some("person@example.test"),
+            None,
+            &LivePolicy::all(),
+            engine,
+        )
+        .unwrap();
+        // Same engine and module bytes, but distinct Store/instance tokens.
+        assert_eq!(a.status().module_sha256, b.status().module_sha256);
+        assert_ne!(a.status().instance, b.status().instance);
     }
 
     #[test]
