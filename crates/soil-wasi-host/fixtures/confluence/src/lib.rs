@@ -33,6 +33,12 @@ use capabilities::soil::unibus::bus;
 
 const EVENT_KIND: &str = "confluence.webhook.received.v1";
 const CREDENTIAL: &str = "confluence.webhook";
+// Telegram authenticates with a verbatim secret token header, not an HMAC over
+// the body. The host still owns the HMAC key: the configured token is
+// `HMAC(key, TELEGRAM_TOKEN_MESSAGE)`, so `soil:creds/verify` can check it
+// without ever exposing the key to the guest.
+const TELEGRAM_TOKEN_HEADER: &str = "x-telegram-bot-api-secret-token";
+const TELEGRAM_TOKEN_MESSAGE: &[u8] = b"confluence/telegram-webhook-token/v1";
 // The guest's ceiling matches the host constant in `soil-confluence`: a
 // security advisory is a legitimate delivery at 146 KB, so the cap is about
 // refusing abuse, not about the size of a real message.
@@ -65,12 +71,13 @@ fn receive(
     // `/webhooks/<provider>/<slug>` names one registered hook, and the slug is
     // the credential name the host resolves. The path is the only thing that
     // selects a secret, so adding a hook needs no restart and no new route.
-    let Some((provider, slug)) = path
-        .strip_prefix("/webhooks/")
-        .and_then(split_hook_path)
-    else {
+    let Some((provider, slug)) = path.strip_prefix("/webhooks/").and_then(split_hook_path) else {
         return reply(response_out, 404, json_error(404), "");
     };
+
+    if provider == "telegram" {
+        return receive_telegram(request, response_out, &context, slug);
+    }
 
     let headers = request.headers();
     // A verifier is a *shape*, not an implementation: which header carries the
@@ -155,6 +162,113 @@ fn receive(
     // collapses redelivery on `provider` + `delivery_id` and hands the
     // original acceptance back. Both first and redelivery are therefore an
     // accepted 202; only the native (non-Spore) ingress distinguishes them.
+    match bus::publish(EVENT_KIND, &body, None, 0) {
+        Ok(receipt) => {
+            let status = 202;
+            let body = serde_json::json!({
+                "status": status,
+                "request_id": receipt.request_id,
+                "duplicate": false,
+            })
+            .to_string();
+            reply(response_out, status, body, "")
+        }
+        Err(_) => reply(response_out, 503, json_error(503), ""),
+    }
+}
+
+/// Telegram sends a verbatim `X-Telegram-Bot-Api-Secret-Token` and carries the
+/// dedupe id in the body (`update_id`), so it does not fit the HMAC `Scheme`
+/// table. The token configured in Telegram is `HMAC(key, TELEGRAM_TOKEN_MESSAGE)`;
+/// the host verifies it against the same key and the guest never sees the key.
+fn receive_telegram(
+    request: &IncomingRequest,
+    response_out: ResponseOutparam,
+    context: &context::RequestContext,
+    slug: &str,
+) -> u16 {
+    let headers = request.headers();
+    let Some(token) = header(&headers, TELEGRAM_TOKEN_HEADER) else {
+        return reply(response_out, 401, json_error(401), "");
+    };
+    let Some(token) = decode(token.trim(), &Encoding::Hex) else {
+        return reply(response_out, 401, json_error(401), "");
+    };
+    let Some(handle) = resolve_credential(slug) else {
+        return reply(response_out, 503, json_error(503), "");
+    };
+    if !matches!(
+        creds::verify(
+            &handle,
+            creds::Algorithm::HmacSha256,
+            TELEGRAM_TOKEN_MESSAGE,
+            &token
+        ),
+        Ok(true)
+    ) {
+        return reply(response_out, 401, json_error(401), "");
+    }
+
+    let body = match read_body(request) {
+        Ok(body) => body,
+        Err(status) => return reply(response_out, status, json_error(status), ""),
+    };
+    let Ok(value @ serde_json::Value::Object(_)) =
+        serde_json::from_slice::<serde_json::Value>(&body)
+    else {
+        return reply(response_out, 415, json_error(415), "");
+    };
+    let Some(update_id) = value.get("update_id").and_then(json_id) else {
+        // Telegram's update_id is the only durable redelivery key; without it
+        // an ack would permit an unbounded replay.
+        return reply(response_out, 400, json_error(400), "");
+    };
+    let event_type = TELEGRAM_EVENTS
+        .iter()
+        .find(|kind| value.get(**kind).is_some())
+        .copied()
+        .unwrap_or("update");
+    let event = serde_json::json!({
+        "provider": "telegram",
+        "scheme": "telegram-secret-token",
+        "delivery_id": update_id,
+        "event_type": event_type,
+        "received_at_ms": context.received_at_ms,
+        "headers": safe_headers(&headers),
+        "body": value,
+    });
+    publish(event, response_out)
+}
+
+const TELEGRAM_EVENTS: &[&str] = &[
+    "message",
+    "edited_message",
+    "channel_post",
+    "edited_channel_post",
+    "callback_query",
+    "inline_query",
+    "chosen_inline_result",
+    "shipping_query",
+    "pre_checkout_query",
+    "poll",
+    "poll_answer",
+    "my_chat_member",
+    "chat_member",
+    "chat_join_request",
+];
+
+fn json_id(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Number(number) => number.as_u64().map(|id| id.to_string()),
+        serde_json::Value::String(id) if !id.is_empty() => Some(id.clone()),
+        _ => None,
+    }
+}
+
+fn publish(event: serde_json::Value, response_out: ResponseOutparam) -> u16 {
+    let Ok(body) = serde_json::to_vec(&event) else {
+        return reply(response_out, 500, json_error(500), "");
+    };
     match bus::publish(EVENT_KIND, &body, None, 0) {
         Ok(receipt) => {
             let status = 202;
@@ -336,6 +450,7 @@ fn safe_headers(headers: &Headers) -> BTreeMap<String, String> {
             "authorization"
                 | "cookie"
                 | "webhook-signature"
+                | "x-telegram-bot-api-secret-token"
                 | "x-api-key"
                 | "x-confluence-token"
                 | "x-fpl-ingress-secret"
