@@ -51,7 +51,7 @@ before CI accepts a change.
 | `soil:records` | `0.1.0` | `wit/soil-records.wit` | `ad83cacc68fa4e0416519d92ee11b2659070851c66ed9a9a1a14e856ced569f3` |
 | `soil:inference` | `0.3.0` | `wit/soil-inference.wit` | `a80aec12420af690191e2dc0e266115776184c5d366b5667f8df77e52a2d916f` |
 | `soil:http` | `0.2.0` | `crates/loam/wit/http/soil-http.wit` | `deebce0875195c08b0cbe2316b75adae9db6aa928692b2531f84f44aa4248d37` |
-| `soil:streams` | `0.1.0` | `crates/loam/wit/stream/stream.wit` | `e7baaca27c6162c6d44f38a9f760182a9cf2f3e66cd16782528b9f17c905675d` |
+| `soil:streams` | `0.1.0` | `crates/loam/wit/stream/stream.wit` (synced to Soil canonical text) | `3d0083afa9fe7a7f93ba140741dc3c6c9217765b3089c7ec5cb12ad74b22c59d` |
 
 The language-facing Soil repository currently publishes `soil:http@0.1.0`,
 `soil:inference@0.4.0`, and `soil:streams@0.1.0`. Those are **different
