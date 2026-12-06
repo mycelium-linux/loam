@@ -113,7 +113,6 @@ impl HandoffStore {
             expires_at_ms: now_ms + lifetime_ms,
             nonce: hex(&nonce),
         };
-        // Replace the placeholder fingerprint with the real public-key hash.
         let path = self.pending(&request.request_id);
         write_new(
             &path,
