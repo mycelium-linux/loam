@@ -21,35 +21,31 @@
 <div>Nonce: <strong id="nonce">__NONCE__</strong></div>
 <input type="hidden" id="nonce-value" value="__NONCE__">
 </div>
-<form id="handoff" method="post" action="/api/geode-handoff/__REQUEST_ID__/seal">
+<div id="handoff">
 <label for="secret">Credential value</label>
 <textarea id="secret" name="secret" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea>
-<label for="approval">Approval</label>
-<input id="approval" name="approved_by" value="__PRINCIPAL__" readonly>
-<button type="submit">Approve and encrypt</button>
-</form>
+<button id="approve" type="button">Approve and encrypt</button>
+</div>
 <p class="warn">Do not paste this value into chat, logs, or a terminal.</p>
 <script>
 "use strict";
-const form = document.getElementById("handoff");
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+const button = document.getElementById("approve");
+button.addEventListener("click", async () => {
   const secretField = document.getElementById("secret");
   try {
-    const response = await fetch(form.action, {
+    const response = await fetch("/api/geode-handoff/__REQUEST_ID__/seal", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json", "x-geode-handoff": "1" },
       body: JSON.stringify({
         secret: secretField.value,
-        approved_by: document.getElementById("approval").value,
         nonce: document.getElementById("nonce-value").value
       })
     });
     if (!response.ok) { alert("The handoff was refused."); return; }
     const result = await response.json();
     document.getElementById("request-id").textContent = result.reference || "sealed";
-    form.hidden = true;
+    document.getElementById("handoff").hidden = true;
   } catch (_) {
     alert("The handoff could not be completed.");
   } finally {

@@ -73,7 +73,7 @@ pub struct HandoffStore {
 impl HandoffStore {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, String> {
         let root = root.into();
-        for dir in ["pending", "sealed", "consumed", "receipts"] {
+        for dir in ["pending", "sealed", "consumed", "receipts", "locks"] {
             let path = root.join(dir);
             fs::create_dir_all(&path)
                 .map_err(|error| format!("create handoff {}: {error}", path.display()))?;
@@ -151,10 +151,13 @@ impl HandoffStore {
         if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
             return Err("secret size is out of bounds".into());
         }
+        let _lock = self.lock(request_id)?;
         let request = self.read_pending(request_id)?;
         if now_ms >= request.expires_at_ms {
             return Err("handoff request expired".into());
         }
+        // The host must supply the principal from the authenticated session,
+        // never from a browser body field. The UI does not submit this value.
         if approved_by != request.principal {
             return Err("approval principal does not match the request".into());
         }
@@ -185,20 +188,31 @@ impl HandoffStore {
         )
         .map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
-        let temp = self.sealed_temp(request_id);
-        write_new(&temp, &bytes)?;
         let sealed_request = self.sealed_request(request_id);
-        // Publish the request state first, but keep `pending` until the
-        // ciphertext is installed. A crash in this window leaves a retryable
-        // pending request, not a sealed request with no envelope.
-        if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("handoff request was already sealed: {error}"));
+        let sealed_envelope = self.sealed_envelope(request_id);
+        if sealed_request.is_file() && sealed_envelope.is_file() {
+            let _ = fs::remove_file(self.pending(request_id));
+            return Ok(format!("handoff:{request_id}"));
         }
-        if let Err(error) = fs::rename(&temp, self.sealed_envelope(request_id)) {
+        if sealed_request.is_file() && !sealed_envelope.is_file() {
+            // Recover a crash from an older publish order.
             let _ = fs::remove_file(&sealed_request);
+        }
+        let temp = self.sealed_temp(request_id);
+        let _ = fs::remove_file(&temp);
+        write_new(&temp, &bytes)?;
+        // Install ciphertext first. A crash before the request link leaves the
+        // pending request intact and a retry overwrites the orphan envelope.
+        if let Err(error) = fs::rename(&temp, &sealed_envelope) {
             let _ = fs::remove_file(&temp);
             return Err(format!("install sealed envelope: {error}"));
+        }
+        if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
+            if sealed_request.is_file() {
+                return Ok(format!("handoff:{request_id}"));
+            }
+            let _ = fs::remove_file(&sealed_envelope);
+            return Err(format!("publish sealed request: {error}"));
         }
         let _ = fs::remove_file(self.pending(request_id));
         Ok(format!("handoff:{request_id}"))
@@ -287,7 +301,7 @@ impl HandoffStore {
     /// state; receipts are retained only while the request is live.
     pub fn prune(&self, now_ms: u64) -> Result<usize, String> {
         let mut removed = 0;
-        for dir in ["pending", "sealed", "consumed", "receipts"] {
+        for dir in ["pending", "sealed", "consumed", "receipts", "locks"] {
             let path = self.root.join(dir);
             for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
                 let file = entry.path();
@@ -332,6 +346,20 @@ impl HandoffStore {
         let bytes = fs::read(self.sealed_request(request_id))
             .map_err(|_| "handoff request is not sealed".to_string())?;
         serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))
+    }
+
+    fn lock(&self, id: &str) -> Result<fs::File, String> {
+        let path = self.root.join("locks").join(format!("{id}.lock"));
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| format!("open handoff lock: {error}"))?;
+        file.try_lock()
+            .map_err(|error| format!("another handoff action is in progress: {error}"))?;
+        Ok(file)
     }
 
     fn pending(&self, id: &str) -> PathBuf {
@@ -447,6 +475,7 @@ fn escape_html(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+        .replace('_', "&#95;")
 }
 
 #[cfg(test)]

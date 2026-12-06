@@ -14,6 +14,8 @@ repository = "https://github.com/mycelium-linux/loam"
 [workspace.dependencies]
 fungos-records = { git = "https://github.com/mycelium-linux/records.git", rev = "1fa03a239b6191f61ecf9d5f9c5284ba9045a1cd" }
 geode = { git = "https://github.com/mycelium-linux/mycelium.git", rev = "ab47aea09f2d8a4cc64fac039d10d06b64d2ce6c" }
+sha2 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
