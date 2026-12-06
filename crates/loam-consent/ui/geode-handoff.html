@@ -32,6 +32,7 @@
 const button = document.getElementById("approve");
 button.addEventListener("click", async () => {
   const secretField = document.getElementById("secret");
+  button.disabled = true;
   try {
     const response = await fetch("/api/geode-handoff/__REQUEST_ID__/seal", {
       method: "POST",
@@ -48,6 +49,7 @@ button.addEventListener("click", async () => {
     document.getElementById("handoff").hidden = true;
   } catch (_) {
     alert("The handoff could not be completed.");
+    button.disabled = false;
   } finally {
     secretField.value = "";
   }

@@ -114,10 +114,16 @@ impl HandoffStore {
             nonce: hex(&nonce),
         };
         let path = self.pending(&request.request_id);
+        let temp = self.pending_temp(&request.request_id);
+        let _ = fs::remove_file(&temp);
         write_new(
-            &path,
+            &temp,
             &serde_json::to_vec(&request).map_err(|e| e.to_string())?,
         )?;
+        fs::rename(&temp, &path).map_err(|error| {
+            let _ = fs::remove_file(&temp);
+            format!("publish handoff request: {error}")
+        })?;
         Ok(request)
     }
 
@@ -200,13 +206,16 @@ impl HandoffStore {
         }
         let temp = self.sealed_temp(request_id);
         let _ = fs::remove_file(&temp);
+        let _ = fs::remove_file(&sealed_envelope);
         write_new(&temp, &bytes)?;
-        // Install ciphertext first. A crash before the request link leaves the
-        // pending request intact and a retry overwrites the orphan envelope.
-        if let Err(error) = fs::rename(&temp, &sealed_envelope) {
+        // Install ciphertext first with create-new semantics. A crash before the
+        // request link leaves the pending request intact and a retry cleans up
+        // the orphan envelope under the same per-request lock.
+        if let Err(error) = fs::hard_link(&temp, &sealed_envelope) {
             let _ = fs::remove_file(&temp);
             return Err(format!("install sealed envelope: {error}"));
         }
+        let _ = fs::remove_file(&temp);
         if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
             if sealed_request.is_file() {
                 return Ok(format!("handoff:{request_id}"));
@@ -257,9 +266,11 @@ impl HandoffStore {
         let record = envelope
             .open(recipient, now_ms / 1000)
             .map_err(|error| error.to_string())?;
-        let outcome = match write(record.secret.expose()) {
-            Ok(()) => "redeemed",
-            Err(_) => "failed-write",
+        let write_error = write(record.secret.expose()).err();
+        let outcome = if write_error.is_some() {
+            "failed-write"
+        } else {
+            "redeemed"
         };
         let receipt = HandoffReceipt {
             request_id: request.request_id,
@@ -275,8 +286,8 @@ impl HandoffStore {
             &self.receipt(request_id),
             &serde_json::to_vec(&receipt).map_err(|e| e.to_string())?,
         );
-        if outcome == "failed-write" {
-            return Err("handoff write failed after redemption".into());
+        if let Some(error) = write_error {
+            return Err(format!("handoff write failed after redemption: {error}"));
         }
         Ok(receipt)
     }
@@ -301,7 +312,7 @@ impl HandoffStore {
     /// state; receipts are retained only while the request is live.
     pub fn prune(&self, now_ms: u64) -> Result<usize, String> {
         let mut removed = 0;
-        for dir in ["pending", "sealed", "consumed", "receipts", "locks"] {
+        for dir in ["pending", "sealed", "consumed"] {
             let path = self.root.join(dir);
             for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
                 let file = entry.path();
@@ -315,11 +326,10 @@ impl HandoffStore {
                 if !safe_id(id) {
                     continue;
                 }
-                let request = self.load(id).ok().map(|(request, _)| request);
-                if request
-                    .as_ref()
-                    .is_some_and(|request| now_ms < request.expires_at_ms)
-                {
+                let Ok((request, _)) = self.load(id) else {
+                    continue;
+                };
+                if now_ms < request.expires_at_ms {
                     continue;
                 }
                 if fs::remove_file(&file).is_ok() {
@@ -336,7 +346,12 @@ impl HandoffStore {
         }
         let bytes = fs::read(self.pending(request_id))
             .map_err(|_| "handoff request is not pending".to_string())?;
-        serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))
+        let request: HandoffRequest =
+            serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))?;
+        if request.version != REQUEST_VERSION {
+            return Err("unsupported handoff request version".into());
+        }
+        Ok(request)
     }
 
     fn read_sealed_request(&self, request_id: &str) -> Result<HandoffRequest, String> {
@@ -345,7 +360,12 @@ impl HandoffStore {
         }
         let bytes = fs::read(self.sealed_request(request_id))
             .map_err(|_| "handoff request is not sealed".to_string())?;
-        serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))
+        let request: HandoffRequest =
+            serde_json::from_slice(&bytes).map_err(|error| format!("decode request: {error}"))?;
+        if request.version != REQUEST_VERSION {
+            return Err("unsupported handoff request version".into());
+        }
+        Ok(request)
     }
 
     fn lock(&self, id: &str) -> Result<fs::File, String> {
@@ -364,6 +384,9 @@ impl HandoffStore {
 
     fn pending(&self, id: &str) -> PathBuf {
         self.root.join("pending").join(format!("{id}.json"))
+    }
+    fn pending_temp(&self, id: &str) -> PathBuf {
+        self.root.join("pending").join(format!("{id}.tmp"))
     }
     fn sealed_temp(&self, id: &str) -> PathBuf {
         self.root.join("sealed").join(format!("{id}.tmp"))
