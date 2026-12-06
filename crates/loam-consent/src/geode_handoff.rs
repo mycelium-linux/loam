@@ -274,7 +274,14 @@ impl HandoffStore {
     where
         F: FnMut(&[u8]) -> Result<(), String>,
     {
+        if !safe_id(request_id) {
+            return Err("invalid request id".into());
+        }
+        let _lock = self.lock(request_id)?;
         let request = self.read_sealed_request(request_id)?;
+        if request.request_id != request_id || !safe_id(&request.request_id) {
+            return Err("handoff request id does not match its metadata".into());
+        }
         if now_ms >= request.expires_at_ms {
             return Err("handoff request expired".into());
         }
