@@ -338,6 +338,22 @@ impl LiveImage {
         Ok(value)
     }
 
+    #[cfg(test)]
+    fn guest_state(&mut self) -> Result<u32> {
+        self.store.set_epoch_deadline(1);
+        arm_deadline(&self.engine);
+        let guest = self
+            .instance
+            .get_typed_func::<(), (u32,)>(&mut self.store, "guest-state")
+            .map_err(anyhow::Error::from)
+            .context("live image lost guest-state export")?;
+        let (value,) = guest
+            .call(&mut self.store, ())
+            .map_err(anyhow::Error::from)
+            .context("call live image guest-state")?;
+        Ok(value)
+    }
+
     pub fn repl(
         &mut self,
         source: &str,
@@ -594,6 +610,8 @@ mod tests {
         );
         assert!(parse_repl("(defun f (x) x)").is_err());
         assert!(parse_repl("(patch record-count -1)").is_err());
+        assert!(parse_repl("(patch record-count nope)").is_err());
+        assert!(parse_repl("(patch record-count 7 8)").is_err());
     }
 }
 
@@ -617,7 +635,12 @@ mod live_tests {
           (core module $m
             (import "" "override" (func $override (result i32)))
             (import "" "value" (func $value (result i32)))
+            (global $guest_hits (mut i32) (i32.const 0))
             (func (export "probe") (result i32)
+              global.get $guest_hits
+              i32.const 1
+              i32.add
+              global.set $guest_hits
               call $override
               i32.const -1
               i32.eq
@@ -625,14 +648,18 @@ mod live_tests {
                 i32.const 3
               else
                 call $value
-              end))
+              end)
+            (func (export "guest-state") (result i32)
+              global.get $guest_hits))
           (core instance $i
             (instantiate $m
               (with "" (instance
                 (export "override" (func $override_core))
                 (export "value" (func $value_core))))))
           (func (export "probe") (result u32)
-            (canon lift (core func $i "probe"))))
+            (canon lift (core func $i "probe")))
+          (func (export "guest-state") (result u32)
+            (canon lift (core func $i "guest-state"))))
     "#;
 
     fn package(root: &Path) -> PathBuf {
@@ -791,6 +818,141 @@ mod live_tests {
             .repl("(patch record-count 7)", Some(actor), Some(1))
             .unwrap_err();
         assert!(error.to_string().contains("unsigned"), "{error:#}");
+    }
+
+    #[test]
+    fn a_host_handler_patch_preserves_the_same_instance_and_guest_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        assert_eq!(image.guest_state().unwrap(), 0);
+        let before = image
+            .repl("(call)", Some("test@example.invalid"), None)
+            .unwrap();
+        assert_eq!(before["probe"], 3);
+        assert_eq!(image.guest_state().unwrap(), 1);
+        let patched = image
+            .repl(
+                "(patch record-count 7)",
+                Some("test@example.invalid"),
+                Some(1),
+            )
+            .unwrap();
+        assert_eq!(patched["instance"], before["instance"]);
+        assert_eq!(patched["pid"], before["pid"]);
+        let after = image
+            .repl("(call)", Some("test@example.invalid"), None)
+            .unwrap();
+        assert_eq!(after["probe"], 7);
+        assert_eq!(after["instance"], before["instance"]);
+        assert_eq!(after["pid"], before["pid"]);
+        assert_eq!(image.guest_state().unwrap(), 2);
+    }
+
+    #[cfg(feature = "vfs")]
+    #[cfg(feature = "vfs")]
+    #[test]
+    fn a_generation_below_the_durable_fence_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let vfs = dir.path().join("vfs");
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let module = {
+            let image =
+                LiveImage::start(&plan, None, Some(actor), None, &LivePolicy::all()).unwrap();
+            image.status().module_sha256
+        };
+        let base = crate::spore::Lock::parse(
+            &std::fs::read_to_string(package.join(crate::spore::LOCK_NAME)).unwrap(),
+        )
+        .unwrap()
+        .digest;
+        let mut raw = fungos_vfs::Vfs::open(&vfs).unwrap();
+        raw.put(
+            "loam/images/test.live/activation.json",
+            serde_json::to_string(&serde_json::json!({
+                "schema": 1,
+                "spore": "test.live",
+                "base_digest": base,
+                "module_sha256": module,
+                "generation": 1,
+                "patch_id": null,
+                "patch_digest": null,
+                "actor": actor,
+                "created_at_ms": 0,
+                "value": null
+            }))
+            .unwrap()
+            .as_bytes(),
+            "application/json",
+            fungos_vfs::Expect::Any,
+        )
+        .unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let status = image.status();
+        assert!(
+            status
+                .desired_error
+                .as_deref()
+                .is_some_and(|error| error.contains("below the first durable fence")),
+            "{:?}",
+            status.desired_error
+        );
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
+    }
+
+    #[test]
+    fn a_malformed_persisted_patch_is_surfaced_without_bricking_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let vfs = dir.path().join("vfs");
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let actor = "test@example.invalid";
+        let module = {
+            let image =
+                LiveImage::start(&plan, None, Some(actor), None, &LivePolicy::all()).unwrap();
+            image.status().module_sha256
+        };
+        let base = crate::spore::Lock::parse(
+            &std::fs::read_to_string(package.join(crate::spore::LOCK_NAME)).unwrap(),
+        )
+        .unwrap()
+        .digest;
+        let mut store = ActivationStore::open(&vfs).unwrap();
+        let (_, view) = store
+            .activate("test.live", &base, &module, actor, Some(7))
+            .unwrap();
+        let patch_id = view.patch_id.unwrap();
+        let mut raw = fungos_vfs::Vfs::open(&vfs).unwrap();
+        raw.put(
+            &format!("loam/images/test.live/patches/{patch_id}.json"),
+            b"{ this is not patch json",
+            "application/json",
+            fungos_vfs::Expect::Any,
+        )
+        .unwrap();
+        let mut image =
+            LiveImage::start(&plan, None, Some(actor), Some(&vfs), &LivePolicy::all()).unwrap();
+        let status = image.status();
+        assert!(
+            status
+                .desired_error
+                .as_deref()
+                .is_some_and(|error| error.contains("parse patch")),
+            "{:?}",
+            status.desired_error
+        );
+        assert_eq!(image.repl("(call)", Some(actor), None).unwrap()["probe"], 3);
     }
 
     #[test]
