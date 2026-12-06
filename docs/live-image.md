@@ -270,3 +270,40 @@ VFS sync is not activation: it moves records, and an explicit local
 A trusted-patch context refuses an unsigned patch; a patch is not trusted
   merely because it is present in the VFS.
 ```
+
+## GC and bounded heap
+
+Loam's Wasmtime 50.0.1 dependency enables `gc` and `gc-drc` alongside the
+component model. Every native image engine uses `wasmtime_config()` in
+`crates/loam/src/lib.rs`:
+
+- component model enabled;
+- core GC enabled with the deferred-reference-counting collector;
+- 4 MiB GC heap reservation, 1 MiB initial size, 64 KiB guard, 1 MiB growth
+  reservation.
+
+`a_gc_component_runs_with_the_bounded_engine_config` executes a component whose
+core module allocates a GC struct through the same host/linker path used by the
+live image. This is a real engine/GC test, not a WAT-only proof. It does not
+enable the incomplete `wasm_component_model_gc` proposal.
+
+## Bounded guest-state migration
+
+Artifact replacement can retain a **single bounded u64** across the safe point
+when both components export the optional core ABI:
+
+```text
+state-save: func() -> u64
+state-restore: func(value: u64)
+```
+
+The old instance is read before the candidate is instantiated, the candidate is
+restored before activation, and the value is persisted in
+`replacement.json`. Restart replay restores it; rollback saves the current
+value and restores it into the parent/base. If an old instance supplies state
+but the target lacks `state-restore`, the replacement is refused before the
+activation head changes. This is deliberately not arbitrary Wasm stack or
+linear-memory migration, and no handle is serialized.
+
+The core export ABI is provisional until the canonical WIT owner publishes a
+typed state contract; it is not a second WIT package or a runtime daemon.

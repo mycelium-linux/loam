@@ -45,6 +45,19 @@
 // agent record all mean the same thing by "now". It is compiled only where
 // something reads it — the WASI profile stamps `context`, the ACP client stamps
 // agent records — so a host that grants neither carries no clock at all.
+/// One Wasmtime configuration for every host path that can execute a guest.
+/// GC is enabled with a bounded DRC heap; the component model remains on.
+pub(crate) fn wasmtime_config() -> wasmtime::Config {
+    let mut config = wasmtime::Config::new();
+    config.wasm_component_model(true);
+    config.wasm_gc(true);
+    config.gc_heap_reservation(4_194_304);
+    config.gc_heap_initial_size(1_048_576);
+    config.gc_heap_guard_size(65_536);
+    config.gc_heap_reservation_for_growth(1_048_576);
+    config
+}
+
 #[cfg(feature = "wasi")]
 mod clock;
 #[cfg(feature = "wasi")]

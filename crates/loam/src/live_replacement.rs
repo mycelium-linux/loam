@@ -26,6 +26,9 @@ pub struct Activation {
     pub generation: u64,
     pub actor: String,
     pub created_at_ms: u64,
+    /// Bounded guest state migrated through the optional state ABI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,6 +38,7 @@ pub struct View {
     pub parent_artifact_sha256: Option<String>,
     pub actor: String,
     pub created_at_ms: u64,
+    pub state: Option<u64>,
 }
 
 impl Activation {
@@ -45,6 +49,7 @@ impl Activation {
             parent_artifact_sha256: self.parent_artifact_sha256.clone(),
             actor: self.actor.clone(),
             created_at_ms: self.created_at_ms,
+            state: self.state,
         }
     }
 }
@@ -248,6 +253,7 @@ mod imp {
             actor: &str,
             expected_version: u64,
             minimum_generation: u64,
+            state: Option<u64>,
         ) -> Result<(Activation, View, Vec<u8>)> {
             let bytes = if artifact_sha256 == base_module_sha256 {
                 Vec::new()
@@ -272,6 +278,7 @@ mod imp {
                     .max(minimum_generation),
                 actor: actor.to_string(),
                 created_at_ms: now_ms(),
+                state,
             };
             let view = activation.view();
             self.write_json(
@@ -289,6 +296,7 @@ mod imp {
             base_module_sha256: &str,
             actor: &str,
             minimum_generation: u64,
+            state: Option<u64>,
         ) -> Result<(Activation, View, Vec<u8>)> {
             let (current, version) =
                 self.current_with_version(spore, base_digest, base_module_sha256)?;
@@ -312,6 +320,7 @@ mod imp {
                 generation: (current.generation + 1).max(minimum_generation),
                 actor: actor.to_string(),
                 created_at_ms: now_ms(),
+                state,
             };
             let view = activation.view();
             self.write_json(
@@ -362,6 +371,7 @@ mod imp {
             _: &str,
             _: u64,
             _: u64,
+            _: Option<u64>,
         ) -> Result<(Activation, View, Vec<u8>)> {
             bail!("compiled replacement requires the vfs feature")
         }
@@ -372,6 +382,7 @@ mod imp {
             _: &str,
             _: &str,
             _: u64,
+            _: Option<u64>,
         ) -> Result<(Activation, View, Vec<u8>)> {
             bail!("compiled replacement requires the vfs feature")
         }
