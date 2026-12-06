@@ -10,6 +10,7 @@
 //! No custom cipher is introduced here.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -124,6 +125,7 @@ impl HandoffStore {
             let _ = fs::remove_file(&temp);
             format!("publish handoff request: {error}")
         })?;
+        sync_dir(path.parent().ok_or("missing pending directory")?)?;
         Ok(request)
     }
 
@@ -166,11 +168,13 @@ impl HandoffStore {
         let _lock = self.lock(request_id)?;
         let sealed_request = self.sealed_request(request_id);
         let sealed_envelope = self.sealed_envelope(request_id);
-        if sealed_request.is_file() && sealed_envelope.is_file() {
-            let _ = fs::remove_file(self.pending(request_id));
-            return Ok(format!("handoff:{request_id}"));
-        }
-        let request = self.read_pending(request_id)?;
+        let request = if self.pending(request_id).is_file() {
+            self.read_pending(request_id)?
+        } else if sealed_request.is_file() {
+            self.read_sealed_request(request_id)?
+        } else {
+            return Err("handoff request is not pending".into());
+        };
         if now_ms >= request.expires_at_ms {
             return Err("handoff request expired".into());
         }
@@ -181,6 +185,10 @@ impl HandoffStore {
         }
         if nonce != request.nonce {
             return Err("handoff nonce does not match the request".into());
+        }
+        if sealed_request.is_file() && sealed_envelope.is_file() {
+            let _ = fs::remove_file(self.pending(request_id));
+            return Ok(format!("handoff:{request_id}"));
         }
         let reference = GeodeRef::parse(&format!("geode://handoff/{request_id}/secret"))
             .map_err(|error| error.to_string())?;
@@ -225,6 +233,7 @@ impl HandoffStore {
             return Err(format!("install sealed envelope: {error}"));
         }
         let _ = fs::remove_file(&temp);
+        sync_dir(sealed_envelope.parent().ok_or("missing sealed directory")?)?;
         if let Err(error) = fs::hard_link(self.pending(request_id), &sealed_request) {
             if sealed_request.is_file() {
                 return Ok(format!("handoff:{request_id}"));
@@ -232,7 +241,9 @@ impl HandoffStore {
             let _ = fs::remove_file(&sealed_envelope);
             return Err(format!("publish sealed request: {error}"));
         }
+        sync_dir(sealed_request.parent().ok_or("missing sealed directory")?)?;
         let _ = fs::remove_file(self.pending(request_id));
+        sync_dir(self.root.join("pending").as_path())?;
         Ok(format!("handoff:{request_id}"))
     }
 
@@ -268,6 +279,7 @@ impl HandoffStore {
             return Err(format!("claim handoff envelope: {error}"));
         }
         let _ = fs::remove_file(&sealed);
+        sync_dir(consumed.parent().ok_or("missing consumed directory")?)?;
         let bytes =
             fs::read(&consumed).map_err(|error| format!("read claimed envelope: {error}"))?;
         let envelope: ReplicaEnvelope =
@@ -319,8 +331,8 @@ impl HandoffStore {
 
     /// Remove expired request and ciphertext state. Sanitized receipts are retained.
     pub fn prune(&self, now_ms: u64) -> Result<usize, String> {
-        let mut removed = 0;
-        for dir in ["consumed", "sealed", "pending"] {
+        let mut ids: BTreeMap<String, u64> = BTreeMap::new();
+        for dir in ["pending", "sealed"] {
             let path = self.root.join(dir);
             for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
                 let file = entry.path();
@@ -334,14 +346,31 @@ impl HandoffStore {
                 if !safe_id(id) {
                     continue;
                 }
-                let Ok((request, _)) = self.load(id) else {
-                    continue;
+                let request = if dir == "pending" {
+                    self.read_pending(id)
+                } else {
+                    self.read_sealed_request(id)
                 };
-                if now_ms < request.expires_at_ms {
-                    continue;
+                if let Ok(request) = request {
+                    ids.entry(id.to_owned()).or_insert(request.expires_at_ms);
                 }
-                if fs::remove_file(&file).is_ok() {
-                    removed += 1;
+            }
+        }
+        let mut removed = 0;
+        for (id, expires_at_ms) in ids {
+            if now_ms < expires_at_ms {
+                continue;
+            }
+            for dir in ["pending", "sealed", "consumed", "locks"] {
+                let path = self.root.join(dir);
+                for entry in fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
+                    let file = entry.path();
+                    let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
+                        continue;
+                    };
+                    if name.starts_with(&format!("{id}.")) && fs::remove_file(&file).is_ok() {
+                        removed += 1;
+                    }
                 }
             }
         }
@@ -449,6 +478,16 @@ fn private_directory(path: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))
             .map_err(|error| format!("chmod {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn sync_dir(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        fs::File::open(path)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("sync {}: {error}", path.display()))?;
     }
     Ok(())
 }
