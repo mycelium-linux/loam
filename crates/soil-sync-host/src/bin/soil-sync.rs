@@ -657,8 +657,29 @@ async fn sync_one(
     let store = store.lock().await;
     match result {
         Ok(outcome) => {
-            if let Err(error) = store.ack_outbox(book, &peer.producer_id, &pending) {
-                eprintln!("soil-sync: ack outbox {book}/{}: {error}", peer.producer_id);
+            match store.ack_outbox_receipts(
+                book,
+                &peer.producer_id,
+                &pending,
+                &outcome.acknowledged,
+            ) {
+                Ok(0) if !outcome.acknowledged.is_empty() => eprintln!(
+                    "soil-sync: no outbox row matched {} exact receipts for {book}/{}",
+                    outcome.acknowledged.len(),
+                    peer.producer_id
+                ),
+                Ok(removed) => {
+                    if removed != outcome.acknowledged.len() {
+                        eprintln!(
+                            "soil-sync: acknowledged {} exact receipts but removed {removed} outbox rows for {book}/{}",
+                            outcome.acknowledged.len(),
+                            peer.producer_id
+                        );
+                    }
+                }
+                Err(error) => {
+                    eprintln!("soil-sync: ack outbox {book}/{}: {error}", peer.producer_id)
+                }
             }
             if outcome.pulled != 0 || outcome.pushed != 0 {
                 eprintln!(
