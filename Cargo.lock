@@ -2450,7 +2450,7 @@ dependencies = [
 [[package]]
 name = "fungos-records"
 version = "0.1.0"
-source = "git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983#213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983"
+source = "git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6#1dcc17accc42f4df98656b682628f44fa8925fe6"
 dependencies = [
  "anyhow",
  "blake3",
@@ -7079,7 +7079,7 @@ dependencies = [
  "bytes",
  "clap",
  "ed25519-dalek 2.2.0",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "fungos-vfs",
  "hmac",
  "http",
@@ -7139,7 +7139,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "fungos-agents-event",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "serde_json",
  "soil-agent-host",
  "tempfile",
@@ -7294,7 +7294,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "fungos-content",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "serde",
  "serde_json",
  "tempfile",
@@ -7307,7 +7307,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "serde",
  "serde_json",
  "tempfile",
@@ -7321,7 +7321,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "serde_json",
  "tempfile",
  "tiny_http",
@@ -7478,7 +7478,7 @@ name = "soil-marbles-import"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "rusqlite",
  "serde_json",
 ]
@@ -7499,7 +7499,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "serde_json",
  "tempfile",
 ]
@@ -7680,7 +7680,7 @@ name = "soil-search-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "fungos-vfs",
  "plist",
  "serde",
@@ -7762,7 +7762,7 @@ dependencies = [
  "anyhow",
  "clap",
  "ed25519-dalek 2.2.0",
- "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983)",
+ "fungos-records 0.1.0 (git+https://github.com/mycelium-linux/records.git?rev=1dcc17accc42f4df98656b682628f44fa8925fe6)",
  "iroh",
  "mycelium-peer-protocol",
  "rusqlite",

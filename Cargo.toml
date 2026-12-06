@@ -13,7 +13,7 @@ repository = "https://github.com/mycelium-linux/soil"
 # incompatible `Store` types and two `unibus` copies, so it is declared once
 # here and only here; a bump is one edit that moves every crate together.
 [workspace.dependencies]
-fungos-records = { git = "https://github.com/mycelium-linux/records.git", rev = "213dfbde2f5ccfae8becbc544ee7fe9a5e6e6983" }
+fungos-records = { git = "https://github.com/mycelium-linux/records.git", rev = "1dcc17accc42f4df98656b682628f44fa8925fe6" }
 # The transcript event both producers write and this reader parses: one copy of
 # the schema, the field names and the ACP→station table.
 fungos-agents-event = { git = "https://github.com/mycelium-linux/records.git", rev = "1fa03a239b6191f61ecf9d5f9c5284ba9045a1cd" }
