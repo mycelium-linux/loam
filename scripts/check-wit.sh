@@ -7,6 +7,15 @@ if ! command -v wasm-tools >/dev/null 2>&1; then
     exit 1
 fi
 
+check_wit_package() {
+    local world=$1 expected=$2
+    if ! wasm-tools component wit "$world" | grep -Eq "^package ${expected}(;| \{)"; then
+        echo "check-wit: $world does not contain package $expected" >&2
+        exit 1
+    fi
+    echo "wit package ok: $expected"
+}
+
 # Each host world owns its WIT graph. Parse the worlds that use the root
 # contracts, not the root directory as one package: the root is a collection.
 for world in \
@@ -28,3 +37,14 @@ do
     wasm-tools component wit "$world" >/dev/null
     echo "wit ok: $world"
 done
+
+# Contract versions are part of the ABI. A package may not drift silently: the
+# source of truth is listed in docs/plugin-compat.md.
+check_wit_package crates/loam/wit/vfs soil:vfs@1.0.0
+check_wit_package crates/loam/wit/vfs soil:vfs-mut@0.1.0
+check_wit_package crates/loam/wit/vfs soil:vfs-cid@0.2.0
+check_wit_package crates/loam/wit/vfs soil:index@1.2.0
+check_wit_package wit/soil-records.wit soil:records@0.1.0
+check_wit_package wit/soil-inference.wit soil:inference@0.3.0
+check_wit_package crates/loam/wit/http soil:http@0.2.0
+check_wit_package crates/loam/wit/stream soil:streams@0.1.0

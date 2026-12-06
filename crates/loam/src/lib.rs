@@ -9,7 +9,7 @@
 //!
 //! Capabilities, one module per contract:
 //!
-//! * `vfs_host` serves `soil:vfs`, `soil:vfs-mut` and `soil:index` over
+//! * `vfs_host` serves `soil:vfs`, `soil:vfs-mut`, `soil:vfs-cid` and `soil:index` over
 //!   `fungos-vfs`;
 //! * `http_host` serves `soil:http`;
 //! * `records_host` serves `soil:records`;
@@ -173,6 +173,7 @@ pub const WASI_PROFILE: &[&str] = &[
     "soil:unibus",
     "soil:vfs",
     "soil:vfs-mut",
+    "soil:vfs-cid",
     "soil:records",
     "soil:index",
     #[cfg(feature = "inference")]
@@ -180,3 +181,15 @@ pub const WASI_PROFILE: &[&str] = &[
     "soil:principal",
     "soil:surface",
 ];
+
+#[cfg(all(test, feature = "wasi"))]
+mod profile_tests {
+    #[test]
+    fn the_linked_profile_names_content_lookup_once() {
+        let count = super::WASI_PROFILE
+            .iter()
+            .filter(|capability| **capability == "soil:vfs-cid")
+            .count();
+        assert_eq!(count, 1, "{:?}", super::WASI_PROFILE);
+    }
+}

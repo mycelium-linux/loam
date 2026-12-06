@@ -7,6 +7,7 @@ This directory contains the WIT contracts the native runtime provides or reserve
 ```text
 soil:vfs              read-only workspace namespace
 soil:vfs-mut          explicit mutation grant
+soil:vfs-cid          read-only lookup/read by whole-content identity
 soil:records          durable schema-tagged records
 soil:unibus           bounded host event bus
 soil:surface          surface handoff
@@ -76,7 +77,7 @@ soil:canvas, soil:scene, soil:view     -> UI is Soil
 soil:terminal*                         -> terminal Spore/plugin
 soil:media, soil:notify, soil:agents   -> first-party or third-party plugins later
 soil:appdata, soil:storage             -> vfs/records
-soil:search, soil:graph, soil:vfs-cid  -> derived over vfs/records
+soil:search, soil:graph               -> derived over vfs/records
 soil:git, soil:worktrees, soil:desktops -> host/plugin concerns
 fungos:actions, fungos:webhooks         -> Spore/plugin
 ```
