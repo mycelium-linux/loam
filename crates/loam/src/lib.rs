@@ -75,6 +75,8 @@ pub mod inference;
 pub mod install;
 pub mod instance;
 #[cfg(feature = "wasi")]
+pub mod live_activation;
+#[cfg(feature = "wasi")]
 pub mod live_image;
 #[cfg(feature = "principal")]
 pub mod local_identity;

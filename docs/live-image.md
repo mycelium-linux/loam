@@ -61,13 +61,17 @@ loamd image eval live '(patch record-count 7)' \
 loamd image eval live '(call)' --actor person@example.test --socket SOCK
 loamd image eval live '(clear)' \
   --actor person@example.test --expect 2 --socket SOCK
+loamd image eval live '(activate)' \
+  --actor person@example.test --socket SOCK
+loamd image eval live '(rollback)' \
+  --actor person@example.test --expect 3 --socket SOCK
 ```
 
-`image eval` is a closed vocabulary: `(inspect)`, `(call)`, `(clear)`, and
-`(patch record-count N)`. It is not a Soil reader, does not accept arbitrary
-source, and cannot call a capability. The actor must equal the image context's
-principal. `--expect` is the optimistic CAS generation; a stale value is
-refused before the handler changes.
+`image eval` is a closed vocabulary: `(inspect)`, `(call)`, `(clear)`,
+`(activate)`, `(rollback)`, and `(patch record-count N)`. It is not a Soil
+reader, does not accept arbitrary source, and cannot call a capability. The
+actor must equal the image context's principal. `--expect` is the optimistic
+CAS generation; a stale value is refused before the handler changes.
 
 The call deadline is 5 seconds. Patch values are bounded to 1,000,000. The same
 `Store` is reused, so the handler's state and the instance's linear memory live
@@ -109,19 +113,42 @@ arbitrary source          -> unsupported image repl command
 no records binding        -> native image imports soil:records but no records binding is configured
 ```
 
+## Durable VFS activation
+
+When the image has a `vfs_root`, `(patch ...)` and `(clear)` write durable
+records into that ordinary VFS namespace:
+
+```text
+loam/images/<spore-id>/activation.json
+loam/images/<spore-id>/patches/<patch-id>.json
+```
+
+A patch names the exact package lock digest and module SHA-256 it was made
+against. A start refuses an activation whose package or module no longer
+matches: `incompatible activation`. Starting with the same record after a
+restart sets the handler and generation from the record, so the next call sees
+the same value without replacing the module or reconnecting the consumer.
+
+`activation.json` is the desired record. `image status` reports it as
+`desired`; the applied handler is reported as `activation`. VFS sync only moves
+the files. A record authored by another principal is not executed on start:
+the local principal must run `(activate)` once. That writes a new record naming
+the same patch with the local actor, and only then does the handler apply it.
+After that, restart replay is authorized by the local record. `(rollback)`
+advances the generation and selects the patch's parent, or the built-in
+implementation when there is no parent.
+
+This is durable safe-point activation, not code replacement. It still cannot
+replace `module.wasm`, change WIT, widen a grant, or edit the signed package.
+
 ## Boundaries
 
 ```text
-This is transient evaluation state, not a durable activation.
-A restart creates a fresh Store and loses the patch.
-There is no VFS patch replay, versioned patch history, or rollback yet.
 Guest static state is not independently observable; the retained state receipt
   is the per-image host handler plus the same Store/PID/generation.
 Resource exports and async exports still follow Loam's existing linker limits.
 The source-overlay `loam edit` patch path is separate and still says
   restart_required: false because it does not replace a module.
+VFS sync is not activation: it moves records, and an explicit local
+  `(activate)` is required when the author principal differs.
 ```
-
-The next increment is durable patch storage under the personal VFS with
-versioned activation, restart replay and explicit rollback. Until that lands,
-do not describe this as durable hot activation.
