@@ -12,6 +12,8 @@ use crate::stream::{StreamHub, StreamInfo, StreamSession, duplex as stream_api};
 use crate::vfs_host::{VfsHost, VfsWriter, cid, index, vfs, vfs_mut};
 use anyhow::Result;
 use http_body_util::BodyExt;
+use wasmtime::StoreLimits;
+use wasmtime::StoreLimitsBuilder;
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{
@@ -102,6 +104,8 @@ pub struct WasiHostBuilder {
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
     /// `loam:image/handler` state for a live image store.
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
+    /// Per-invocation guest memory ceiling.
+    memory_limit: Option<usize>,
 }
 
 /// What a Spore's granted dependencies look like from the host, for `/readyz`.
@@ -316,7 +320,18 @@ impl WasiHostBuilder {
             #[cfg(feature = "inference")]
             inference: self.inference.clone(),
             image_handler: self.image_handler.clone(),
+            limits: match self.memory_limit {
+                Some(bytes) => StoreLimitsBuilder::new().memory_size(bytes).build(),
+                None => StoreLimits::default(),
+            },
         })
+    }
+
+    /// Bound guest linear memory for this invocation.
+    #[must_use]
+    pub fn memory_limit(mut self, bytes: usize) -> Self {
+        self.memory_limit = Some(bytes);
+        self
     }
 
     /// Link `soil:stream` to the host's accepted-session queue.
@@ -386,6 +401,8 @@ pub struct WasiHost {
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
     /// `loam:image/handler` state for a live image store.
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
+    /// Wasmtime store limiter; one per invocation.
+    pub(crate) limits: StoreLimits,
 }
 
 impl vfs::Host for WasiHost {

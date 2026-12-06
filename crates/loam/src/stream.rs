@@ -24,6 +24,7 @@ pub use self::soil::streams::duplex;
 
 const MAX_READ: u32 = 1024 * 1024;
 const MAX_WRITE: usize = 1024 * 1024;
+pub const MAX_PENDING_STREAMS: usize = 256;
 
 #[derive(Clone, Debug)]
 pub struct StreamInfo {
@@ -111,11 +112,15 @@ impl StreamHub {
         Self::default()
     }
 
-    pub fn attach(&self, session: StreamSession) {
-        self.queue
-            .lock()
-            .expect("stream hub poisoned")
-            .push_back(session);
+    /// Queue one accepted session. Returns false when the bounded queue is
+    /// full; the caller drops the transport session rather than growing memory.
+    pub fn attach(&self, session: StreamSession) -> bool {
+        let mut queue = self.queue.lock().expect("stream hub poisoned");
+        if queue.len() >= MAX_PENDING_STREAMS {
+            return false;
+        }
+        queue.push_back(session);
+        true
     }
 
     pub(crate) fn accept(&self, protocol: &str) -> Option<StreamSession> {
@@ -142,6 +147,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attach_refuses_past_the_bounded_queue() {
+        let hub = StreamHub::new();
+        for index in 0..MAX_PENDING_STREAMS {
+            let (inbound_tx, inbound_rx) = mpsc::channel(1);
+            let (outbound_tx, _outbound_rx) = mpsc::channel(1);
+            drop(inbound_tx);
+            assert!(hub.attach(StreamSession::new(
+                StreamInfo {
+                    protocol: format!("p{index}"),
+                    peer: None,
+                    principal: None,
+                    media_type: None,
+                },
+                inbound_rx,
+                outbound_tx,
+            )));
+        }
+        let (inbound_tx, inbound_rx) = mpsc::channel(1);
+        let (outbound_tx, _outbound_rx) = mpsc::channel(1);
+        drop(inbound_tx);
+        assert!(!hub.attach(StreamSession::new(
+            StreamInfo {
+                protocol: "overflow".into(),
+                peer: None,
+                principal: None,
+                media_type: None,
+            },
+            inbound_rx,
+            outbound_tx,
+        )));
+        assert_eq!(hub.pending(), MAX_PENDING_STREAMS);
+    }
 
     #[test]
     fn a_session_round_trips_bytes_and_queues_by_protocol() {
