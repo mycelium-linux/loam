@@ -126,6 +126,27 @@ If two packages export the same interface, the later one is refused and names
 the first package. The composition cache key includes the consumer bytes,
 provider bytes, interface identity, and Loam version.
 
+## Dependencies
+
+A Spore can pin installed providers in `[deps]`:
+
+```toml
+[deps]
+"fungos.lib" = "0.1.0"
+```
+
+The version is exact, not a range. The installer resolves each name against the
+installed provider registry by package id or manifest name, then records the
+exact package id, version, lock digest, package path, and module path in
+`InstallReport`/`InstallRecord`/`loam status`. Missing dependencies,
+incompatible installed versions, duplicate dependency packages, and dependency
+cycles are refused before composition. Provider roots are scanned in sorted
+order so duplicate claims are deterministic, and any duplicate interface is an
+error rather than a first-wins choice.
+
+The consumer still needs the interface in its own `[grants]`. A dependency pin
+does not grant the capability and does not create a second copy of the provider.
+
 ## Rollback and status
 
 `loam rollback <id>` swaps back to the previous generation and re-warms it.
