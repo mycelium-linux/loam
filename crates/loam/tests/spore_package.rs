@@ -888,3 +888,20 @@ fn soil_plugin_sidecar_is_in_the_lock_and_packed_tar() {
     let (_, verified) = verify(&bytes).expect("verified sidecar package");
     assert!(verified.file("sidecar/demo").is_some());
 }
+
+#[test]
+fn soil_source_rejects_native_launch_without_a_native_surface() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("spore.soil"),
+        r#"(spore
+             (id "fpl.demo") (name "demo") (version "0.1.0")
+             (license "MIT") (summary "demo")
+             (module (path "module.wasm"))
+             (surfaces (surface "main" (kind "web") (entry "index.html")))
+             (launch (default "main") (surfaces "web") (native "bin/demo")))"#,
+    )
+    .unwrap();
+    let error = soil::spore::load_source(root.path()).expect_err("native mismatch");
+    assert!(format!("{error}").contains("native"), "{error}");
+}

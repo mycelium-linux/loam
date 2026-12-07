@@ -1049,7 +1049,7 @@ impl Manifest {
         };
         Ok(Self {
             schema: soil.schema,
-            manifest_file: None,
+            manifest_file: Some("spore.soil".to_owned()),
             spore: SporeMeta {
                 id: soil.id,
                 name,
@@ -1381,6 +1381,28 @@ impl Manifest {
             }
         }
 
+        for surface in &self.launch.surfaces {
+            if !SURFACES.contains(&surface.as_str()) {
+                return Err(Error::Invalid(format!(
+                    "unknown launch surface {surface:?}: launch.surfaces is drawn from {SURFACES:?}"
+                )));
+            }
+        }
+        if let Some(native) = &self.launch.native {
+            if native.trim().is_empty() {
+                return Err(Error::Invalid("launch.native must not be empty".into()));
+            }
+            if !self
+                .launch
+                .surfaces
+                .iter()
+                .any(|surface| surface == "native")
+            {
+                return Err(Error::Invalid(
+                    "launch.native is set but launch.surfaces does not include \"native\"".into(),
+                ));
+            }
+        }
         if self.surfaces.is_empty() {
             // No declarations: the kind list is the whole statement of what
             // this package can be launched as, exactly as before.
@@ -1399,22 +1421,6 @@ impl Manifest {
                     "launch.default {:?} is not in launch.surfaces {:?}",
                     self.launch.default, self.launch.surfaces
                 )));
-            }
-            if let Some(native) = &self.launch.native {
-                if native.trim().is_empty() {
-                    return Err(Error::Invalid("launch.native must not be empty".into()));
-                }
-                if !self
-                    .launch
-                    .surfaces
-                    .iter()
-                    .any(|surface| surface == "native")
-                {
-                    return Err(Error::Invalid(
-                        "launch.native is set but launch.surfaces does not include \"native\""
-                            .into(),
-                    ));
-                }
             }
         } else {
             let mut seen = BTreeSet::new();

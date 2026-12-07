@@ -142,25 +142,28 @@ impl SoilManifest {
                 "homepage" => homepage = string(items.get(1)),
                 "description" => description = string(items.get(1)),
                 "module" => {
-                    module = match items.get(1) {
-                        Some(Sexp::List(inner))
-                            if string(inner.first()).as_deref() == Some("path") =>
-                        {
-                            string(inner.get(1))
+                    module =
+                        match items.get(1) {
+                            Some(Sexp::List(inner)) => {
+                                if string(inner.first()).as_deref() != Some("path") {
+                                    return Err(Error::Invalid(
+                                        "module list must be (path \"...\")".into(),
+                                    ));
+                                }
+                                Some(string(inner.get(1)).ok_or_else(|| {
+                                    Error::Invalid("module path needs a value".into())
+                                })?)
+                            }
+                            Some(other) => Some(string(Some(other)).ok_or_else(|| {
+                                Error::Invalid("module needs a path string".into())
+                            })?),
+                            None => {
+                                return Err(Error::Invalid("module needs a path".into()));
+                            }
                         }
-                        other => string(other),
-                    }
                 }
                 "launch" => launch = Some(parse_launch(items)?),
-                "plugin" => {
-                    if let Some(Sexp::List(inner)) = items.get(1)
-                        && string(inner.first()).as_deref() == Some("sidecar")
-                    {
-                        plugin = Some(Plugin {
-                            sidecar: string(inner.get(1)),
-                        });
-                    }
-                }
+                "plugin" => plugin = Some(parse_plugin(items)?),
                 "anycast" => anycast = parse_anycast(items)?,
                 "surfaces" => surfaces = parse_surfaces(items)?,
                 // (commands (command (name "say") (summary "…") (module "bin/say.wasm")) ...)
@@ -256,6 +259,27 @@ impl SoilManifest {
             commands,
         })
     }
+}
+
+fn parse_plugin(items: &[Sexp]) -> Result<Plugin> {
+    let Some(Sexp::List(inner)) = items.get(1) else {
+        return Err(Error::Invalid(
+            "plugin must be (plugin (sidecar \"...\"))".into(),
+        ));
+    };
+    if items.len() != 2 || string(inner.first()).as_deref() != Some("sidecar") {
+        return Err(Error::Invalid(
+            "plugin must contain exactly one (sidecar \"...\") form".into(),
+        ));
+    }
+    let sidecar = string(inner.get(1))
+        .ok_or_else(|| Error::Invalid("plugin sidecar needs a value".into()))?;
+    if sidecar.trim().is_empty() {
+        return Err(Error::Invalid("plugin sidecar must not be empty".into()));
+    }
+    Ok(Plugin {
+        sidecar: Some(sidecar),
+    })
 }
 
 fn parse_launch(items: &[Sexp]) -> Result<SoilLaunch> {
@@ -771,6 +795,19 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn module_and_plugin_forms_fail_closed() {
+        for source in [
+            r#"(spore (id "acme:site") (version "0.1.0") (module (path)))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (module (foo "module.wasm")))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (plugin))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (plugin (sidecar)))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (plugin (sidecar "x") (unknown "y")))"#,
+        ] {
+            assert!(SoilManifest::parse(source).is_err(), "{source}");
+        }
     }
 
     #[test]
