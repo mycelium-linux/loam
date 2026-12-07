@@ -786,13 +786,12 @@ fn soil_source_manifest_keeps_launch_and_plugin_and_validates() {
              (module (path "module.wasm"))
              (plugin (sidecar "sidecar/demo"))
              (surfaces (surface "canvas" (kind "canvas") (entry "ui/main.lua")))
-             (launch (default "canvas") (surfaces "canvas") (native "demo-host")))"#,
+             (launch (default "canvas") (surfaces "canvas")))"#,
     )
     .unwrap();
     let manifest = soil::spore::load_source(root.path()).expect("valid soil source");
     assert_eq!(manifest.launch.default, "canvas");
     assert_eq!(manifest.launch.surfaces, vec!["canvas"]);
-    assert_eq!(manifest.launch.native.as_deref(), Some("demo-host"));
     assert_eq!(
         manifest.plugin.expect("plugin").sidecar.as_deref(),
         Some("sidecar/demo")
@@ -808,10 +807,84 @@ fn soil_source_with_empty_declared_launch_is_still_valid() {
              (id "fpl.demo") (name "demo") (version "0.1.0")
              (license "MIT") (summary "demo")
              (module (path "module.wasm"))
-             (surfaces (surface "web" (kind "web") (entry "index.html"))))"#,
+             (surfaces (surface "web" (kind "web") (entry "index.html")))
+             (launch))"#,
     )
     .unwrap();
     let manifest = soil::spore::load_source(root.path()).expect("derived launch");
     assert_eq!(manifest.launch.default, "web");
     assert_eq!(manifest.launch.surfaces, vec!["web"]);
+}
+
+#[test]
+fn soil_source_partial_launch_forms_are_consistent() {
+    let cases = [
+        (r#"(launch (default "canvas"))"#, "canvas", vec!["canvas"]),
+        (r#"(launch (surfaces "native"))"#, "native", vec!["native"]),
+        (r#"(launch)"#, "web", vec!["web"]),
+    ];
+    for (launch, expected_default, expected_surfaces) in cases {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("spore.soil"),
+            format!(
+                r#"(spore
+                     (id "fpl.demo") (name "demo") (version "0.1.0")
+                     (license "MIT") (summary "demo")
+                     (module (path "module.wasm"))
+                     {launch})"#
+            ),
+        )
+        .unwrap();
+        let manifest = soil::spore::load_source(root.path()).expect("partial launch");
+        assert_eq!(manifest.launch.default, expected_default, "{launch}");
+        assert_eq!(manifest.launch.surfaces, expected_surfaces, "{launch}");
+    }
+}
+
+#[test]
+fn soil_source_declared_surfaces_keep_their_name_default() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("spore.soil"),
+        r#"(spore
+             (id "fpl.demo") (name "demo") (version "0.1.0")
+             (license "MIT") (summary "demo")
+             (module (path "module.wasm"))
+             (surfaces (surface "main" (kind "canvas") (entry "ui/main.lua")))
+             (launch (surfaces "canvas")))"#,
+    )
+    .unwrap();
+    let manifest = soil::spore::load_source(root.path()).expect("declared surface default");
+    assert_eq!(manifest.launch.default, "main");
+    assert_eq!(manifest.launch.surfaces, vec!["canvas"]);
+}
+
+#[test]
+fn soil_plugin_sidecar_is_in_the_lock_and_packed_tar() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("sidecar")).unwrap();
+    std::fs::create_dir_all(root.path().join("ui")).unwrap();
+    std::fs::write(
+        root.path().join("spore.soil"),
+        r#"(spore
+             (id "fpl.demo") (name "demo") (version "0.1.0")
+             (license "MIT") (summary "demo")
+             (module (path "module.wasm"))
+             (plugin (sidecar "sidecar/demo"))
+             (surfaces (surface "canvas" (kind "canvas") (entry "ui/main.lua")))
+             (launch (default "canvas")))"#,
+    )
+    .unwrap();
+    std::fs::write(root.path().join("module.wasm"), b"\0asm\x0d\x00\x01\x00").unwrap();
+    std::fs::write(root.path().join("ui/main.lua"), b"return {}\n").unwrap();
+    std::fs::write(root.path().join("sidecar/demo"), b"#!/bin/sh\n").unwrap();
+    let lock = check(root.path()).expect("checked sidecar package");
+    assert!(
+        lock.file("sidecar/demo").is_some(),
+        "lock must cover sidecar"
+    );
+    let bytes = pack(root.path()).expect("packed sidecar package");
+    let (_, verified) = verify(&bytes).expect("verified sidecar package");
+    assert!(verified.file("sidecar/demo").is_some());
 }

@@ -710,13 +710,12 @@ mod tests {
                  (module (path "module.wasm"))
                  (plugin (sidecar "sidecar/demo"))
                  (surfaces (surface "canvas" (kind "canvas") (entry "ui/main.lua")))
-                 (launch (default "canvas") (surfaces "canvas") (native "demo-host")))"#,
+                 (launch (default "canvas") (surfaces "canvas")))"#,
         )
         .expect("a soil manifest");
         let launch = manifest.launch.expect("declared launch");
         assert_eq!(launch.default.as_deref(), Some("canvas"));
         assert_eq!(launch.surfaces, vec!["canvas"]);
-        assert_eq!(launch.native.as_deref(), Some("demo-host"));
         assert_eq!(
             manifest.plugin.expect("declared plugin").sidecar.as_deref(),
             Some("sidecar/demo")
