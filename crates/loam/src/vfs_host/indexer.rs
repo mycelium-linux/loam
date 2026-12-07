@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::Context;
 use fungos_vfs::{FileEntry, Hydration, Vfs};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::vfs_host::soil::index::index;
 
@@ -85,6 +85,7 @@ impl SqliteIndex {
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
+             PRAGMA busy_timeout=10000;
              CREATE TABLE IF NOT EXISTS meta(
                key TEXT PRIMARY KEY,
                value TEXT NOT NULL
@@ -136,6 +137,10 @@ impl SqliteIndex {
         };
         index.load()?;
         Ok(index)
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.ready
     }
 
     fn load(&mut self) -> anyhow::Result<()> {
@@ -202,8 +207,12 @@ impl SqliteIndex {
             .optional()?)
     }
 
-    fn set_meta(&self, key: &str, value: &str) -> anyhow::Result<()> {
-        self.db.execute(
+    fn set_meta_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        key: &str,
+        value: &str,
+    ) -> anyhow::Result<()> {
+        transaction.execute(
             "INSERT INTO meta(key,value) VALUES(?1,?2)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, value],
@@ -298,7 +307,13 @@ impl SqliteIndex {
         let nodes = build_nodes(vfs, entries, directories);
         let generation = self.generation.saturating_add(1);
         let rebuilt_at_ms = now_ms();
-        let transaction = self.db.transaction()?;
+        // Acquire the write lock before any delete. A deferred transaction can
+        // read, then fail to upgrade while another host is rebuilding; SQLite
+        // does not invoke the busy handler for that upgrade in WAL. IMMEDIATE
+        // makes the bounded busy timeout apply and keeps publication atomic.
+        let transaction = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute("DELETE FROM chunks_fts", [])?;
         transaction.execute("DELETE FROM chunks", [])?;
         transaction.execute("DELETE FROM vectors", [])?;
@@ -343,6 +358,10 @@ impl SqliteIndex {
                 }
             }
         }
+        Self::set_meta_tx(&transaction, "generation", &generation.to_string())?;
+        Self::set_meta_tx(&transaction, "rebuilt_at_ms", &rebuilt_at_ms.to_string())?;
+        Self::set_meta_tx(&transaction, "ready", "1")?;
+        Self::set_meta_tx(&transaction, "source_hash", source_hash)?;
         transaction.commit()?;
         self.nodes = nodes;
         self.children = build_children(&self.nodes);
@@ -350,10 +369,6 @@ impl SqliteIndex {
         self.rebuilt_at_ms = rebuilt_at_ms;
         self.ready = true;
         self.source_hash = Some(source_hash.to_string());
-        self.set_meta("generation", &generation.to_string())?;
-        self.set_meta("rebuilt_at_ms", &rebuilt_at_ms.to_string())?;
-        self.set_meta("ready", "1")?;
-        self.set_meta("source_hash", source_hash)?;
         Ok(())
     }
 
