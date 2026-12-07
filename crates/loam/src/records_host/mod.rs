@@ -182,7 +182,7 @@ impl RecordsBookHost {
 
     fn validate_body(
         &self,
-        schema: &str,
+        _schema: &str,
         body: &[u8],
     ) -> Result<serde_json::Value, records::Error> {
         if body.is_empty() {
@@ -193,7 +193,7 @@ impl RecordsBookHost {
         if !value.is_object() {
             return Err(records::Error::Invalid);
         }
-        if self.schema == SchemaPolicy::Contact || schema == CONTACT_SCHEMA {
+        if self.schema == SchemaPolicy::Contact {
             let _: Contact =
                 serde_json::from_value(value.clone()).map_err(|_| records::Error::Invalid)?;
         }
@@ -888,6 +888,43 @@ mod tests {
         assert_eq!(applied.applied, 1);
         let page = target.scan("contact".into(), None, 10).unwrap();
         assert_eq!(page.entries.len(), 1);
+    }
+
+    #[test]
+    fn generic_open_accepts_a_contact_body_the_strict_host_would_reject() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut generic =
+            RecordsBookHost::open(dir.path(), "personal/test/contacts", "contacts").unwrap();
+        let body = serde_json::json!({
+            "display_name": "Ada Lovelace",
+            "given_name": "Ada",
+            "family_name": "Lovelace",
+            "uid": "ct-ada",
+        });
+        let entry = records::Entry {
+            key: records::Key {
+                collection: "contacts".into(),
+                id: "ada".into(),
+            },
+            schema: CONTACT_SCHEMA.into(),
+            revision: 0,
+            updated_at_ms: 0,
+            origin: String::new(),
+            deleted: false,
+            body: serde_json::to_vec(&body).unwrap(),
+        };
+        assert!(
+            <RecordsBookHost as records::Host>::upsert(&mut generic, entry.clone()).is_ok(),
+            "generic open is a JSON object check, not a vCard migration"
+        );
+
+        let mut strict =
+            RecordsBookHost::open_contacts(dir.path(), "personal/test/contacts", "contacts")
+                .unwrap();
+        assert!(
+            <RecordsBookHost as records::Host>::upsert(&mut strict, entry).is_err(),
+            "open_contacts keeps the strict vCard contract"
+        );
     }
 
     #[test]

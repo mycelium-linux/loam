@@ -11,6 +11,8 @@ fn usage() -> &'static str {
     r#"usage: loam <command>
 commands:
   run [OPTIONS] NAME [ARGS...]    run an installed wasm command
+  spore run PATH [OPTIONS] [--] [ARGS...]
+                                  run a Spore's custom run(args) export
   install PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]...
                                   verify, compose, warm, and atomically install a package
   status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
@@ -46,6 +48,16 @@ fn run() -> Result<()> {
                 std::process::exit(code);
             }
             Ok(())
+        }
+        "spore" => {
+            #[cfg(feature = "wasi")]
+            {
+                spore_cli(&args[1..])
+            }
+            #[cfg(not(feature = "wasi"))]
+            {
+                bail!("this loam was built without the wasi feature")
+            }
         }
         "surface" => {
             let mut path = None;
@@ -137,6 +149,149 @@ fn default_install_root(path: &std::path::Path) -> std::path::PathBuf {
     } else {
         commands
     }
+}
+
+#[cfg(feature = "wasi")]
+fn spore_cli(args: &[String]) -> Result<()> {
+    let Some(action) = args.first().map(String::as_str) else {
+        bail!("spore needs a command (run)");
+    };
+    if action != "run" {
+        bail!("unknown spore command {action}");
+    }
+    let path = args.get(1).context("spore run needs PATH")?;
+    let root = std::path::PathBuf::from(path);
+    if !root.is_dir() {
+        bail!(
+            "spore run takes an extracted package directory, not {}",
+            root.display()
+        );
+    }
+
+    let mut records_root = None;
+    let mut vfs_root = None;
+    let mut book = None;
+    let mut collection = None;
+    let mut origins = Vec::new();
+    let mut guest_args = Vec::new();
+    let mut index = 2;
+    while index < args.len() {
+        if args[index] == "--" {
+            guest_args.extend(args[index + 1..].iter().cloned());
+            break;
+        }
+        let value = |index: usize| {
+            args.get(index)
+                .cloned()
+                .with_context(|| format!("{} needs a value", args[index - 1]))
+        };
+        match args[index].as_str() {
+            "--records-root" => {
+                records_root = Some(std::path::PathBuf::from(value(index + 1)?));
+                index += 2;
+            }
+            "--vfs-root" => {
+                vfs_root = Some(std::path::PathBuf::from(value(index + 1)?));
+                index += 2;
+            }
+            "--book" => {
+                book = Some(value(index + 1)?);
+                index += 2;
+            }
+            "--collection" => {
+                collection = Some(value(index + 1)?);
+                index += 2;
+            }
+            "--allow-origin" => {
+                origins.push(value(index + 1)?);
+                index += 2;
+            }
+            other => bail!("unknown spore run option `{other}` (separate guest args with --)"),
+        }
+    }
+
+    let manifest = soil::spore::load_source(&root)?;
+    let module = manifest
+        .module
+        .as_ref()
+        .map(|module| module.path.clone())
+        .with_context(|| format!("{} has no [module] to run", manifest.spore.id))?;
+    let wasm =
+        std::fs::read(root.join(&module)).with_context(|| format!("read module {module}"))?;
+
+    let mut builder =
+        soil::WasiHostBuilder::new(soil::WasiHostPolicy::default()).inherit_stdio(true);
+
+    if manifest.grants.contains_key("soil:records") {
+        let records_root = records_root
+            .or_else(|| std::env::var_os("FUNGOS_RECORDS_ROOT").map(std::path::PathBuf::from))
+            .or_else(|| std::env::var_os("SOIL_RECORDS_ROOT").map(std::path::PathBuf::from))
+            .unwrap_or_else(|| {
+                std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_default()
+                    .join(".local/share/fungos/records")
+            });
+        std::fs::create_dir_all(&records_root)
+            .with_context(|| format!("create {}", records_root.display()))?;
+        let book = book
+            .or_else(|| {
+                manifest
+                    .records
+                    .as_ref()
+                    .and_then(|records| records.book.clone())
+            })
+            .unwrap_or_else(|| "fungos".to_string());
+        let collection = collection
+            .or_else(|| {
+                manifest
+                    .records
+                    .as_ref()
+                    .and_then(|records| records.collection.clone())
+            })
+            // A Spore that declares a book but no literal collection names its
+            // own namespace in its entrypoint (Contacts uses `contacts`). The
+            // declared `collections` are schema ids, not host collection names.
+            .or_else(|| manifest.records.as_ref().map(|_| book.clone()))
+            .unwrap_or_else(|| "capture".to_string());
+        builder = builder.records_book(soil::RecordsBookHost::open(
+            &records_root,
+            book,
+            collection,
+        )?);
+    }
+
+    #[cfg(feature = "vfs")]
+    if manifest.grants.contains_key("soil:vfs") || manifest.grants.contains_key("soil:vfs-mut") {
+        let vfs_root = vfs_root
+            .or_else(|| std::env::var_os("FUNGOS_VFS_ROOT").map(std::path::PathBuf::from))
+            .unwrap_or_else(|| {
+                std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_default()
+                    .join(".local/share/fungos/vfs")
+            });
+        std::fs::create_dir_all(&vfs_root)
+            .with_context(|| format!("create {}", vfs_root.display()))?;
+        builder = builder.vfs(soil::VfsHost::open(&vfs_root)?);
+    }
+
+    if manifest.grants.contains_key("soil:http") {
+        let policy = soil::http_host::HttpPolicy::new(
+            origins,
+            8 * 1024 * 1024,
+            std::time::Duration::from_secs(30),
+        )?;
+        builder = builder.with_http(soil::HttpCapability::new(
+            policy,
+            std::sync::Arc::new(soil::http_host::DirectTransport),
+        ));
+    }
+
+    let service = soil::CommandService::from_bytes_named(manifest.spore.id.clone(), &wasm, builder)
+        .with_context(|| format!("load {}", manifest.spore.id))?;
+    service.run(guest_args)?;
+    Ok(())
 }
 
 fn install_cli(args: &[String]) -> Result<()> {
