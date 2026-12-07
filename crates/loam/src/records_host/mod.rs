@@ -45,7 +45,12 @@ const CONTACT_SCHEMA: &str = "fungos.contacts/contact";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SchemaPolicy {
+    /// Accept any schema, but keep the built-in typed checks for schemas this
+    /// host knows. This is the historical default.
     Any,
+    /// Accept any schema whose body is a JSON object. The caller owns the
+    /// schema-specific shape; this is for a Spore that writes its own records.
+    Json,
     Exact(String),
     Contact,
 }
@@ -59,12 +64,30 @@ pub struct RecordsBookHost {
 
 impl RecordsBookHost {
     /// Accept any non-empty schema in this collection.
+    ///
+    /// A known typed schema still gets its built-in validator. A caller that
+    /// owns the body shape and needs only a JSON object must ask for
+    /// [`Self::open_json`] explicitly; a schema string alone is not permission
+    /// to skip the typed contract.
     pub fn open(
         root: impl AsRef<std::path::Path>,
         book: impl Into<String>,
         collection: impl Into<String>,
     ) -> anyhow::Result<Self> {
         Self::open_with_policy(root, book, collection, SchemaPolicy::Any)
+    }
+
+    /// Accept any schema whose body is a JSON object.
+    ///
+    /// This is not a typed contact host. Use [`Self::open_contacts`] when the
+    /// host is the authority for vCard shape; use this only for a Spore whose
+    /// own entrypoint defines the record body.
+    pub fn open_json(
+        root: impl AsRef<std::path::Path>,
+        book: impl Into<String>,
+        collection: impl Into<String>,
+    ) -> anyhow::Result<Self> {
+        Self::open_with_policy(root, book, collection, SchemaPolicy::Json)
     }
 
     /// Require every entry to carry this schema id.
@@ -162,7 +185,7 @@ impl RecordsBookHost {
 
     fn schema_name(&self) -> Option<&str> {
         match &self.schema {
-            SchemaPolicy::Any => None,
+            SchemaPolicy::Any | SchemaPolicy::Json => None,
             SchemaPolicy::Exact(schema) => Some(schema),
             SchemaPolicy::Contact => Some(CONTACT_SCHEMA),
         }
@@ -182,7 +205,7 @@ impl RecordsBookHost {
 
     fn validate_body(
         &self,
-        _schema: &str,
+        schema: &str,
         body: &[u8],
     ) -> Result<serde_json::Value, records::Error> {
         if body.is_empty() {
@@ -193,7 +216,9 @@ impl RecordsBookHost {
         if !value.is_object() {
             return Err(records::Error::Invalid);
         }
-        if self.schema == SchemaPolicy::Contact {
+        if self.schema == SchemaPolicy::Contact
+            || (self.schema == SchemaPolicy::Any && schema == CONTACT_SCHEMA)
+        {
             let _: Contact =
                 serde_json::from_value(value.clone()).map_err(|_| records::Error::Invalid)?;
         }
@@ -891,10 +916,8 @@ mod tests {
     }
 
     #[test]
-    fn generic_open_accepts_a_contact_body_the_strict_host_would_reject() {
+    fn contact_validation_requires_an_explicit_host_policy() {
         let dir = tempfile::tempdir().unwrap();
-        let mut generic =
-            RecordsBookHost::open(dir.path(), "personal/test/contacts", "contacts").unwrap();
         let body = serde_json::json!({
             "display_name": "Ada Lovelace",
             "given_name": "Ada",
@@ -913,9 +936,19 @@ mod tests {
             deleted: false,
             body: serde_json::to_vec(&body).unwrap(),
         };
+
+        let mut default =
+            RecordsBookHost::open(dir.path(), "personal/test/contacts", "contacts").unwrap();
         assert!(
-            <RecordsBookHost as records::Host>::upsert(&mut generic, entry.clone()).is_ok(),
-            "generic open is a JSON object check, not a vCard migration"
+            <RecordsBookHost as records::Host>::upsert(&mut default, entry.clone()).is_err(),
+            "the default generic host keeps validating known typed schemas"
+        );
+
+        let mut json =
+            RecordsBookHost::open_json(dir.path(), "personal/test/contacts", "contacts").unwrap();
+        assert!(
+            <RecordsBookHost as records::Host>::upsert(&mut json, entry.clone()).is_ok(),
+            "a Spore-owned body needs an explicit JSON-only opener"
         );
 
         let mut strict =

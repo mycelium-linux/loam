@@ -254,7 +254,7 @@ fn spore_cli(args: &[String]) -> Result<()> {
             // declared `collections` are schema ids, not host collection names.
             .or_else(|| manifest.records.as_ref().map(|_| book.clone()))
             .unwrap_or_else(|| "capture".to_string());
-        builder = builder.records_book(soil::RecordsBookHost::open(
+        builder = builder.records_book(soil::RecordsBookHost::open_json(
             &records_root,
             book,
             collection,
