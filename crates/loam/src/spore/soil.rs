@@ -125,6 +125,15 @@ impl SoilManifest {
             }
             match key.as_str() {
                 "schema" => schema = Some(number(items.get(1), "schema")?),
+                "kind" => {
+                    let kind = string(items.get(1))
+                        .ok_or_else(|| Error::Invalid("spore kind needs a value".into()))?;
+                    if kind != "spore" {
+                        return Err(Error::Invalid(format!(
+                            "spore.soil kind {kind:?} is not \"spore\""
+                        )));
+                    }
+                }
                 "id" => id = string(items.get(1)),
                 "name" => name = string(items.get(1)),
                 "version" => version = string(items.get(1)),
@@ -745,6 +754,22 @@ mod tests {
         assert_eq!(
             manifest.plugin.expect("declared plugin").sidecar.as_deref(),
             Some("sidecar/demo")
+        );
+    }
+
+    #[test]
+    fn accepts_the_legacy_spore_kind_marker() {
+        let manifest = SoilManifest::parse(
+            r#"(spore (schema 1) (kind "spore") (id "fpl.studio") (version "0.1.0")
+                 (license "MIT") (summary "studio"))"#,
+        )
+        .expect("the existing source marker is accepted");
+        assert_eq!(manifest.id, "fpl.studio");
+        assert!(
+            SoilManifest::parse(
+                r#"(spore (kind "not-a-spore") (id "fpl.studio") (version "0.1.0"))"#
+            )
+            .is_err()
         );
     }
 
