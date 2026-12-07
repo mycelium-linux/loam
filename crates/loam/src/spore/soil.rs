@@ -251,19 +251,45 @@ impl SoilManifest {
 
 fn parse_launch(items: &[Sexp]) -> Result<SoilLaunch> {
     let mut launch = SoilLaunch::default();
+    let mut seen = std::collections::BTreeSet::new();
     for field in items.iter().skip(1) {
         let Sexp::List(pair) = field else {
-            continue;
+            return Err(Error::Invalid(
+                "launch fields must be (key value) forms".into(),
+            ));
         };
         let Some(Sexp::Atom(key)) = pair.first() else {
-            continue;
+            return Err(Error::Invalid("launch field has no key".into()));
+        };
+        if !seen.insert(key.clone()) {
+            return Err(Error::Invalid(format!(
+                "launch field {key:?} is declared twice"
+            )));
+        }
+        let value = |name: &str| {
+            string(pair.get(1))
+                .ok_or_else(|| Error::Invalid(format!("launch {name} needs a value")))
         };
         match key.as_str() {
-            "default" => launch.default = string(pair.get(1)),
-            "surfaces" => launch.surfaces = strings(pair.get(1)),
-            "canvas-module" | "canvas_module" => launch.canvas_module = string(pair.get(1)),
-            "native" => launch.native = string(pair.get(1)),
-            _ => {}
+            "default" => launch.default = Some(value("default")?),
+            "surfaces" => {
+                let surfaces = strings(pair.get(1));
+                if surfaces.is_empty() {
+                    return Err(Error::Invalid(
+                        "launch surfaces needs at least one value".into(),
+                    ));
+                }
+                launch.surfaces = surfaces;
+            }
+            "canvas-module" | "canvas_module" => {
+                launch.canvas_module = Some(value("canvas-module")?);
+            }
+            "native" => launch.native = Some(value("native")?),
+            other => {
+                return Err(Error::Invalid(format!(
+                    "launch has unknown field {other:?}"
+                )));
+            }
         }
     }
     Ok(launch)
@@ -720,6 +746,18 @@ mod tests {
             manifest.plugin.expect("declared plugin").sidecar.as_deref(),
             Some("sidecar/demo")
         );
+    }
+
+    #[test]
+    fn launch_rejects_unknown_duplicate_or_valueless_fields() {
+        for source in [
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (defualt "canvas")))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (default "canvas") (default "web")))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (default)))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (surfaces)))"#,
+        ] {
+            assert!(SoilManifest::parse(source).is_err(), "{source}");
+        }
     }
 
     #[test]

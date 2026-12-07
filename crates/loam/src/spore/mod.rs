@@ -2822,7 +2822,7 @@ fn tarball(root: &Path, manifest: &Manifest, lock: &Lock) -> Result<Vec<u8>> {
         return Err(Error::Lock("lock does not match the manifest".into()));
     }
 
-    let mut files = collect(root)?;
+    let mut files = collect_package(root, manifest)?;
     files.push((LOCK_NAME.to_owned(), lock.render().into_bytes()));
 
     let total: u64 = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
@@ -2971,23 +2971,34 @@ pub fn read_package(bytes: &[u8]) -> Result<(Manifest, Lock, BTreeMap<String, Ve
         )));
     }
 
-    let manifest = if let Some(source) = files.get("spore.toml") {
-        Manifest::parse(
-            std::str::from_utf8(source)
-                .map_err(|_| Error::Invalid("spore.toml is not UTF-8".into()))?,
-        )?
-    } else if let Some(source) = files.get("spore.soil") {
+    let manifest = if let Some(source) = files.get("spore.soil") {
         let source = std::str::from_utf8(source)
             .map_err(|_| Error::Invalid("spore.soil is not UTF-8".into()))?;
         let mut manifest = Manifest::from_soil(SoilManifest::parse(source)?)?;
         manifest.validate()?;
         manifest.manifest_file = Some("spore.soil".to_owned());
         manifest
+    } else if let Some(source) = files.get("spore.toml") {
+        let source = std::str::from_utf8(source)
+            .map_err(|_| Error::Invalid("spore.toml is not UTF-8".into()))?;
+        let mut manifest = Manifest::parse(source)?;
+        manifest.manifest_file = Some("spore.toml".to_owned());
+        manifest
     } else {
         return Err(Error::Invalid(
             "package has neither spore.toml nor spore.soil".into(),
         ));
     };
+    for path in manifest.package_paths() {
+        let name = path
+            .to_str()
+            .ok_or_else(|| Error::UnsafePath(path.display().to_string()))?;
+        if name != LOCK_NAME && !files.contains_key(name) {
+            return Err(Error::Invalid(format!(
+                "declared package file {name:?} is missing from the archive"
+            )));
+        }
+    }
     if manifest.spore.id != lock.id || manifest.spore.version != lock.version {
         return Err(Error::Lock(
             "manifest identity does not match the lock".into(),
