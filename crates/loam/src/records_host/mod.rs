@@ -45,7 +45,12 @@ const CONTACT_SCHEMA: &str = "fungos.contacts/contact";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SchemaPolicy {
+    /// Accept any schema, but keep the built-in typed checks for schemas this
+    /// host knows. This is the historical default.
     Any,
+    /// Accept any schema whose body is a JSON object. The caller owns the
+    /// schema-specific shape; this is for a Spore that writes its own records.
+    Json,
     Exact(String),
     Contact,
 }
@@ -59,12 +64,30 @@ pub struct RecordsBookHost {
 
 impl RecordsBookHost {
     /// Accept any non-empty schema in this collection.
+    ///
+    /// A known typed schema still gets its built-in validator. A caller that
+    /// owns the body shape and needs only a JSON object must ask for
+    /// [`Self::open_json`] explicitly; a schema string alone is not permission
+    /// to skip the typed contract.
     pub fn open(
         root: impl AsRef<std::path::Path>,
         book: impl Into<String>,
         collection: impl Into<String>,
     ) -> anyhow::Result<Self> {
         Self::open_with_policy(root, book, collection, SchemaPolicy::Any)
+    }
+
+    /// Accept any schema whose body is a JSON object.
+    ///
+    /// This is not a typed contact host. Use [`Self::open_contacts`] when the
+    /// host is the authority for vCard shape; use this only for a Spore whose
+    /// own entrypoint defines the record body.
+    pub fn open_json(
+        root: impl AsRef<std::path::Path>,
+        book: impl Into<String>,
+        collection: impl Into<String>,
+    ) -> anyhow::Result<Self> {
+        Self::open_with_policy(root, book, collection, SchemaPolicy::Json)
     }
 
     /// Require every entry to carry this schema id.
@@ -162,7 +185,7 @@ impl RecordsBookHost {
 
     fn schema_name(&self) -> Option<&str> {
         match &self.schema {
-            SchemaPolicy::Any => None,
+            SchemaPolicy::Any | SchemaPolicy::Json => None,
             SchemaPolicy::Exact(schema) => Some(schema),
             SchemaPolicy::Contact => Some(CONTACT_SCHEMA),
         }
@@ -193,7 +216,9 @@ impl RecordsBookHost {
         if !value.is_object() {
             return Err(records::Error::Invalid);
         }
-        if self.schema == SchemaPolicy::Contact || schema == CONTACT_SCHEMA {
+        if self.schema == SchemaPolicy::Contact
+            || (self.schema == SchemaPolicy::Any && schema == CONTACT_SCHEMA)
+        {
             let _: Contact =
                 serde_json::from_value(value.clone()).map_err(|_| records::Error::Invalid)?;
         }
@@ -888,6 +913,51 @@ mod tests {
         assert_eq!(applied.applied, 1);
         let page = target.scan("contact".into(), None, 10).unwrap();
         assert_eq!(page.entries.len(), 1);
+    }
+
+    #[test]
+    fn contact_validation_requires_an_explicit_host_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = serde_json::json!({
+            "display_name": "Ada Lovelace",
+            "given_name": "Ada",
+            "family_name": "Lovelace",
+            "uid": "ct-ada",
+        });
+        let entry = records::Entry {
+            key: records::Key {
+                collection: "contacts".into(),
+                id: "ada".into(),
+            },
+            schema: CONTACT_SCHEMA.into(),
+            revision: 0,
+            updated_at_ms: 0,
+            origin: String::new(),
+            deleted: false,
+            body: serde_json::to_vec(&body).unwrap(),
+        };
+
+        let mut default =
+            RecordsBookHost::open(dir.path(), "personal/test/contacts", "contacts").unwrap();
+        assert!(
+            <RecordsBookHost as records::Host>::upsert(&mut default, entry.clone()).is_err(),
+            "the default generic host keeps validating known typed schemas"
+        );
+
+        let mut json =
+            RecordsBookHost::open_json(dir.path(), "personal/test/contacts", "contacts").unwrap();
+        assert!(
+            <RecordsBookHost as records::Host>::upsert(&mut json, entry.clone()).is_ok(),
+            "a Spore-owned body needs an explicit JSON-only opener"
+        );
+
+        let mut strict =
+            RecordsBookHost::open_contacts(dir.path(), "personal/test/contacts", "contacts")
+                .unwrap();
+        assert!(
+            <RecordsBookHost as records::Host>::upsert(&mut strict, entry).is_err(),
+            "open_contacts keeps the strict vCard contract"
+        );
     }
 
     #[test]
