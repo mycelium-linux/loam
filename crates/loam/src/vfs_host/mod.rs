@@ -159,7 +159,13 @@ impl VfsHost {
         let root = root.as_ref();
         let mut vfs = Vfs::open_with(root, role, store).context("open fungos-vfs")?;
         let mut index = SqliteIndex::open(index_path).context("open soil index")?;
-        index.refresh(&mut vfs).context("refresh soil index")?;
+        // A ready index is a complete persisted generation. Opening a host must
+        // not rebuild it while another worker owns the write lock: the derived
+        // index is a cache, and startup does not imply a search request. A
+        // first build still fails closed if it cannot acquire the writer.
+        if !index.is_ready() {
+            index.refresh(&mut vfs).context("build soil index")?;
+        }
         let staging = root.join(".fungos/staging");
         std::fs::create_dir_all(&staging).context("create VFS staging")?;
         Ok(Self {
@@ -915,7 +921,11 @@ mod tests {
     use self::soil::index::index::Host as _;
     use self::soil::vfs::vfs::Host as _;
     use super::*;
-    use std::path::Path;
+    use std::{
+        path::Path,
+        sync::{Arc, Barrier},
+        time::Instant,
+    };
 
     fn seed(root: &Path) {
         let mut vfs = Vfs::open(root).unwrap();
@@ -1288,6 +1298,109 @@ mod tests {
             })
             .unwrap();
         assert_eq!(page.hits[0].path, "notes/new.txt");
+    }
+
+    #[test]
+    fn a_ready_index_opens_while_another_process_holds_the_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path());
+        let index_path = dir.path().join("busy.sqlite3");
+        {
+            let mut host = VfsHost::open_with_index(dir.path(), &index_path).unwrap();
+            assert!(host.state().unwrap().ready);
+        }
+
+        let writer = rusqlite::Connection::open(&index_path).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let mut host = VfsHost::open_with_index(dir.path(), &index_path)
+            .expect("a ready index must load without rebuilding under a writer");
+        assert!(host.state().unwrap().ready);
+        assert!(host.state().unwrap().generation > 0);
+        writer.execute_batch("ROLLBACK").unwrap();
+    }
+
+    #[test]
+    fn two_four_and_eight_concurrent_hosts_reuse_one_complete_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path());
+        {
+            let mut host = VfsHost::open(dir.path()).unwrap();
+            assert_eq!(host.state().unwrap().generation, 1);
+        }
+
+        for count in [2, 4, 8] {
+            let barrier = Arc::new(Barrier::new(count));
+            let start = Instant::now();
+            let handles: Vec<_> = (0..count)
+                .map(|_| {
+                    let root = dir.path().to_path_buf();
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let mut host = VfsHost::open(&root).expect("host startup");
+                        host.state().unwrap()
+                    })
+                })
+                .collect();
+            let states: Vec<_> = handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect();
+            let elapsed = start.elapsed();
+            assert!(states.iter().all(|state| state.ready));
+            assert!(
+                states.iter().all(|state| state.generation == 1),
+                "{count}: {states:?}"
+            );
+            eprintln!("{count} host startups reused generation 1 in {elapsed:?}");
+        }
+    }
+
+    #[test]
+    fn concurrent_writes_and_search_keep_every_file() {
+        let dir = tempfile::tempdir().unwrap();
+        seed(dir.path());
+        let barrier = Arc::new(Barrier::new(4));
+        let start = Instant::now();
+        let handles: Vec<_> = (0..4)
+            .map(|index| {
+                let root = dir.path().to_path_buf();
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let host = VfsHost::open(&root).expect("host startup");
+                    barrier.wait();
+                    let path = format!("concurrent/{index}.txt");
+                    let mut writer = host
+                        .begin_writer(path.clone(), "text/plain".into(), None, None, None)
+                        .expect("writer");
+                    writer
+                        .write(format!("needle {index}").as_bytes())
+                        .expect("write");
+                    writer.finish().expect("finish");
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let elapsed = start.elapsed();
+
+        let mut host = VfsHost::open(dir.path()).unwrap();
+        let page = host.ls("concurrent".into(), 0, 10).unwrap();
+        assert_eq!(page.entries.len(), 4, "{:?}", page.entries);
+        let hits = host
+            .search(index::Query {
+                text: "needle".into(),
+                mode: Some(index::Mode::FullText),
+                parent: Some("concurrent".into()),
+                media_type_prefix: None,
+                offset: 0,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(hits.hits.len(), 4, "{:?}", hits.hits);
+        eprintln!("four concurrent writes and search completed in {elapsed:?}");
     }
 
     struct FakeEmbeddings;
