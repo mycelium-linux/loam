@@ -22,6 +22,7 @@
 //! database of our own — the forge we already run stays the authority.
 
 pub mod capability;
+pub mod lifecycle;
 pub mod local;
 pub mod project;
 pub mod serve;
