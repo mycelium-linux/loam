@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod policy;
+
 /// A width/height pair in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Size {
@@ -317,6 +319,7 @@ pub enum LayoutError {
     InvalidStyle(String),
     InvalidAvailableSize,
     Taffy(String),
+    Policy(String),
 }
 
 impl std::fmt::Display for LayoutError {
@@ -331,6 +334,7 @@ impl std::fmt::Display for LayoutError {
                 write!(f, "available layout size must be finite and non-negative")
             }
             Self::Taffy(error) => write!(f, "taffy layout failed: {error}"),
+            Self::Policy(error) => write!(f, "layout policy: {error}"),
         }
     }
 }

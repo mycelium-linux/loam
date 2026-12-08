@@ -150,3 +150,60 @@ fn canvas_tile_grid_matches_the_rust_fixture() {
         );
     }
 }
+
+#[test]
+fn soil_policy_browser_primary_matches_canvas_rectangles() {
+    use soil_layout::policy::{
+        PolicyRegion, PolicyRole, PolicySurface, browser_primary as soil_browser_primary,
+    };
+
+    // The direct policy function, not just the equivalent Taffy tree, must
+    // reproduce canvas-core's `browser_is_primary_and_tools_share_a_stack`.
+    let plan = soil_browser_primary(
+        Rect {
+            x: 0.0,
+            y: 24.0,
+            width: 1_200.0,
+            height: 800.0,
+        },
+        &[
+            PolicySurface::new("terminal", PolicyRole::Tool),
+            PolicySurface::new("browser", PolicyRole::Browser),
+            PolicySurface::new("agent", PolicyRole::Tool),
+        ],
+    )
+    .unwrap();
+    assert_eq!(plan[1].region, PolicyRegion::Primary);
+    assert_eq!(
+        plan[1].frame,
+        Rect {
+            x: 0.0,
+            y: 24.0,
+            width: 800.0,
+            height: 800.0
+        }
+    );
+    assert_eq!(plan[0].region, PolicyRegion::Stack);
+    assert_eq!(plan[0].frame, plan[2].frame);
+    assert_eq!(
+        plan[0].frame,
+        Rect {
+            x: 800.0,
+            y: 24.0,
+            width: 400.0,
+            height: 800.0
+        }
+    );
+
+    // canvas-core `one_surface_uses_the_whole_area`, including negative origin.
+    let area = Rect {
+        x: -1_440.0,
+        y: 25.0,
+        width: 1_440.0,
+        height: 875.0,
+    };
+    let plan =
+        soil_browser_primary(area, &[PolicySurface::new("terminal", PolicyRole::Tool)]).unwrap();
+    assert_eq!(plan[0].frame, area);
+    assert_eq!(plan[0].region, PolicyRegion::Primary);
+}
