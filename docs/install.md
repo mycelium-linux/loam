@@ -98,3 +98,6 @@ man loamd
 
 `loam doctor` reports the runtime version and the capabilities linked into this
 build.
+
+See [package-providers.md](package-providers.md) and the proposed
+[soil-packages WIT](soil-packages-proposal.md).
