@@ -35,6 +35,31 @@ pub fn is_protected_ref(name: &str) -> bool {
     PROTECTED_EXACT.contains(&name) || PROTECTED_NAMESPACES.iter().any(|ns| name.starts_with(ns))
 }
 
+/// A canonical target is an exact main/master branch, local or remote-tracking.
+/// This is deliberately not a general ref validator: the policy must not treat
+/// an arbitrary feature/release ref as the merge destination.
+pub fn is_canonical_target_ref(name: &str) -> bool {
+    if name.is_empty()
+        || name.contains('*')
+        || name.contains("..")
+        || name.contains('\\')
+        || name.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    if name == "refs/heads/main" || name == "refs/heads/master" {
+        return true;
+    }
+    let Some(rest) = name.strip_prefix("refs/remotes/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let remote = parts.next().unwrap_or("");
+    let branch = parts.next().unwrap_or("");
+    let extra = parts.next();
+    !remote.is_empty() && extra.is_none() && matches!(branch, "main" | "master")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeStrategy {
     Merge,
@@ -83,6 +108,9 @@ pub struct RetentionEvidence {
     pub recovered_head: String,
 }
 
+/// Supplied by the host adapter from actual git, lease, VFS and ACL evidence.
+/// The pure policy checks consistency; it does not perform I/O or prove the
+/// host's booleans. A `RetirementPlan` is not a deletion receipt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostEvidence {
     pub node_id: String,
@@ -210,6 +238,11 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
     push(&mut errors, non_empty(&req.host.repo_remote), "host repo_remote is required");
     push(&mut errors, non_empty(&req.host.worktree), "host worktree is required");
     push(&mut errors, non_empty(&req.host.canonical_remote_ref), "host canonical remote ref is required");
+    push(
+        &mut errors,
+        is_canonical_target_ref(&req.host.canonical_remote_ref),
+        "host canonical remote ref must be exact refs/heads/main|master or refs/remotes/<remote>/main|master",
+    );
     push(&mut errors, non_empty(&req.host.canonical_commit), "host canonical commit is required");
     push(&mut errors, non_empty(&req.host.merge_receipt_id), "host merge receipt id is required");
     push(&mut errors, req.host.repo_remote == req.repo.remote, "host repo_remote must join repo.remote");
@@ -588,6 +621,25 @@ mod tests {
         assert!(plan_retirement(&req).is_err());
         let mut req = request(MergeStrategy::Merge);
         req.host.dependent_refs = vec!["refs/heads/dependent".into()];
+        assert!(plan_retirement(&req).is_err());
+    }
+
+    #[test]
+    fn canonical_target_ref_is_exact_main_or_master() {
+        for bad in [
+            "refs/heads/feature/x",
+            "refs/heads/main/../evil",
+            "refs/heads/main*",
+            "refs/remotes/origin/feature",
+            "refs/remotes/origin/main/extra",
+        ] {
+            assert!(!is_canonical_target_ref(bad), "{bad}");
+        }
+        assert!(is_canonical_target_ref("refs/heads/main"));
+        assert!(is_canonical_target_ref("refs/heads/master"));
+        assert!(is_canonical_target_ref("refs/remotes/origin/main"));
+        let mut req = request(MergeStrategy::Merge);
+        req.host.canonical_remote_ref = "refs/heads/feature/x".into();
         assert!(plan_retirement(&req).is_err());
     }
 
