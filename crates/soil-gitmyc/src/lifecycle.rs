@@ -84,6 +84,29 @@ pub struct RetentionEvidence {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostEvidence {
+    pub node_id: String,
+    pub repo_remote: String,
+    pub worktree: String,
+    pub ref_name: String,
+    pub base: String,
+    pub head: String,
+    pub task_id: String,
+    pub project: String,
+    pub owner: String,
+    pub active_lease: bool,
+    pub dirty: bool,
+    pub untracked: bool,
+    pub dependent_refs: Vec<String>,
+    pub owner_approved: bool,
+    pub canonical_remote_ref: String,
+    pub canonical_commit: String,
+    pub merge_receipt_id: String,
+    pub merge_verified: bool,
+    pub retention_verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetirementRequest {
     pub repo: RepoIdentity,
     pub task_id: String,
@@ -104,6 +127,7 @@ pub struct RetirementRequest {
     pub dirty: bool,
     pub worktree_clean: bool,
     pub dependent_refs: Vec<String>,
+    pub host: HostEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +155,7 @@ pub struct RetirementReceipt {
     pub rebase_proof: bool,
     pub no_remote_delete: bool,
     pub no_force: bool,
+    pub host: HostEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,6 +193,8 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
     push(&mut errors, non_empty(&req.base), "base is required");
     push(&mut errors, non_empty(&req.head), "head is required");
     push(&mut errors, !req.commits.is_empty(), "ordered original commits are required");
+    push(&mut errors, req.commits == req.merge.original_commits, "commits must equal merge.original_commits");
+    push(&mut errors, req.commits.last() == Some(&req.head), "head must be the last ordered original commit");
     push(&mut errors, non_empty(&req.pr_url), "PR URL is required");
     push(&mut errors, non_empty(&req.pr_id), "PR id is required");
     push(&mut errors, non_empty(&req.review_sha), "review SHA is required");
@@ -179,6 +206,29 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
     push(&mut errors, req.worktree_clean, "worktree must be clean before dehydration");
     push(&mut errors, req.dependent_refs.is_empty(), "dependent refs block retirement");
 
+    push(&mut errors, non_empty(&req.host.node_id), "host node_id is required");
+    push(&mut errors, non_empty(&req.host.repo_remote), "host repo_remote is required");
+    push(&mut errors, non_empty(&req.host.worktree), "host worktree is required");
+    push(&mut errors, non_empty(&req.host.canonical_remote_ref), "host canonical remote ref is required");
+    push(&mut errors, non_empty(&req.host.canonical_commit), "host canonical commit is required");
+    push(&mut errors, non_empty(&req.host.merge_receipt_id), "host merge receipt id is required");
+    push(&mut errors, req.host.repo_remote == req.repo.remote, "host repo_remote must join repo.remote");
+    push(&mut errors, req.host.ref_name == req.ref_name, "host ref_name must join request ref");
+    push(&mut errors, req.host.base == req.base, "host base must join request base");
+    push(&mut errors, req.host.head == req.head, "host head must join request head");
+    push(&mut errors, req.host.task_id == req.task_id, "host task_id must join request task");
+    push(&mut errors, req.host.project == req.project, "host project must join request project");
+    push(&mut errors, req.host.owner == req.owner, "host owner must join request owner");
+    push(&mut errors, req.host.active_lease == req.active_lease, "host active_lease must join request");
+    push(&mut errors, req.host.dirty == req.dirty, "host dirty must join request");
+    push(&mut errors, !req.host.untracked, "host untracked worktree blocks retirement");
+    push(&mut errors, req.host.dependent_refs == req.dependent_refs, "host dependent_refs must join request");
+    push(&mut errors, req.host.owner_approved, "owner approval is required");
+    push(&mut errors, req.host.merge_verified, "host merge verification is required");
+    push(&mut errors, req.host.retention_verified, "host retention verification is required");
+    push(&mut errors, req.host.canonical_commit == req.merge.target_commit, "host canonical commit must join merge target");
+    push(&mut errors, req.merge.canonical_commits.contains(&req.host.canonical_commit), "host canonical commit must be in canonical commits");
+
     push(&mut errors, non_empty(&req.retention.policy), "retention policy is required");
     push(&mut errors, non_empty(&req.retention.bundle_cid), "retention bundle CID is required");
     let replicas: BTreeSet<&String> = req.retention.replicas.iter().collect();
@@ -188,6 +238,10 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
         req.retention.recovered_head == req.head,
         "retention recovery head must match original head",
     );
+
+    push(&mut errors, !req.merge.canonical_commits.is_empty(), "canonical commits are required");
+    push(&mut errors, req.merge.canonical_commits.contains(&req.merge.target_commit), "target must be in canonical commits");
+    push(&mut errors, !req.merge.original_commits.is_empty(), "non-empty original commit range is required");
 
     let mut ancestry_proof = false;
     let mut squash_proof = false;
@@ -226,7 +280,9 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
                 result: req.merge.target_commit.clone(),
                 method: "combined-diff".to_string(),
             };
-            push(&mut errors, req.merge.mappings == vec![expected], "squash requires one range mapping");
+            push(&mut errors, !req.merge.original_commits.is_empty(), "squash original range must be non-empty");
+            push(&mut errors, expected.originals == req.commits, "squash mapping must cover the bound commits");
+            push(&mut errors, req.merge.mappings == vec![expected], "squash requires one full-range mapping");
             squash_proof = req.merge.content_equal;
         }
         MergeStrategy::Rebase => {
@@ -236,19 +292,23 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
                 req.merge.mappings.len() == req.merge.original_commits.len(),
                 "rebase requires one mapping per original commit",
             );
-            let mut seen = BTreeSet::new();
-            for mapping in &req.merge.mappings {
+            push(&mut errors, !req.merge.original_commits.is_empty(), "rebase original range must be non-empty");
+            for (index, mapping) in req.merge.mappings.iter().enumerate() {
                 push(&mut errors, mapping.method == "patch-id", "rebase mappings must use patch-id");
                 push(&mut errors, mapping.originals.len() == 1, "rebase mapping must be per-commit");
+                push(
+                    &mut errors,
+                    mapping.originals.first() == req.merge.original_commits.get(index),
+                    "rebase mapping must cover the bound commits in order",
+                );
                 push(&mut errors, non_empty(&mapping.result), "rebase mapping result is required");
-                if let Some(original) = mapping.originals.first() {
-                    seen.insert(original.clone());
-                }
+                push(
+                    &mut errors,
+                    req.merge.canonical_commits.contains(&mapping.result),
+                    "rebase mapping result must be in canonical commits",
+                );
             }
-            for original in &req.merge.original_commits {
-                push(&mut errors, seen.contains(original), "rebase mapping missing an original commit");
-            }
-            rebase_proof = errors.is_empty();
+            rebase_proof = true;
         }
     }
 
@@ -280,6 +340,7 @@ pub fn plan_retirement(req: &RetirementRequest) -> Result<RetirementPlan, Vec<St
         rebase_proof,
         no_remote_delete: true,
         no_force: true,
+        host: req.host.clone(),
     };
 
     Ok(RetirementPlan {
@@ -307,7 +368,7 @@ mod tests {
             policy: "vfs+independent-replica".into(),
             bundle_cid: "blake3:source".into(),
             replicas: vec!["replica-a".into(), "replica-b".into()],
-            recovered_head: "head".into(),
+            recovered_head: "c2".into(),
         }
     }
 
@@ -336,6 +397,10 @@ mod tests {
                 ],
             ),
         };
+        let canonical = match strategy {
+            MergeStrategy::Rebase => vec!["target".to_string(), "r1".to_string(), "r2".to_string()],
+            _ => vec!["target".to_string()],
+        };
         RetirementRequest {
             repo: repo(),
             task_id: "task-1".into(),
@@ -344,7 +409,7 @@ mod tests {
             authorized: true,
             ref_name: "refs/heads/feature/x".into(),
             base: "base".into(),
-            head: "head".into(),
+            head: "c2".into(),
             commits: originals.clone(),
             pr_url: "https://example.invalid/pr/1".into(),
             pr_id: "1".into(),
@@ -353,7 +418,7 @@ mod tests {
             merge: MergeEvidence {
                 strategy,
                 target_commit: "target".into(),
-                canonical_commits: vec!["target".into()],
+                canonical_commits: canonical,
                 original_commits: originals,
                 ancestry_proof: ancestry,
                 content_equal: content,
@@ -364,6 +429,27 @@ mod tests {
             dirty: false,
             worktree_clean: true,
             dependent_refs: vec![],
+            host: HostEvidence {
+                node_id: "node-1".into(),
+                repo_remote: "git@example.invalid:org/repo.git".into(),
+                worktree: "/work/feature".into(),
+                ref_name: "refs/heads/feature/x".into(),
+                base: "base".into(),
+                head: "c2".into(),
+                task_id: "task-1".into(),
+                project: "mycelium".into(),
+                owner: "ajmwagar".into(),
+                active_lease: false,
+                dirty: false,
+                untracked: false,
+                dependent_refs: vec![],
+                owner_approved: true,
+                canonical_remote_ref: "refs/heads/main".into(),
+                canonical_commit: "target".into(),
+                merge_receipt_id: "pr-1".into(),
+                merge_verified: true,
+                retention_verified: true,
+            },
         }
     }
 
@@ -444,4 +530,65 @@ mod tests {
         req.retention.recovered_head = "other".into();
         assert!(plan_retirement(&req).is_err());
     }
+    #[test]
+    fn commits_must_bind_to_original_commits_and_head() {
+        let mut req = request(MergeStrategy::Merge);
+        req.commits = vec!["c1".into()];
+        assert!(plan_retirement(&req).is_err());
+        let mut req = request(MergeStrategy::Merge);
+        req.head = "other".into();
+        assert!(plan_retirement(&req).is_err());
+    }
+
+    #[test]
+    fn empty_squash_and_rebase_ranges_are_rejected() {
+        let mut req = request(MergeStrategy::Squash);
+        req.commits.clear();
+        req.merge.original_commits.clear();
+        req.merge.mappings.clear();
+        assert!(plan_retirement(&req).is_err());
+
+        let mut req = request(MergeStrategy::Rebase);
+        req.commits.clear();
+        req.merge.original_commits.clear();
+        req.merge.mappings.clear();
+        assert!(plan_retirement(&req).is_err());
+    }
+
+    #[test]
+    fn canonical_merge_result_must_join() {
+        let mut req = request(MergeStrategy::Merge);
+        req.merge.canonical_commits = vec!["different".into()];
+        assert!(plan_retirement(&req).is_err());
+        let mut req = request(MergeStrategy::Rebase);
+        req.merge.mappings[0].result = "not-canonical".into();
+        assert!(plan_retirement(&req).is_err());
+    }
+
+    #[test]
+    fn host_identity_and_approval_must_join() {
+        let mut req = request(MergeStrategy::Merge);
+        req.host.repo_remote = "git@elsewhere/repo.git".into();
+        assert!(plan_retirement(&req).is_err());
+        let mut req = request(MergeStrategy::Merge);
+        req.host.owner_approved = false;
+        assert!(plan_retirement(&req).is_err());
+        let mut req = request(MergeStrategy::Merge);
+        req.host.merge_verified = false;
+        assert!(plan_retirement(&req).is_err());
+        let mut req = request(MergeStrategy::Merge);
+        req.host.canonical_commit = "other".into();
+        assert!(plan_retirement(&req).is_err());
+    }
+
+    #[test]
+    fn host_untracked_or_dependent_state_blocks() {
+        let mut req = request(MergeStrategy::Merge);
+        req.host.untracked = true;
+        assert!(plan_retirement(&req).is_err());
+        let mut req = request(MergeStrategy::Merge);
+        req.host.dependent_refs = vec!["refs/heads/dependent".into()];
+        assert!(plan_retirement(&req).is_err());
+    }
+
 }
