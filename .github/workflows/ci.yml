@@ -77,4 +77,4 @@ jobs:
       # fail in every checkout today. That is a bug to fix, not a hole to widen
       # the gate around.
       - name: Test
-        run: cargo test -p soil-agent-host -p soil-agentsd -p soil-abi -p soil-sdk-lua --locked
+        run: cargo test -p soil-agent-host -p soil-agentsd -p soil-abi -p soil-sdk-lua -p soil-gitmyc --locked
