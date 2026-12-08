@@ -1,5 +1,11 @@
 # gitmyc lifecycle
 
+> **Reference fixture only.** This Python tool is not production
+> orchestration and is not a JSON authority. Production policy belongs in the
+> canonical Soil `soil-gitmyc`/`gitmycd` host primitives, reusing existing
+> project/Marbles/VFS/ACL records. This tree is a behavioral fixture for the
+> review/CI gates below.
+
 Safe, project-managed retirement of **merged** feature refs while keeping the
 feature/PR history inspectable after the ref is gone.
 
@@ -74,6 +80,12 @@ Cleanup is blocked unless all are true:
 - retention has a policy, a verified bundle, and at least two independent
   verified replicas
 - the bundle can be cloned/fetched back and every original commit is present
+- the worktree is clean; a dirty/untracked worktree is never removed, even with
+  a verified snapshot
+- bundle verification runs with an explicit repository cwd
+- protected refs are exact (`main`, `master`, `develop`, `trunk`, `HEAD`) plus
+  explicit namespaces (`release/`, `protected/`, `recovery/`, `archive/`,
+  `refs/tags/`, `refs/remotes/`, `refs/notes/`)
 
 ## Test fixture
 

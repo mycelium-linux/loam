@@ -29,20 +29,23 @@ from typing import Any, Iterable
 
 SCHEMA = "mycelium.gitmyc.lifecycle.v1"
 CATALOG_SCHEMA = "mycelium.node-work-catalog.v1"
-PROTECTED_REFS = (
+# Exact protected refs and explicit protected namespaces. Do not use a broad
+# prefix match for ordinary feature refs.
+PROTECTED_EXACT = frozenset({
     "refs/heads/main",
     "refs/heads/master",
     "refs/heads/develop",
     "refs/heads/trunk",
+    "refs/heads/HEAD",
+})
+PROTECTED_NAMESPACES = (
     "refs/heads/release/",
+    "refs/heads/protected/",
+    "refs/heads/recovery/",
+    "refs/heads/archive/",
     "refs/tags/",
     "refs/remotes/",
-)
-PROTECTED_PATTERNS = (
-    re.compile(r"^refs/heads/(main|master|develop|trunk)$"),
-    re.compile(r"^refs/heads/release/"),
-    re.compile(r"^refs/tags/"),
-    re.compile(r"^refs/remotes/"),
+    "refs/notes/",
 )
 
 
@@ -116,7 +119,7 @@ def diff_sha(repo: str | Path, base: str, target: str) -> str:
 
 
 def is_protected(ref: str) -> bool:
-    return any(ref == p or ref.startswith(p) for p in PROTECTED_REFS) or any(p.search(ref) for p in PROTECTED_PATTERNS)
+    return ref in PROTECTED_EXACT or any(ref.startswith(ns) for ns in PROTECTED_NAMESPACES)
 
 
 def _mapping_for_merge(repo: str | Path, unit: dict[str, Any], target: str) -> dict[str, Any]:
@@ -220,7 +223,7 @@ def retain(repo: str | Path, ref: str, out: str | Path, replicas: Iterable[str |
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     run(["git", "-C", str(repo), "bundle", "create", str(out), ref])
-    run(["git", "bundle", "verify", str(out)])
+    run(["git", "bundle", "verify", str(out)], cwd=str(repo))
     digest = sha256_file(out)
     reps = []
     for i, replica in enumerate(replicas, 1):
@@ -245,7 +248,7 @@ def verify_retention(repo: str | Path, unit: dict[str, Any]) -> dict[str, Any]:
         raise LifecycleError("retention bundle is missing")
     if not retention.get("policy"):
         raise LifecycleError("retention policy is missing")
-    run(["git", "bundle", "verify", str(bundle)])
+    run(["git", "bundle", "verify", str(bundle)], cwd=str(repo))
     digest = sha256_file(bundle)
     replicas = retention.get("replicas") or []
     if len(replicas) < 2:
@@ -315,8 +318,10 @@ def verify_unit(repo: str | Path, unit: dict[str, Any]) -> dict[str, Any]:
         status = git(worktree, "status", "--porcelain")
         if status:
             dirty = unit.get("dirty") or {}
-            if not dirty.get("snapshot_cid") or dirty.get("snapshot_verified") is not True:
-                errors.append("worktree is dirty/untracked without a verified isolated snapshot")
+            if dirty.get("snapshot_cid") and dirty.get("snapshot_verified") is True:
+                errors.append("worktree is dirty/untracked; cleanup refused (clean state required; verified snapshot preserved)")
+            else:
+                errors.append("worktree is dirty/untracked without a verified isolated snapshot; cleanup refused")
     active = unit.get("active_leases") or []
     if worktree and worktree in active:
         errors.append("worktree has an active lease")
@@ -415,6 +420,14 @@ def cleanup(repo: str | Path, unit: dict[str, Any], catalog_path: str | Path, ma
     deleted_at = utc_now()
     worktree_removed = False
     if worktree and Path(worktree).exists():
+        status = git(worktree, "status", "--porcelain")
+        if status:
+            return {
+                "status": "blocked",
+                "errors": ["worktree is dirty/untracked; refusing removal; verified snapshot preserved"],
+                "plan": plan,
+            }
+        # No --force: a dirty or unknown worktree must never be removed here.
         run(["git", "-C", str(repo), "worktree", "remove", str(worktree)])
         worktree_removed = True
     before = rev(repo, ref)
