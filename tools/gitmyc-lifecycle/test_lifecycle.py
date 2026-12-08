@@ -171,6 +171,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(e["merge"]["squash_proof"])
         self.assertEqual(e["merge"]["mapping"][0]["method"], "combined-diff")
         self.assertTrue(e["merge"]["mapping"][0]["content_equal"])
+        self.assertEqual(e["original"]["commits"], u["commits"])
+        self.assertEqual(e["original"]["pr"]["url"], u["pr"]["url"])
+        self.assertEqual(e["original"]["review"]["ci_sha"], "ci-sha-1")
         self.assertFalse(g(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/feature", check=False))
 
     def test_rebase_mapping(self):
@@ -196,6 +199,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(e["merge"]["rebase_proof"])
         self.assertTrue(all(x["method"] == "patch-id" for x in e["merge"]["mapping"]))
         self.assertTrue(all(x["result"] for x in e["merge"]["mapping"]))
+        self.assertEqual(e["original"]["commits"], u["commits"])
+        self.assertEqual(e["original"]["pr"]["url"], u["pr"]["url"])
+        self.assertEqual(e["original"]["review"]["ci_sha"], "ci-sha-1")
         self.assertFalse(g(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/feature-original", check=False))
 
     def test_unmerged_is_blocked(self):
@@ -320,6 +326,88 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(out["status"], "blocked")
         self.assertTrue(any("owner" in x for x in out["errors"]))
         self.assertTrue(any("task.id" in x for x in out["errors"]))
+
+
+    def test_bundle_verify_outside_repo_cwd(self):
+        f = self.f
+        f.feature()
+        g(f.repo, "merge", "--no-ff", "feature", "-m", "merge feature")
+        wt = f.worktree()
+        u = f.unit("merge", worktree=wt)
+        old = os.getcwd()
+        outside = tempfile.mkdtemp(prefix="gitmyc-outside-")
+        try:
+            os.chdir(outside)
+            plan = L.verify_unit(f.repo, u)
+        finally:
+            os.chdir(old)
+        self.assertTrue(plan["ok"], plan["errors"])
+
+    def test_dirty_with_verified_snapshot_still_blocks_removal(self):
+        f = self.f
+        f.feature()
+        g(f.repo, "merge", "--no-ff", "feature", "-m", "merge feature")
+        wt = f.worktree()
+        (Path(wt) / "untracked.txt").write_text("preserve me\n")
+        snapshot = f.root / "snapshot.bundle"
+        snapshot.write_bytes(b"verified snapshot placeholder\n")
+        u = f.unit("merge", worktree=wt)
+        u["dirty"] = {"snapshot_cid": "sha256:snapshot", "snapshot_verified": True, "snapshot_path": str(snapshot)}
+        cat = f.catalog(u)
+        out = L.cleanup(f.repo, u, cat, f.ledger(), apply=True)
+        self.assertEqual(out["status"], "blocked")
+        self.assertTrue(any("clean state required" in x for x in out["errors"]))
+        self.assertTrue(Path(wt).exists())
+        self.assertTrue(snapshot.exists())
+        self.assertFalse(g(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/feature", check=False))
+
+    def test_protected_namespaces_are_exact(self):
+        f = self.f
+        f.feature()
+        g(f.repo, "merge", "--no-ff", "feature", "-m", "merge feature")
+        wt = f.worktree()
+        base_unit = f.unit("merge", worktree=wt)
+        for ref in ("refs/heads/release/x", "refs/heads/recovery/x", "refs/heads/archive/x", "refs/tags/v1", "refs/remotes/origin/x", "refs/notes/x"):
+            u = dict(base_unit)
+            u["ref"] = ref
+            plan = L.verify_unit(f.repo, u)
+            self.assertFalse(plan["ok"])
+            self.assertTrue(any("protected" in x for x in plan["errors"]), (ref, plan["errors"]))
+
+    def test_squash_dependent_ref_is_blocked(self):
+        f = self.f
+        f.feature()
+        g(f.repo, "merge", "--squash", "feature")
+        g(f.repo, "commit", "-m", "squash feature")
+        g(f.repo, "branch", "dependent", f.head)
+        wt = f.worktree()
+        u = f.unit("squash", worktree=wt)
+        cat = f.catalog(u)
+        out = L.cleanup(f.repo, u, cat, f.ledger(), apply=True)
+        self.assertEqual(out["status"], "blocked")
+        self.assertTrue(any("dependent branch" in x for x in out["errors"]))
+        self.assertFalse(g(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/feature", check=False))
+
+    def test_rebase_dependent_ref_is_blocked(self):
+        f = self.f
+        g(f.repo, "checkout", "-b", "feature-original")
+        commit(f.repo, "feature.txt", "one\n", "feature one")
+        commit(f.repo, "feature.txt", "one\ntwo\n", "feature two")
+        f.head = g(f.repo, "rev-parse", "HEAD")
+        g(f.repo, "checkout", "main")
+        commit(f.repo, "main.txt", "main advance\n", "main advance")
+        g(f.repo, "checkout", "-b", "feature-rebased", "feature-original")
+        g(f.repo, "rebase", "main")
+        g(f.repo, "checkout", "main")
+        g(f.repo, "merge", "--ff-only", "feature-rebased")
+        g(f.repo, "branch", "dependent", f.head)
+        wt = f.worktree("feature-original", "wt-rebase-dependent")
+        u = f.unit("rebase", ref="refs/heads/feature-original", worktree=wt)
+        cat = f.catalog(u)
+        out = L.cleanup(f.repo, u, cat, f.ledger(), apply=True)
+        self.assertEqual(out["status"], "blocked")
+        self.assertTrue(any("dependent branch" in x for x in out["errors"]))
+        self.assertFalse(g(f.repo, "show-ref", "--verify", "--quiet", "refs/heads/feature-original", check=False))
 
 
 
