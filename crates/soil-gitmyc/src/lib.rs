@@ -34,6 +34,7 @@
 
 pub mod askpass;
 pub mod capability;
+pub mod local;
 pub mod project;
 pub mod pulls;
 pub mod replicate;

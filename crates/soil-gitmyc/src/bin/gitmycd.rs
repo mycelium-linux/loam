@@ -16,7 +16,7 @@ use clap::{Parser, Subcommand};
 use ed25519_dalek::SigningKey;
 use fungos_vfs::Hydrator as _;
 use soil_gitmyc::{
-    Claims, Forge, capability, project::is_repo, serve::ForgeState,
+    Claims, Forge, capability, local::LocalRepo, project::is_repo, serve::ForgeState,
 };
 
 #[derive(Parser, Debug)]
@@ -233,6 +233,80 @@ enum Command {
         /// Print what would be written without writing it.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Materialize a local git checkout into a VFS namespace.
+    MountLocal {
+        #[arg(long, default_value = "git-myc")]
+        vfs: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long = "ref", default_value = "HEAD")]
+        ref_name: String,
+        /// Mount the working tree, including uncommitted files.
+        #[arg(long)]
+        working_tree: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show local checkout status.
+    Status {
+        #[arg(long)]
+        repo: PathBuf,
+    },
+    /// Show local checkout diff against HEAD.
+    Diff {
+        #[arg(long)]
+        repo: PathBuf,
+    },
+    /// Diff a VFS prefix against a git commit, without touching the worktree.
+    DiffVfs {
+        #[arg(long)]
+        vfs: String,
+        #[arg(long)]
+        prefix: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "HEAD")]
+        base: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Reset a local checkout, with optional expected-HEAD CAS.
+    Reset {
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "HEAD")]
+        to: String,
+        #[arg(long)]
+        expected: Option<String>,
+        /// Discard worktree and index changes.
+        #[arg(long)]
+        hard: bool,
+    },
+    /// Apply a patch to a local checkout, commit it, and check expected HEAD.
+    Apply {
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long)]
+        patch: PathBuf,
+        #[arg(long)]
+        expected: Option<String>,
+        #[arg(long, default_value = "theseus: apply VFS edits")]
+        message: String,
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply and stage, but do not commit.
+        #[arg(long)]
+        no_commit: bool,
+    },
+    /// Commit already-staged local changes after a CAS check.
+    Commit {
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long)]
+        expected: Option<String>,
+        #[arg(long, default_value = "theseus: apply VFS edits")]
+        message: String,
     },
 }
 
@@ -623,6 +697,86 @@ async fn main() -> Result<()> {
                 resolved.prefix(),
                 root.display()
             );
+            Ok(())
+        }
+        Command::MountLocal {
+            vfs,
+            repo,
+            ref_name,
+            working_tree,
+            dry_run,
+        } => {
+            let local = LocalRepo::open(&repo)?;
+            let prefix = if working_tree {
+                "local@working".to_string()
+            } else {
+                let commit = local.resolve(&ref_name)?;
+                format!("local@{}", &commit[..12.min(commit.len())])
+            };
+            if dry_run {
+                if working_tree {
+                    println!("{} files from working tree", local.working_tree()?.len());
+                } else {
+                    let commit = local.resolve(&ref_name)?;
+                    println!("{} files from {commit}", local.tree(&commit)?.len());
+                }
+                return Ok(());
+            }
+            let root = vfs_root(&vfs);
+            let mut vfs_handle = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            let count = if working_tree {
+                local.mount_working_tree(&mut vfs_handle, &prefix)?
+            } else {
+                let commit = local.resolve(&ref_name)?;
+                local.mount_commit(&mut vfs_handle, &prefix, &commit)?
+            };
+            println!("mounted {count} files under {prefix} (vfs {})", root.display());
+            Ok(())
+        }
+        Command::Status { repo } => {
+            let local = LocalRepo::open(&repo)?;
+            print!("{}", local.status()?);
+            Ok(())
+        }
+        Command::Diff { repo } => {
+            let local = LocalRepo::open(&repo)?;
+            print!("{}", local.diff()?);
+            Ok(())
+        }
+        Command::DiffVfs { vfs, prefix, repo, base, out } => {
+            let local = LocalRepo::open(&repo)?;
+            let root = vfs_root(&vfs);
+            let vfs_handle = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            let patch = local.diff_vfs(&vfs_handle, &prefix, &base)?;
+            if let Some(path) = out {
+                std::fs::write(&path, patch)?;
+                println!("{}", path.display());
+            } else {
+                print!("{patch}");
+            }
+            Ok(())
+        }
+        Command::Reset { repo, to, expected, hard } => {
+            let local = LocalRepo::open(&repo)?;
+            println!("{}", local.reset(&to, expected.as_deref(), hard)?);
+            Ok(())
+        }
+        Command::Apply { repo, patch, expected, message, dry_run, no_commit } => {
+            let local = LocalRepo::open(&repo)?;
+            if dry_run {
+                println!("{}", local.head()?);
+            } else if no_commit {
+                println!("{}", local.apply_staged(&patch, expected.as_deref())?);
+            } else {
+                println!("{}", local.apply(&patch, expected.as_deref(), &message, false)?);
+            }
+            Ok(())
+        }
+        Command::Commit { repo, expected, message } => {
+            let local = LocalRepo::open(&repo)?;
+            println!("{}", local.commit(expected.as_deref(), &message)?);
             Ok(())
         }
     }
