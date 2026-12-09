@@ -65,8 +65,10 @@ fn run(args: Args) -> Result<()> {
     let window = WindowBuilder::new()
         .with_title(args.title)
         .with_inner_size(tao::dpi::LogicalSize::new(args.size.0, args.size.1))
+        .with_min_inner_size(tao::dpi::LogicalSize::new(640u32, 480u32))
         .build(&event_loop)
         .context("create native window")?;
+    window.set_focus();
     let mut builder = WebViewBuilder::new().with_url(args.url);
     if args.devtools {
         builder = builder.with_devtools(true);
