@@ -1,0 +1,143 @@
+// Shared resource annotations for Margin / review surfaces.
+//
+// The host owns persistence, ACL inheritance, explicit shares, revision CAS,
+// idempotency, re-anchor/orphan decisions and Unibus notifications. A guest sees
+// only typed annotation/receipt/subscription records: no second database,
+// transport, publish authority, or secret material.
+package soil:annotations@0.1.0;
+
+interface annotations {
+  record resource-ref {
+    desktop-id: string,
+    project-id: string,
+    resource-kind: string,
+    resource-id: string,
+    revision: u64,
+    content-id: option<string>
+  }
+
+  record anchor {
+    kind: string,
+    selector: string,
+    quote: option<string>,
+    confidence: f64,
+    orphan: bool
+  }
+
+  record evidence {
+    kind: string,
+    content-id: option<string>,
+    path: option<string>,
+    media-type: option<string>
+  }
+
+  record task-ref {
+    task-id: string,
+    project: string
+  }
+
+  enum annotation-status { open, resolved, reopened, orphaned }
+  enum role { viewer, commenter, editor, owner }
+  enum resolution { proposed, accepted, rejected }
+
+  record annotation {
+    id: string,
+    resource: resource-ref,
+    author: string,
+    body: string,
+    anchor: anchor,
+    evidence: list<evidence>,
+    severity: string,
+    owner: string,
+    assignee: option<string>,
+    status: annotation-status,
+    task-refs: list<task-ref>,
+    provenance: string,
+    revision: u64,
+    created-at-ms: u64,
+    updated-at-ms: u64
+  }
+
+  record page {
+    annotations: list<annotation>,
+    cursor: option<string>
+  }
+
+  record receipt {
+    annotation-id: string,
+    revision: u64,
+    status: string,
+    audit-id: string
+  }
+
+  record resolution-proposal {
+    annotation-id: string,
+    summary: string,
+    status: resolution,
+    revision: u64
+  }
+
+  record subscription {
+    resource: resource-ref,
+    cursor: option<string>
+  }
+
+  enum error {
+    denied,
+    invalid,
+    stale,
+    not-found,
+    expired,
+    revoked,
+    unavailable,
+    unsupported
+  }
+
+  create: func(resource: resource-ref, anchor: anchor, body: string,
+    evidence: list<evidence>, severity: string, assignee: option<string>,
+    idempotency-key: string) -> result<annotation, error>;
+
+  get: func(annotation-id: string) -> result<annotation, error>;
+
+  list: func(resource: resource-ref, cursor: option<string>, limit: u32)
+    -> result<page, error>;
+
+  reply: func(annotation-id: string, body: string, idempotency-key: string)
+    -> result<receipt, error>;
+
+  assign: func(annotation-id: string, assignee: string,
+    expected-revision: u64, idempotency-key: string)
+    -> result<receipt, error>;
+
+  share: func(annotation-id: string, principal: string, role: role,
+    expires-at-ms: option<u64>, idempotency-key: string)
+    -> result<receipt, error>;
+
+  revoke: func(annotation-id: string, principal: string,
+    expected-revision: u64, idempotency-key: string)
+    -> result<receipt, error>;
+
+  reanchor: func(annotation-id: string, anchor: anchor,
+    expected-revision: u64, idempotency-key: string)
+    -> result<receipt, error>;
+
+  propose-resolution: func(annotation-id: string, summary: string,
+    expected-revision: u64, idempotency-key: string)
+    -> result<resolution-proposal, error>;
+
+  accept: func(annotation-id: string, expected-revision: u64,
+    idempotency-key: string) -> result<receipt, error>;
+
+  reopen: func(annotation-id: string, expected-revision: u64,
+    idempotency-key: string) -> result<receipt, error>;
+
+  subscribe: func(resource: resource-ref) -> result<subscription, error>;
+}
+
+world guest {
+  import annotations;
+}
+
+world host {
+  import annotations;
+}
