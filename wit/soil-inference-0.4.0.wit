@@ -1,0 +1,336 @@
+// Host-mediated language-model inference.
+//
+// The host owns provider selection, endpoint discovery, authentication, model
+// aliases, budgets, and transport. A Spore names a model, messages, and tools.
+// Credentials and provider routes never cross this boundary.
+package soil:inference@0.4.0;
+
+interface inference {
+  enum role {
+    system,
+    user,
+    assistant,
+    tool,
+  }
+
+  /// What a model can do. A host fills these from its provider catalog; a
+  /// guest uses them to pick a tier without hardcoding provider names.
+  enum capability {
+    chat,
+    tools,
+    vision,
+    embeddings,
+    rerank,
+    transcription,
+    speech,
+  }
+
+  record tool-call {
+    id: string,
+    name: string,
+    /// JSON object encoded as a string, exactly as the model emitted it.
+    arguments: string,
+  }
+
+  record tool {
+    name: string,
+    description: string,
+    /// JSON Schema object encoded as a string.
+    parameters: string,
+  }
+
+  record attachment {
+    name: string,
+    mime-type: string,
+    data: list<u8>,
+    /// Host-extracted text for documents that the provider cannot read directly.
+    extracted-text: option<string>,
+  }
+
+  record message {
+    role: role,
+    content: option<string>,
+    name: option<string>,
+    tool-call-id: option<string>,
+    /// Assistant tool calls. Empty for non-assistant messages.
+    tool-calls: list<tool-call>,
+    /// Image/document attachments. Hosts encode these as provider content parts.
+    attachments: list<attachment>,
+    /// Optional provider reasoning trace. Hosts may omit it on request.
+    reasoning: option<string>,
+  }
+
+  record model {
+    id: string,
+    provider: string,
+    context-window: option<u32>,
+    /// Host policy tier, e.g. `fast`, `balanced`, `deep`, `embed`.
+    tier: option<string>,
+    capabilities: list<capability>,
+    /// Present for embedding models.
+    embedding-dimensions: option<u32>,
+  }
+
+  record usage {
+    prompt-tokens: u32,
+    completion-tokens: u32,
+    total-tokens: u32,
+  }
+
+  record request {
+    model: string,
+    messages: list<message>,
+    tools: list<tool>,
+    max-output-tokens: option<u32>,
+    temperature: option<f32>,
+    /// Opaque provider cache-affinity hint. Hosts may ignore it.
+    prompt-cache-key: option<string>,
+  }
+
+  record response {
+    model: string,
+    message: message,
+    finish-reason: option<string>,
+    usage: option<usage>,
+  }
+
+  record embed-request {
+    model: string,
+    inputs: list<string>,
+    /// Optional output width. Unsupported by some providers; the host may
+    /// reject rather than silently ignore it.
+    dimensions: option<u32>,
+    prompt-cache-key: option<string>,
+  }
+
+  record embed-usage {
+    prompt-tokens: u32,
+    total-tokens: u32,
+  }
+
+  record embed-response {
+    model: string,
+    /// One vector per input, in input order.
+    vectors: list<list<f32>>,
+    usage: option<embed-usage>,
+  }
+
+  /// One PCM16LE mono utterance for speaker/voice embedding. The model and
+  /// checkpoint are named explicitly: voice templates are only comparable to
+  /// embeddings from the same pipeline.
+  record voice-embedding-request {
+    model: string,
+    checkpoint: string,
+    sample-rate: u32,
+    /// Expected embedding width, when the caller wants the host to verify it.
+    dimensions: option<u32>,
+    /// Raw PCM16 little-endian mono samples, not a container format.
+    pcm16: list<u8>,
+  }
+
+  record voice-embedding-response {
+    model: string,
+    embedding: list<f32>,
+    usage: option<embed-usage>,
+  }
+
+  /// One PCM16LE mono utterance or window for transcription. The host owns the
+  /// STT route and model; the guest only names the audio and optional language.
+  record transcribe-request {
+    model: string,
+    sample-rate: u32,
+    /// Raw PCM16 little-endian mono samples, not a container format.
+    pcm16: list<u8>,
+    language: option<string>,
+    /// Optional vocabulary hint, passed to the provider as a prompt.
+    prompt: option<string>,
+    /// Ask for word timings when the provider supports them.
+    timestamps: bool,
+    /// Ask the provider to label speakers when it supports diarization.
+    diarize: bool,
+  }
+
+  record word {
+    text: string,
+    start-ms: u32,
+    end-ms: u32,
+    /// Provider speaker label, when diarization was requested.
+    speaker: option<string>,
+    confidence: option<f32>,
+  }
+
+  record segment {
+    text: string,
+    start-ms: u32,
+    end-ms: u32,
+    speaker: option<string>,
+    /// Word timings. Empty when the provider returned segment timings only.
+    words: list<word>,
+    confidence: option<f32>,
+  }
+
+  record transcribe-response {
+    model: string,
+    text: string,
+    language: option<string>,
+    duration-ms: option<u32>,
+    /// Ordered segments. The host never reorders them.
+    segments: list<segment>,
+  }
+
+  record chunk {
+    /// Raw provider chunk. For OpenAI-compatible SSE this is the event payload.
+    data: list<u8>,
+    /// True on the final chunk; subsequent `next` calls return `done`.
+    done: bool,
+  }
+
+  enum error {
+    denied,
+    not-ready,
+    over-budget,
+    invalid,
+    unavailable,
+    auth,
+    io,
+    unsupported,
+  }
+
+
+  /// Structured failure taxonomy. A host maps every provider/transport failure
+  /// into exactly one of these kinds so a guest can branch on the failure
+  /// instead of matching message strings.
+  enum failure-kind {
+    /// rate limited by the provider or the local pool (retry-after may be set)
+    rate-limit,
+    /// account or org quota exhausted; retrying the same account will not help
+    quota,
+    /// credential missing, expired or rejected
+    auth,
+    /// the credential is valid but not permitted for this model/operation
+    permission,
+    /// the requested model does not exist on the selected backend
+    model-missing,
+    /// provider reports itself unavailable (5xx, maintenance, pool empty)
+    unavailable,
+    /// transport could not reach the backend at all (DNS, connect, TLS)
+    backend-unreachable,
+    /// local or provider resource exhausted (memory, disk, concurrency slots)
+    resource-exhausted,
+    /// the request plus context exceeded the model window
+    context-overflow,
+    /// the request is malformed or fails validation
+    invalid-request,
+    /// our own deadline elapsed before the provider answered
+    deadline,
+    /// the stream ended before a terminal marker (premature EOF)
+    stream-interrupted,
+    /// cancelled by the caller
+    cancelled,
+    /// provider-specific failure we cannot classify (opaque, sanitized)
+    provider,
+    /// defect inside the host/adapter itself
+    internal,
+  }
+
+  /// Structured, sanitized failure envelope. Never carries prompts, completions,
+  /// credentials or provider payloads.
+  record failure {
+    kind: failure-kind,
+    /// safe for logs and UI: no prompt, no credential, no provider body
+    message: string,
+    /// whether a retry of the same request could succeed
+    retryable: bool,
+    /// provider-suggested or locally computed delay before a retry
+    retry-after-ms: option<u32>,
+    /// correlation id: same id appears in host metrics/logs and on the turn
+    correlation-id: string,
+    /// optional routing context, all sanitized
+    provider: option<string>,
+    backend: option<string>,
+    model: option<string>,
+    /// opaque alias only; never the credential value
+    account-alias: option<string>,
+    /// upstream HTTP status when one exists
+    status: option<u16>,
+    /// how many attempts were made, including the final one
+    attempts: u32,
+  }
+
+  /// Terminal outcome of one turn. Exactly one of these is reported.
+  variant outcome {
+    /// successful terminal completion
+    completed(response),
+    /// a typed failure; partial output, if any, is reported separately
+    failed(failure),
+    cancelled,
+  }
+
+  /// Additional chunk metadata a host may attach to a streaming turn.
+  record stream-status {
+    /// bytes/chunks already yielded to the guest before this point
+    partial: bool,
+    /// usage accumulated so far; a failed turn still reports what it used
+    usage: option<usage>,
+  }
+
+  record inference-state {
+    ready: bool,
+    provider: string,
+    model: string,
+  }
+
+  /// Streaming response handle. The guest polls it at its own cadence.
+  resource completion-stream {
+    /// Read the next chunk. `none` means the timeout elapsed without data.
+    next: func(timeout-ms: u32) -> result<option<chunk>, error>;
+    cancel: func() -> result<_, error>;
+  }
+
+  /// List models visible to this host/profile.
+  models: func() -> result<list<model>, error>;
+
+  /// Non-streaming completion.
+  complete: func(request: request) -> result<response, error>;
+
+  /// Non-streaming text embeddings. The host scrubs every input before it
+  /// leaves the process and returns vectors in input order.
+  embed: func(request: embed-request) -> result<embed-response, error>;
+
+  /// Non-streaming speaker embedding. This is an audio path, deliberately
+  /// separate from text `embed`: it sends PCM16, not scrubbed text.
+  voice-embed: func(request: voice-embedding-request) -> result<voice-embedding-response, error>;
+
+  /// Non-streaming speech-to-text. PCM16 goes to the host's STT route, never to
+  /// the chat route. Segments and words stay in provider order.
+  transcribe: func(request: transcribe-request) -> result<transcribe-response, error>;
+
+  /// Open a streaming completion. The returned resource is bounded by the host
+  /// session and must be cancelled or dropped when the guest is done.
+  open-stream: func(request: request) -> result<completion-stream, error>;
+
+  state: func() -> result<inference-state, error>;
+
+  /// Non-streaming completion with the structured failure envelope. This is the
+  /// v0.4.0 path; `complete` above keeps the v0.3.0 `error` enum for adapters
+  /// that have not migrated yet.
+  complete-typed: func(request: request) -> result<response, failure>;
+
+  /// Open a typed streaming completion. The stream yields chunks and then ends
+  /// in exactly one terminal outcome; a premature EOF is `stream-interrupted`
+  /// with `partial: true`, never a silent success.
+  open-stream-typed: func(request: request) -> result<completion-stream, failure>;
+
+  /// Report the terminal outcome of a stream once it has ended. Idempotent:
+  /// a second call returns the same outcome and does not re-run the turn.
+  stream-outcome: func(handle: borrow<completion-stream>) -> result<outcome, failure>;
+
+}
+
+world inference-host {
+  import inference;
+}
+
+world guest {
+  import inference;
+}

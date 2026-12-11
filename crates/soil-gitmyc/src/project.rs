@@ -43,6 +43,30 @@ impl Resolved {
     }
 }
 
+/// Which forge's API dialect we are speaking.
+///
+/// Two differences matter and both are small: how a branch is named in a commit
+/// listing (GitHub wants `master`, Gitea takes `refs/heads/master` too) and how raw
+/// file bytes are returned (GitHub wraps them in base64 JSON, Gitea serves `<raw>`).
+/// Everything else — refs, trees, commits — is the same shape, which is why this is
+/// a flag and not a trait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    Gitea,
+    GitHub,
+}
+
+impl Provider {
+    #[must_use]
+    pub fn for_api(api: &str) -> Self {
+        if api.contains("github") {
+            Self::GitHub
+        } else {
+            Self::Gitea
+        }
+    }
+}
+
 /// A client for one forge. Holds the forge's credential, which is the reason it
 /// never leaves the host: callers present capabilities, this presents the token.
 #[derive(Clone)]
@@ -52,19 +76,17 @@ pub struct Forge {
     pub user: String,
     pub token: String,
     pub client: reqwest::Client,
+    pub provider: Provider,
 }
 
 impl Forge {
     #[must_use]
-    pub fn new(
-        base: impl Into<String>,
-        api: impl Into<String>,
-        user: impl Into<String>,
-        token: impl Into<String>,
-    ) -> Self {
+    pub fn new(base: impl Into<String>, api: impl Into<String>, user: impl Into<String>, token: impl Into<String>) -> Self {
+        let api = api.into();
         Self {
+            provider: Provider::for_api(&api),
             base: base.into(),
-            api: api.into(),
+            api,
             user: user.into(),
             token: token.into(),
             client: reqwest::Client::builder()
@@ -75,7 +97,10 @@ impl Forge {
     }
 
     fn api_url(&self, repo: &str, tail: &str) -> String {
-        format!("{}/repos/{repo}/{tail}", self.api.trim_end_matches('/'))
+        format!(
+            "{}/repos/{repo}/{tail}",
+            self.api.trim_end_matches('/')
+        )
     }
 
     /// Resolve a ref (or accept a commit) to a commit. The one mutable read.
@@ -92,9 +117,16 @@ impl Forge {
         } else {
             format!("refs/heads/{requested}")
         };
+        // A commit listing names a branch, and GitHub does not accept the full ref
+        // while Gitea accepts either. `per_page` and `limit` are sent together so one
+        // request serves both dialects.
+        let short = full_ref
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&full_ref)
+            .to_string();
         let url = self.api_url(
             repo,
-            &format!("commits?sha={}&limit=1", urlencode(&full_ref)),
+            &format!("commits?sha={}&per_page=1&limit=1", urlencode(&short)),
         );
         let response = self
             .client
@@ -117,6 +149,52 @@ impl Forge {
             requested: full_ref,
             commit: commit.to_ascii_lowercase(),
         })
+    }
+
+    /// The forge's current value for a ref, if it has one.
+    ///
+    /// The refs authority owns the refs it has touched; for everything else the
+    /// forge is the baseline, so a caller's `old` can be checked against reality
+    /// instead of against "we have never heard of this branch".
+    pub async fn current_ref(&self, repo: &str, name: &str) -> Result<Option<String>> {
+        let url = self.api_url(repo, "git/refs");
+        let response = self
+            .client
+            .get(url)
+            .basic_auth(&self.user, Some(&self.token))
+            .send()
+            .await
+            .with_context(|| format!("listing refs of {repo}"))?;
+        if !response.status().is_success() {
+            return Ok(None);
+        }
+        let body: Value = response.json().await.context("ref list is not json")?;
+        Ok(body.as_array().and_then(|refs| {
+            refs.iter()
+                .find(|entry| entry.get("ref").and_then(Value::as_str) == Some(name))
+                .and_then(|entry| entry.pointer("/object/sha"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        }))
+    }
+
+    /// Does the forge actually have this commit?
+    ///
+    /// A ref may only point at content that can be served, so this is the check
+    /// that keeps `git clone` from advertising a tip nobody can fetch.
+    pub async fn commit_exists(&self, repo: &str, commit: &str) -> Result<bool> {
+        if !is_commit(commit) {
+            return Ok(false);
+        }
+        let url = self.api_url(repo, &format!("git/commits/{commit}"));
+        let response = self
+            .client
+            .get(url)
+            .basic_auth(&self.user, Some(&self.token))
+            .send()
+            .await
+            .with_context(|| format!("checking {commit} in {repo}"))?;
+        Ok(response.status().is_success())
     }
 
     /// The commit's tree, recursively, without fetching a single blob.
@@ -169,18 +247,48 @@ impl Forge {
         if !is_tree_path(path) {
             bail!("path {path:?} does not name a file inside the tree");
         }
-        let url = self.api_url(repo, &format!("raw/{path}?ref={commit}"));
+        let (url, wrapped) = match self.provider {
+            Provider::Gitea => (self.api_url(repo, &format!("raw/{path}?ref={commit}")), false),
+            Provider::GitHub => (
+                self.api_url(repo, &format!("contents/{path}?ref={commit}")),
+                true,
+            ),
+        };
         let response = self
             .client
             .get(url)
             .basic_auth(&self.user, Some(&self.token))
+            .header("Accept", "application/vnd.github+json")
             .send()
             .await
             .with_context(|| format!("blob {path} of {repo}@{commit}"))?;
         if !response.status().is_success() {
             bail!("forge returned {} for {path}", response.status());
         }
-        Ok(response.bytes().await?.to_vec())
+        if !wrapped {
+            return Ok(response.bytes().await?.to_vec());
+        }
+        let body: Value = response.json().await.context("contents json")?;
+        let encoding = body
+            .get("encoding")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let content = body
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if encoding != "base64" || content.is_empty() {
+            // A file over ~1 MB comes back without inline content; the caller would
+            // rather see this than an empty file.
+            bail!(
+                "{path} is not inline in the contents API (encoding {encoding:?}); fetch it by blob id"
+            );
+        }
+        let cleaned: String = content.chars().filter(|c| !c.is_whitespace()).collect();
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(cleaned)
+            .with_context(|| format!("decode {path}"))
     }
 
     /// Materialize a commit into `vfs` under `prefix`.
@@ -206,13 +314,8 @@ impl Forge {
                 .await?;
             let id = ContentId::from_bytes(&bytes);
             let path = format!("{prefix}/{}", entry.path);
-            vfs.register_placeholder(
-                &path,
-                id.clone(),
-                bytes.len() as u64,
-                media_type(&entry.path),
-            )
-            .with_context(|| format!("register {path}"))?;
+            vfs.register_placeholder(&path, id.clone(), bytes.len() as u64, media_type(&entry.path))
+                .with_context(|| format!("register {path}"))?;
             let hydrated = vfs
                 .hydrate(&path, &bytes)
                 .with_context(|| format!("hydrate {path}"))?;
@@ -226,13 +329,10 @@ impl Forge {
 /// node and a build tool sometimes asks for it, so guessing beats "unknown".
 #[must_use]
 pub fn media_type(path: &str) -> &'static str {
-    let extension = path
-        .rsplit_once('.')
-        .map(|(_, ext)| ext)
-        .unwrap_or_default();
+    let extension = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default();
     match extension {
-        "rs" | "toml" | "md" | "txt" | "yaml" | "yml" | "json" | "sh" | "py" | "go" | "ts"
-        | "js" | "lua" | "wit" | "sql" | "lock" => "text/plain",
+        "rs" | "toml" | "md" | "txt" | "yaml" | "yml" | "json" | "sh" | "py" | "go" | "ts" | "js"
+        | "lua" | "wit" | "sql" | "lock" => "text/plain",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "svg" => "image/svg+xml",
@@ -295,10 +395,7 @@ mod tests {
             requested: "refs/heads/main".into(),
             commit: "a".repeat(40),
         };
-        assert_eq!(
-            resolved.prefix(),
-            format!("fpl/edgerunner@{}", "a".repeat(40))
-        );
+        assert_eq!(resolved.prefix(), format!("fpl/edgerunner@{}", "a".repeat(40)));
     }
 
     #[test]

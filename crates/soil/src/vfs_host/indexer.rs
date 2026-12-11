@@ -7,12 +7,12 @@
 use std::{
     collections::BTreeMap,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Context;
 use fungos_vfs::{FileEntry, Hydration, Vfs};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 use crate::vfs_host::soil::index::index;
 
@@ -82,9 +82,14 @@ impl SqliteIndex {
         }
         let db =
             Connection::open(path).with_context(|| format!("open index {}", path.display()))?;
+        // The timeout goes on first. `PRAGMA journal_mode=WAL` does not honour
+        // busy_timeout and answers SQLITE_BUSY immediately. A second host
+        // opening the shared derived index must wait for the first host rather
+        // than fail the request with `database is locked`.
+        db.busy_timeout(Duration::from_millis(5000))?;
+        set_wal(&db)?;
         db.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA synchronous=NORMAL;
+            "PRAGMA synchronous=NORMAL;
              CREATE TABLE IF NOT EXISTS meta(
                key TEXT PRIMARY KEY,
                value TEXT NOT NULL
@@ -202,15 +207,6 @@ impl SqliteIndex {
             .optional()?)
     }
 
-    fn set_meta(&self, key: &str, value: &str) -> anyhow::Result<()> {
-        self.db.execute(
-            "INSERT INTO meta(key,value) VALUES(?1,?2)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![key, value],
-        )?;
-        Ok(())
-    }
-
     /// Persist one vector for a current chunk. Vectors are derived cache data,
     /// never authority and never synced by `records`.
     pub(crate) fn put_vector(
@@ -288,14 +284,99 @@ impl SqliteIndex {
         Ok(hits)
     }
 
+    fn set_meta_tx(
+        transaction: &rusqlite::Transaction<'_>,
+        key: &str,
+        value: &str,
+    ) -> anyhow::Result<()> {
+        transaction.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    fn finish_refresh(
+        &mut self,
+        nodes: &BTreeMap<String, Node>,
+        generation: u64,
+        rebuilt_at_ms: u64,
+        source_hash: &str,
+    ) {
+        self.nodes = nodes.clone();
+        self.children = build_children(&self.nodes);
+        self.generation = generation;
+        self.rebuilt_at_ms = rebuilt_at_ms;
+        self.ready = true;
+        self.source_hash = Some(source_hash.to_string());
+    }
+
+    fn insert_node(
+        transaction: &rusqlite::Transaction<'_>,
+        node: &Node,
+    ) -> anyhow::Result<()> {
+        transaction.execute(
+            "INSERT INTO entries(
+               path,content_id,size,media_type,version,hydration,pinned,updated_at_ms,kind,child_count,text
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![
+                node.entry.path,
+                node.entry.content_id.to_string(),
+                node.entry.size as i64,
+                node.entry.media_type,
+                node.entry.version as i64,
+                if node.entry.hydration == Hydration::Placeholder {
+                    "placeholder"
+                } else {
+                    "present"
+                },
+                node.entry.pinned as i64,
+                node.entry.updated_at_ms,
+                if node.kind == NodeKind::Directory { "dir" } else { "file" },
+                node.child_count as i64,
+                node.text,
+            ],
+        )?;
+        if node.kind == NodeKind::File && !node.text.is_empty() {
+            let content_id = node.entry.content_id.to_string();
+            for (ordinal, (start, end)) in chunk_ranges(&node.text).into_iter().enumerate() {
+                let chunk_id = format!("{content_id}:{ordinal}");
+                let text = &node.text[start..end];
+                transaction.execute(
+                    "INSERT OR REPLACE INTO chunks(chunk_id,path,content_id,ordinal,text)
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![chunk_id, node.entry.path, content_id, ordinal as i64, text],
+                )?;
+                transaction.execute(
+                    "INSERT INTO chunks_fts(chunk_id,path,text) VALUES(?1,?2,?3)",
+                    params![chunk_id, node.entry.path, text],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_node_path(
+        transaction: &rusqlite::Transaction<'_>,
+        path: &str,
+    ) -> anyhow::Result<()> {
+        transaction.execute(
+            "DELETE FROM vectors WHERE chunk_id IN
+               (SELECT chunk_id FROM chunks WHERE path=?1)",
+            params![path],
+        )?;
+        transaction.execute("DELETE FROM chunks_fts WHERE path=?1", params![path])?;
+        transaction.execute("DELETE FROM chunks WHERE path=?1", params![path])?;
+        transaction.execute("DELETE FROM entries WHERE path=?1", params![path])?;
+        Ok(())
+    }
+
     fn rebuild(
         &mut self,
-        vfs: &mut Vfs,
-        entries: &[FileEntry],
-        directories: &[String],
+        nodes: &BTreeMap<String, Node>,
         source_hash: &str,
     ) -> anyhow::Result<()> {
-        let nodes = build_nodes(vfs, entries, directories);
         let generation = self.generation.saturating_add(1);
         let rebuilt_at_ms = now_ms();
         let transaction = self.db.transaction()?;
@@ -304,57 +385,73 @@ impl SqliteIndex {
         transaction.execute("DELETE FROM vectors", [])?;
         transaction.execute("DELETE FROM entries", [])?;
         for node in nodes.values() {
-            transaction.execute(
-                "INSERT INTO entries(
-                   path,content_id,size,media_type,version,hydration,pinned,updated_at_ms,kind,child_count,text
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                params![
-                    node.entry.path,
-                    node.entry.content_id.to_string(),
-                    node.entry.size as i64,
-                    node.entry.media_type,
-                    node.entry.version as i64,
-                    if node.entry.hydration == Hydration::Placeholder {
-                        "placeholder"
-                    } else {
-                        "present"
-                    },
-                    node.entry.pinned as i64,
-                    node.entry.updated_at_ms,
-                    if node.kind == NodeKind::Directory { "dir" } else { "file" },
-                    node.child_count as i64,
-                    node.text,
-                ],
-            )?;
-            if node.kind == NodeKind::File && !node.text.is_empty() {
-                let content_id = node.entry.content_id.to_string();
-                for (ordinal, (start, end)) in chunk_ranges(&node.text).into_iter().enumerate() {
-                    let chunk_id = format!("{content_id}:{ordinal}");
-                    let text = &node.text[start..end];
-                    transaction.execute(
-                        "INSERT OR REPLACE INTO chunks(chunk_id,path,content_id,ordinal,text)
-                         VALUES(?1,?2,?3,?4,?5)",
-                        params![chunk_id, node.entry.path, content_id, ordinal as i64, text],
-                    )?;
-                    transaction.execute(
-                        "INSERT INTO chunks_fts(chunk_id,path,text) VALUES(?1,?2,?3)",
-                        params![chunk_id, node.entry.path, text],
-                    )?;
+            Self::insert_node(&transaction, node)?;
+        }
+        Self::set_meta_tx(&transaction, "generation", &generation.to_string())?;
+        Self::set_meta_tx(&transaction, "rebuilt_at_ms", &rebuilt_at_ms.to_string())?;
+        Self::set_meta_tx(&transaction, "ready", "1")?;
+        Self::set_meta_tx(&transaction, "source_hash", source_hash)?;
+        transaction.commit()?;
+        self.finish_refresh(nodes, generation, rebuilt_at_ms, source_hash);
+        Ok(())
+    }
+
+    /// Apply only added/removed/changed paths. Normal VFS edits no longer hold
+    /// the writer lock for a full 117MB index rebuild.
+    fn rebuild_incremental(
+        &mut self,
+        nodes: &BTreeMap<String, Node>,
+        source_hash: &str,
+    ) -> anyhow::Result<()> {
+        let generation = self.generation.saturating_add(1);
+        let rebuilt_at_ms = now_ms();
+        let transaction = self.db.transaction()?;
+        for path in self.nodes.keys() {
+            if !nodes.contains_key(path) {
+                Self::delete_node_path(&transaction, path)?;
+            }
+        }
+        for (path, node) in nodes {
+            match self.nodes.get(path) {
+                Some(old) if node_same(old, node) => {}
+                _ => {
+                    Self::delete_node_path(&transaction, path)?;
+                    Self::insert_node(&transaction, node)?;
                 }
             }
         }
+        Self::set_meta_tx(&transaction, "generation", &generation.to_string())?;
+        Self::set_meta_tx(&transaction, "rebuilt_at_ms", &rebuilt_at_ms.to_string())?;
+        Self::set_meta_tx(&transaction, "ready", "1")?;
+        Self::set_meta_tx(&transaction, "source_hash", source_hash)?;
         transaction.commit()?;
-        self.nodes = nodes;
-        self.children = build_children(&self.nodes);
-        self.generation = generation;
-        self.rebuilt_at_ms = rebuilt_at_ms;
-        self.ready = true;
-        self.source_hash = Some(source_hash.to_string());
-        self.set_meta("generation", &generation.to_string())?;
-        self.set_meta("rebuilt_at_ms", &rebuilt_at_ms.to_string())?;
-        self.set_meta("ready", "1")?;
-        self.set_meta("source_hash", source_hash)?;
+        self.finish_refresh(nodes, generation, rebuilt_at_ms, source_hash);
         Ok(())
+    }
+
+    fn apply_nodes_with_retry(
+        &mut self,
+        nodes: &BTreeMap<String, Node>,
+        source_hash: &str,
+    ) -> anyhow::Result<()> {
+        let incremental = self.ready && !self.nodes.is_empty();
+        let mut delay_ms = 50u64;
+        for attempt in 0..4 {
+            let result = if incremental {
+                self.rebuild_incremental(nodes, source_hash)
+            } else {
+                self.rebuild(nodes, source_hash)
+            };
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) if error_is_busy(&error) && attempt < 3 => {
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                    delay_ms = delay_ms.saturating_mul(2);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        anyhow::bail!("soil index refresh remained busy after bounded retries")
     }
 
     fn memory_search(
@@ -577,7 +674,8 @@ impl IndexBackend for SqliteIndex {
         if self.ready && self.source_hash.as_deref() == Some(&source_hash) {
             return Ok(());
         }
-        self.rebuild(vfs, &entries, &directories, &source_hash)
+        let nodes = build_nodes(vfs, &entries, &directories);
+        self.apply_nodes_with_retry(&nodes, &source_hash)
     }
 
     fn state(&self) -> index::IndexState {
@@ -1023,6 +1121,53 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn node_same(a: &Node, b: &Node) -> bool {
+    a.kind == b.kind
+        && a.child_count == b.child_count
+        && a.entry.path == b.entry.path
+        && a.entry.content_id.0 == b.entry.content_id.0
+        && a.entry.size == b.entry.size
+        && a.entry.media_type == b.entry.media_type
+        && a.entry.version == b.entry.version
+        && a.entry.hydration == b.entry.hydration
+        && a.entry.pinned == b.entry.pinned
+        && a.entry.updated_at_ms == b.entry.updated_at_ms
+        && a.text == b.text
+}
+
+fn sqlite_busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(code, _)
+            if code.code == ErrorCode::DatabaseBusy || code.code == ErrorCode::DatabaseLocked
+    )
+}
+
+fn error_is_busy(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<rusqlite::Error>()
+            .is_some_and(sqlite_busy)
+    })
+}
+
+fn set_wal(db: &Connection) -> anyhow::Result<()> {
+    for _ in 0..100 {
+        let mode: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        if mode.eq_ignore_ascii_case("wal") {
+            return Ok(());
+        }
+        match db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0)) {
+            Ok(_) => return Ok(()),
+            Err(error) if sqlite_busy(&error) => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    anyhow::bail!("could not put the soil index into WAL mode")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1066,5 +1211,123 @@ mod tests {
         let hits = index.vector_search("test-model", &[0.9, 0.1], 2).unwrap();
         assert_eq!(hits[0].0, "a.txt");
         assert!(hits[0].1 > hits[1].1);
+    }
+
+    #[test]
+    fn large_index_incremental_refresh_and_restart() {
+        use fungos_vfs::Expect;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite3");
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        for i in 0..2000 {
+            let file = format!("notes/{i}.txt");
+            let body = format!("entry-{i}");
+            vfs.put(&file, body.as_bytes(), "text/plain", Expect::Any)
+                .unwrap();
+        }
+        let mut index = SqliteIndex::open(&path).unwrap();
+        index.refresh(&mut vfs).unwrap();
+        let entries_before = index.nodes.values().filter(|node| node.kind == NodeKind::File).count();
+        vfs.put("notes/1000.txt", b"entry-1000-updated", "text/plain", Expect::Any)
+            .unwrap();
+        index.refresh(&mut vfs).unwrap();
+        let entries_after = index.nodes.values().filter(|node| node.kind == NodeKind::File).count();
+        drop(index);
+        let reopened = SqliteIndex::open(&path).unwrap();
+        assert_eq!(entries_before, 2000);
+        assert_eq!(entries_after, 2000);
+        assert!(reopened.nodes["notes/1000.txt"].text.contains("entry-1000-updated"));
+        assert!(reopened.nodes["notes/1999.txt"].text.contains("entry-1999"));
+    }
+
+    #[test]
+    fn incremental_refresh_updates_one_path_and_preserves_others() {
+        use fungos_vfs::Expect;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite3");
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        vfs.put("a.txt", b"alpha", "text/plain", Expect::Any).unwrap();
+        vfs.put("b.txt", b"beta", "text/plain", Expect::Any).unwrap();
+        let mut index = SqliteIndex::open(&path).unwrap();
+        index.refresh(&mut vfs).unwrap();
+        vfs.put("a.txt", b"alpha2", "text/plain", Expect::Any).unwrap();
+        index.refresh(&mut vfs).unwrap();
+        let fts: i64 = index
+            .db
+            .query_row(
+                "SELECT count(*) FROM chunks_fts WHERE chunks_fts MATCH 'alpha2'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(index.nodes.len() >= 2);
+        assert!(index.nodes["a.txt"].text.contains("alpha2"));
+        assert_eq!(index.nodes["b.txt"].text, "beta");
+        assert!(fts > 0);
+    }
+
+    #[test]
+    #[ignore]
+    fn refresh_lock_percentiles() {
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite3");
+        let mut index = SqliteIndex::open(&path).unwrap();
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        let mut samples: Vec<(Duration, bool)> = Vec::new();
+        for _ in 0..5 {
+            index.ready = false;
+            index.source_hash = None;
+            let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+            let holder_path = path.clone();
+            let holder = std::thread::spawn(move || {
+                let blocker = Connection::open(holder_path).unwrap();
+                blocker.busy_timeout(Duration::from_millis(0)).unwrap();
+                blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+                ready_tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(5200));
+                blocker.execute_batch("COMMIT;").unwrap();
+            });
+            ready_rx.recv().unwrap();
+            let start = Instant::now();
+            let result = index.refresh(&mut vfs);
+            let elapsed = start.elapsed();
+            holder.join().unwrap();
+            samples.push((elapsed, result.is_ok()));
+        }
+        samples.sort_by_key(|sample| sample.0);
+        let n = samples.len();
+        let p50 = samples[n / 2].0;
+        let p95 = samples[(n * 95 / 100).min(n - 1)].0;
+        let p99 = samples[(n * 99 / 100).min(n - 1)].0;
+        let busy = samples.iter().filter(|sample| !sample.1).count();
+        eprintln!("refresh lock p50={p50:?} p95={p95:?} p99={p99:?} busy_errors={busy} samples={samples:?}");
+    }
+
+    #[test]
+    fn refresh_waits_for_derived_index_writer_and_retries() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite3");
+        let mut index = SqliteIndex::open(&path).unwrap();
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let holder_path = path.clone();
+        let holder = std::thread::spawn(move || {
+            let blocker = Connection::open(holder_path).unwrap();
+            blocker.busy_timeout(Duration::from_millis(0)).unwrap();
+            blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+            ready_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(5500));
+            blocker.execute_batch("COMMIT;").unwrap();
+        });
+        ready_rx.recv().unwrap();
+        let start = std::time::Instant::now();
+        let result = index.refresh(&mut vfs);
+        let elapsed = start.elapsed();
+        holder.join().unwrap();
+        assert!(result.is_ok(), "refresh failed after writer lock: {result:?}");
+        assert!(elapsed >= Duration::from_millis(5000));
+        eprintln!("refresh under 5.5s writer lock: {elapsed:?}");
     }
 }

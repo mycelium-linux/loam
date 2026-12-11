@@ -9,7 +9,9 @@
 //! owns grants and dispatch.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::sexp::{Value, parse_all};
 use anyhow::{Context, Result, anyhow, bail};
@@ -97,12 +99,48 @@ impl Runtime {
         let path = path.as_ref();
         let source =
             std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
-        self.load(&source)
+        self.load_source(path, &source)
             .with_context(|| format!("evaluate {}", path.display()))
+    }
+
+    /// Parse-cache keyed on path + mtime. A long-lived server re-loads the whole
+    /// harness for every connection; parsing dominated that cost.
+    fn cached_forms(path: &Path, source: &str) -> Result<Vec<Value>> {
+        static CACHE: OnceLock<Mutex<HashMap<PathBuf, (SystemTime, u64, Vec<Value>)>>> =
+            OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let key = path.to_path_buf();
+        let mtime = std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let len = source.len() as u64;
+
+        if let Ok(guard) = cache.lock()
+            && let Some((cached_mtime, cached_len, forms)) = guard.get(&key)
+            && *cached_mtime == mtime
+            && *cached_len == len
+        {
+            return Ok(forms.clone());
+        }
+
+        let forms = parse_all(source)?;
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(key, (mtime, len, forms.clone()));
+        }
+        Ok(forms)
+    }
+
+    fn load_source(&mut self, path: &Path, source: &str) -> Result<Value> {
+        let forms = Self::cached_forms(path, source)?;
+        self.eval_forms(forms)
     }
 
     pub fn load(&mut self, source: &str) -> Result<Value> {
         let forms = parse_all(source)?;
+        self.eval_forms(forms)
+    }
+
+    fn eval_forms(&mut self, forms: Vec<Value>) -> Result<Value> {
         let mut last = Value::Nil;
 
         for form in forms {
@@ -1007,7 +1045,61 @@ impl Host for FakeHost {
                 }
                 Ok(ok(Value::Nil))
             }
-            "scan-packed" | "cas" => Ok(err("unsupported")),
+            "compare-and-swap" | "cas" => {
+                let key = args
+                    .first()
+                    .ok_or_else(|| "compare-and-swap needs a key".to_string())?;
+                let (collection, id) = parse_key(key)?;
+                let expected = args.get(1).unwrap_or(&Value::Nil);
+                let entry = args
+                    .get(2)
+                    .cloned()
+                    .ok_or_else(|| "compare-and-swap needs an entry".to_string())?;
+                let current = self
+                    .records
+                    .get(&collection)
+                    .and_then(|records| {
+                        records.iter().find(|record| record_id(record).as_deref() == Some(&id))
+                    })
+                    .cloned();
+                let matches = match version_parts_eval(expected) {
+                    None => current
+                        .as_ref()
+                        .map(|record| matches!(field_value(record, &Value::Keyword("deleted".into())), Value::Bool(true)))
+                        .unwrap_or(true),
+                    Some((revision, origin)) => match &current {
+                        None => return Ok(err("not-found")),
+                        Some(record) => {
+                            let current_revision = field_value(record, &Value::Keyword("revision".into()))
+                                .as_f64()
+                                .unwrap_or(0.0) as i64;
+                            let current_origin = field_value(record, &Value::Keyword("origin".into()))
+                                .as_str()
+                                .unwrap_or("")
+                                .to_string();
+                            current_revision == revision && current_origin == origin
+                        }
+                    },
+                };
+                if !matches {
+                    return Ok(ok(cas_value_eval(
+                        false,
+                        current.expect("a CAS conflict has a current entry"),
+                    )));
+                }
+                let mut records = self.records.remove(&collection).unwrap_or_default();
+                let deleted = matches!(
+                    field_value(&entry, &Value::Keyword("deleted".into())),
+                    Value::Bool(true)
+                );
+                records.retain(|record| record_id(record).as_deref() != Some(&id));
+                if !deleted {
+                    records.push(entry.clone());
+                }
+                self.records.insert(collection, records);
+                Ok(ok(cas_value_eval(true, entry)))
+            }
+            "scan-packed" => Ok(err("unsupported")),
             other => Err(format!("unknown soil:records function `{other}`")),
         }
     }
@@ -1048,6 +1140,37 @@ fn record_value(collection: &str, id: &str, body: &[u8]) -> Value {
             "body",
             Value::List(body.iter().map(|byte| Value::Int(*byte as i64)).collect()),
         ),
+    ])
+}
+
+fn record_id(record: &Value) -> Option<String> {
+    field_value(record, &Value::Keyword("key".into()))
+        .as_list()
+        .and_then(|key| {
+            field_value(
+                &Value::List(key.to_vec()),
+                &Value::Keyword("id".into()),
+            )
+            .as_str()
+            .map(str::to_string)
+        })
+}
+
+fn version_parts_eval(value: &Value) -> Option<(i64, String)> {
+    if matches!(value, Value::Nil) {
+        return None;
+    }
+    let revision = field_value(value, &Value::Keyword("revision".into())).as_f64()? as i64;
+    let origin = field_value(value, &Value::Keyword("origin".into()))
+        .as_str()?
+        .to_string();
+    Some((revision, origin))
+}
+
+fn cas_value_eval(applied: bool, entry: Value) -> Value {
+    Value::List(vec![
+        pair("applied", Value::Bool(applied)),
+        pair("entry", entry),
     ])
 }
 

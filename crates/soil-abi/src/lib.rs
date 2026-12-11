@@ -129,6 +129,26 @@ pub const CONTRACTS: &[Contract] = &[
         )],
     },
     Contract {
+        file: "wit/soil-inference-0.4.0.wit",
+        source: include_str!("../../../wit/soil-inference-0.4.0.wit"),
+        package: "soil:inference@0.4.0",
+        interfaces: &[(
+            "inference",
+            &[
+                "models",
+                "complete",
+                "complete-typed",
+                "embed",
+                "voice-embed",
+                "transcribe",
+                "open-stream",
+                "open-stream-typed",
+                "stream-outcome",
+                "state",
+            ],
+        )],
+    },
+    Contract {
         file: "wit/soil-codec.wit",
         source: include_str!("../../../wit/soil-codec.wit"),
         package: "soil:codec@0.1.0",

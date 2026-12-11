@@ -7,6 +7,14 @@ use soil_lang::sexp::Value;
 use soil_lang::{FakeHost, Host, HostChain, NativeHost, Runtime, SoilRecordsHost, SystemTimeHost};
 
 fn main() -> Result<()> {
+    let handle = std::thread::Builder::new()
+        .stack_size(128 * 1024 * 1024)
+        .spawn(main_inner)
+        .expect("failed to spawn main thread");
+    handle.join().expect("main thread panicked")
+}
+
+fn main_inner() -> Result<()> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut prelude: Option<PathBuf> = None;
     let mut call: Option<String> = Some("main".to_string());
@@ -100,7 +108,10 @@ fn main() -> Result<()> {
                 native = native.with_session(&workspace_root)?;
             }
             if allow_process {
+                eprintln!("allow_process is true, calling with_process");
                 native = native.with_process();
+            } else {
+                eprintln!("allow_process is false");
             }
             if let Some(config) = inference_config {
                 native = native.with_inference(config, inference_profile.as_deref())?;

@@ -17,7 +17,7 @@ interface process {
     write: func(data: list<u8>) -> result<u64, error>;
     read: func(max: u32) -> result<option<list<u8>>, error>;
     read-stderr: func(max: u32) -> result<option<list<u8>>, error>;
-    close: func() -> result<i32, error>;
+    close: func() -> result<s32, error>;
   }
 
   spawn: func(command: string, args: list<string>, cwd: option<string>) -> result<child, error>;

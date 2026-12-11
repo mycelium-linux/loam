@@ -384,6 +384,77 @@ impl LocalRepo {
         self.head()
     }
 
+    /// Join exact accepted predecessor commits into an isolated integration
+    /// checkout. The caller owns the worktree choice; this method refuses a
+    /// dirty checkout, checks the target HEAD CAS, and aborts on conflict so a
+    /// partial merge never becomes the integration commit.
+    pub fn join(
+        &self,
+        commits: &[String],
+        expected: Option<&str>,
+        message: &str,
+    ) -> Result<String> {
+        let head = self.head()?;
+        if let Some(expected) = expected {
+            if head != expected {
+                bail!("CAS mismatch: expected {expected}, HEAD is {head}");
+            }
+        }
+        let status = self.status()?;
+        if status.lines().any(|line| !line.starts_with("##")) {
+            bail!("integration worktree is dirty: {status}");
+        }
+        let target = head.clone();
+        for commit in commits {
+            let resolved = self.resolve(commit)?;
+            let output = Command::new("git")
+                .args([
+                    "-C",
+                    self.root.to_str().unwrap(),
+                    "merge",
+                    "--no-ff",
+                    "--no-edit",
+                    "--no-gpg-sign",
+                    &resolved,
+                ])
+                .output()
+                .context("run git merge")?;
+            if !output.status.success() {
+                let conflicts = Command::new("git")
+                    .args([
+                        "-C",
+                        self.root.to_str().unwrap(),
+                        "diff",
+                        "--name-only",
+                        "--diff-filter=U",
+                    ])
+                    .output()
+                    .ok()
+                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                    .unwrap_or_default();
+                let _ = Command::new("git")
+                    .args(["-C", self.root.to_str().unwrap(), "merge", "--abort"])
+                    .status();
+                let _ = Command::new("git")
+                    .args(["-C", self.root.to_str().unwrap(), "reset", "--hard", &target])
+                    .status();
+                bail!(
+                    "join conflict at {resolved}: {}{}{}",
+                    String::from_utf8_lossy(&output.stderr).trim(),
+                    if conflicts.is_empty() { "" } else { "; conflicts=" },
+                    conflicts
+                );
+            }
+        }
+        let joined = self.head()?;
+        if !message.trim().is_empty() {
+            // The merge commits are already made; the message is the caller's
+            // intent and is retained by the Director attempt record. Do not
+            // rewrite a merge commit just to echo it.
+        }
+        Ok(joined)
+    }
+
     /// Apply a patch, commit it, and check the expected HEAD first.
     pub fn apply(
         &self,
@@ -521,6 +592,71 @@ mod tests {
             std::fs::read_to_string(dir.path().join("hello.txt")).unwrap(),
             "hello from local git\n"
         );
+    }
+
+    fn git(root: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn joins_exact_predecessors_with_target_cas_and_reports_conflict() {
+        let (dir, local) = repo();
+        let root = dir.path();
+        let base = local.head().unwrap();
+
+        git(root, &["checkout", "-qb", "a", &base]);
+        std::fs::write(root.join("a.txt"), b"a\n").unwrap();
+        git(root, &["add", "a.txt"]);
+        git(root, &["commit", "-qm", "a"]);
+        let a = local.head().unwrap();
+
+        git(root, &["checkout", "-qb", "b", &base]);
+        std::fs::write(root.join("b.txt"), b"b\n").unwrap();
+        git(root, &["add", "b.txt"]);
+        git(root, &["commit", "-qm", "b"]);
+        let b = local.head().unwrap();
+
+        git(root, &["checkout", "-qB", "integration", &base]);
+        let joined = local.join(&[a.clone(), b.clone()], Some(&base), "join A+B").unwrap();
+        assert_ne!(joined, base);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a\n");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b\n");
+
+        git(root, &["reset", "-q", "--hard", &base]);
+        let failed = local.join(&[a, b], Some("0000000000000000000000000000000000000000"), "join");
+        assert!(failed.unwrap_err().to_string().contains("CAS mismatch"));
+    }
+
+    #[test]
+    fn a_join_conflict_aborts_without_leaving_a_merge() {
+        let (dir, local) = repo();
+        let root = dir.path();
+        let base = local.head().unwrap();
+        git(root, &["checkout", "-qb", "a", &base]);
+        std::fs::write(root.join("hello.txt"), b"from a\n").unwrap();
+        git(root, &["commit", "-qam", "a"]);
+        let a = local.head().unwrap();
+        git(root, &["checkout", "-qB", "b", &base]);
+        std::fs::write(root.join("hello.txt"), b"from b\n").unwrap();
+        git(root, &["commit", "-qam", "b"]);
+        let b = local.head().unwrap();
+        git(root, &["checkout", "-qB", "integration", &base]);
+        let failed = local.join(&[a, b], Some(&base), "join conflict");
+        let error = failed.unwrap_err().to_string();
+        assert!(error.contains("join conflict"));
+        assert!(error.contains("hello.txt"));
+        assert_eq!(local.head().unwrap(), base);
+        assert!(!local.status().unwrap().contains("hello.txt"));
     }
 
     #[test]
