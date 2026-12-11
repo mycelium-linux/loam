@@ -12,7 +12,7 @@ repository = "https://github.com/mycelium-linux/loam"
 # incompatible `Store` types and two `unibus` copies, so it is declared once
 # here and only here; a bump is one edit that moves every crate together.
 [workspace.dependencies]
-fungos-records = { git = "https://github.com/mycelium-linux/records.git", rev = "1fa03a239b6191f61ecf9d5f9c5284ba9045a1cd" }
+fungos-records = { git = "https://github.com/mycelium-linux/records.git", rev = "527c9daa73b91a6afa3583ccf8a305bb49a79e40" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
