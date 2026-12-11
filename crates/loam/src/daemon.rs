@@ -1013,6 +1013,8 @@ struct ExecutionContextConfig {
     principal_kind: Option<String>,
     #[serde(default)]
     desktop: Option<String>,
+    #[serde(default)]
+    projection_target: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1025,6 +1027,7 @@ struct ExecutionContext {
     principal_actor: Option<String>,
     principal_kind: Option<String>,
     desktop: Option<String>,
+    projection_target: Option<String>,
 }
 
 impl ExecutionContext {
@@ -1105,6 +1108,9 @@ fn read_execution_context_from(dir: &Path, id: &str) -> Result<ExecutionContext>
             .principal_kind
             .filter(|value| !value.trim().is_empty()),
         desktop: config.desktop.filter(|value| !value.trim().is_empty()),
+        projection_target: config
+            .projection_target
+            .filter(|value| !value.trim().is_empty()),
     })
 }
 
@@ -1591,6 +1597,9 @@ impl Daemon {
                 execution
                     .as_ref()
                     .and_then(|execution| execution.desktop.as_deref()),
+                execution
+                    .as_ref()
+                    .and_then(|execution| execution.projection_target.as_deref()),
             )
         {
             runner = runner.with_image_projection(projection);
@@ -1673,8 +1682,9 @@ impl Daemon {
         caller_id: &str,
         caller_principal: Option<&str>,
         caller_desktop: Option<&str>,
+        target_override: Option<&str>,
     ) -> Option<Arc<dyn crate::image_projection::ImageProjection>> {
-        let target_id = self.projection_target.as_deref()?;
+        let target_id = target_override.or(self.projection_target.as_deref())?;
         if target_id == caller_id {
             return None;
         }
@@ -1784,7 +1794,7 @@ impl Daemon {
             let desktop = execution
                 .as_ref()
                 .and_then(|execution| execution.desktop.as_deref());
-            let projection = self.projection_bridge_for(&id, principal, desktop);
+            let projection = self.projection_bridge_for(&id, principal, desktop, None);
             let native = match crate::live_image::LiveImage::start_with_projection(
                 &typed_plan,
                 records,
