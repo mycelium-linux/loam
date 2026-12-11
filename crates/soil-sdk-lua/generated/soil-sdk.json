@@ -4328,6 +4328,834 @@
       "version": "0.3.0"
     },
     {
+      "docs": "Host-mediated language-model inference.\n\nThe host owns provider selection, endpoint discovery, authentication, model\naliases, budgets, and transport. A Spore names a model, messages, and tools.\nCredentials and provider routes never cross this boundary.",
+      "id": "soil:inference@0.4.0",
+      "interfaces": [
+        {
+          "docs": null,
+          "functions": [
+            {
+              "docs": null,
+              "kind": "method",
+              "lua": "cancel",
+              "member": "cancel",
+              "name": "[method]completion-stream.cancel",
+              "params": [
+                {
+                  "name": "self",
+                  "type": "borrow<completion-stream>"
+                }
+              ],
+              "resource": "completion-stream",
+              "result": "result<_, error>"
+            },
+            {
+              "docs": "Read the next chunk. `none` means the timeout elapsed without data.",
+              "kind": "method",
+              "lua": "next",
+              "member": "next",
+              "name": "[method]completion-stream.next",
+              "params": [
+                {
+                  "name": "self",
+                  "type": "borrow<completion-stream>"
+                },
+                {
+                  "name": "timeout-ms",
+                  "type": "u32"
+                }
+              ],
+              "resource": "completion-stream",
+              "result": "result<option<chunk>, error>"
+            },
+            {
+              "docs": "Non-streaming completion.",
+              "kind": "freestanding",
+              "lua": "complete",
+              "member": "complete",
+              "name": "complete",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "request"
+                }
+              ],
+              "resource": null,
+              "result": "result<response, error>"
+            },
+            {
+              "docs": "Non-streaming completion with the structured failure envelope. This is the\nv0.4.0 path; `complete` above keeps the v0.3.0 `error` enum for adapters\nthat have not migrated yet.",
+              "kind": "freestanding",
+              "lua": "complete_typed",
+              "member": "complete-typed",
+              "name": "complete-typed",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "request"
+                }
+              ],
+              "resource": null,
+              "result": "result<response, failure>"
+            },
+            {
+              "docs": "Non-streaming text embeddings. The host scrubs every input before it\nleaves the process and returns vectors in input order.",
+              "kind": "freestanding",
+              "lua": "embed",
+              "member": "embed",
+              "name": "embed",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "embed-request"
+                }
+              ],
+              "resource": null,
+              "result": "result<embed-response, error>"
+            },
+            {
+              "docs": "List models visible to this host/profile.",
+              "kind": "freestanding",
+              "lua": "models",
+              "member": "models",
+              "name": "models",
+              "params": [],
+              "resource": null,
+              "result": "result<list<model>, error>"
+            },
+            {
+              "docs": "Open a streaming completion. The returned resource is bounded by the host\nsession and must be cancelled or dropped when the guest is done.",
+              "kind": "freestanding",
+              "lua": "open_stream",
+              "member": "open-stream",
+              "name": "open-stream",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "request"
+                }
+              ],
+              "resource": null,
+              "result": "result<own<completion-stream>, error>"
+            },
+            {
+              "docs": "Open a typed streaming completion. The stream yields chunks and then ends\nin exactly one terminal outcome; a premature EOF is `stream-interrupted`\nwith `partial: true`, never a silent success.",
+              "kind": "freestanding",
+              "lua": "open_stream_typed",
+              "member": "open-stream-typed",
+              "name": "open-stream-typed",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "request"
+                }
+              ],
+              "resource": null,
+              "result": "result<own<completion-stream>, failure>"
+            },
+            {
+              "docs": null,
+              "kind": "freestanding",
+              "lua": "state",
+              "member": "state",
+              "name": "state",
+              "params": [],
+              "resource": null,
+              "result": "result<inference-state, error>"
+            },
+            {
+              "docs": "Report the terminal outcome of a stream once it has ended. Idempotent:\na second call returns the same outcome and does not re-run the turn.",
+              "kind": "freestanding",
+              "lua": "stream_outcome",
+              "member": "stream-outcome",
+              "name": "stream-outcome",
+              "params": [
+                {
+                  "name": "handle",
+                  "type": "borrow<completion-stream>"
+                }
+              ],
+              "resource": null,
+              "result": "result<outcome, failure>"
+            },
+            {
+              "docs": "Non-streaming speech-to-text. PCM16 goes to the host's STT route, never to\nthe chat route. Segments and words stay in provider order.",
+              "kind": "freestanding",
+              "lua": "transcribe",
+              "member": "transcribe",
+              "name": "transcribe",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "transcribe-request"
+                }
+              ],
+              "resource": null,
+              "result": "result<transcribe-response, error>"
+            },
+            {
+              "docs": "Non-streaming speaker embedding. This is an audio path, deliberately\nseparate from text `embed`: it sends PCM16, not scrubbed text.",
+              "kind": "freestanding",
+              "lua": "voice_embed",
+              "member": "voice-embed",
+              "name": "voice-embed",
+              "params": [
+                {
+                  "name": "request",
+                  "type": "voice-embedding-request"
+                }
+              ],
+              "resource": null,
+              "result": "result<voice-embedding-response, error>"
+            }
+          ],
+          "id": "soil:inference@0.4.0/inference",
+          "name": "inference",
+          "types": [
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "name",
+                  "type": "string"
+                },
+                {
+                  "name": "mime-type",
+                  "type": "string"
+                },
+                {
+                  "name": "data",
+                  "type": "list<u8>"
+                },
+                {
+                  "name": "extracted-text",
+                  "type": "option<string>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Attachment",
+              "name": "attachment"
+            },
+            {
+              "cases": [
+                "chat",
+                "tools",
+                "vision",
+                "embeddings",
+                "rerank",
+                "transcription",
+                "speech"
+              ],
+              "docs": "What a model can do. A host fills these from its provider catalog; a\nguest uses them to pick a tier without hardcoding provider names.",
+              "kind": "enum",
+              "lua": "Capability",
+              "name": "capability"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "data",
+                  "type": "list<u8>"
+                },
+                {
+                  "name": "done",
+                  "type": "bool"
+                }
+              ],
+              "kind": "record",
+              "lua": "Chunk",
+              "name": "chunk"
+            },
+            {
+              "docs": "Streaming response handle. The guest polls it at its own cadence.",
+              "kind": "resource",
+              "lua": "CompletionStream",
+              "name": "completion-stream"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "inputs",
+                  "type": "list<string>"
+                },
+                {
+                  "name": "dimensions",
+                  "type": "option<u32>"
+                },
+                {
+                  "name": "prompt-cache-key",
+                  "type": "option<string>"
+                }
+              ],
+              "kind": "record",
+              "lua": "EmbedRequest",
+              "name": "embed-request"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "vectors",
+                  "type": "list<list<f32>>"
+                },
+                {
+                  "name": "usage",
+                  "type": "option<embed-usage>"
+                }
+              ],
+              "kind": "record",
+              "lua": "EmbedResponse",
+              "name": "embed-response"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "prompt-tokens",
+                  "type": "u32"
+                },
+                {
+                  "name": "total-tokens",
+                  "type": "u32"
+                }
+              ],
+              "kind": "record",
+              "lua": "EmbedUsage",
+              "name": "embed-usage"
+            },
+            {
+              "cases": [
+                "denied",
+                "not-ready",
+                "over-budget",
+                "invalid",
+                "unavailable",
+                "auth",
+                "io",
+                "unsupported"
+              ],
+              "docs": null,
+              "kind": "enum",
+              "lua": "Error",
+              "name": "error"
+            },
+            {
+              "docs": "Structured, sanitized failure envelope. Never carries prompts, completions,\ncredentials or provider payloads.",
+              "fields": [
+                {
+                  "name": "kind",
+                  "type": "failure-kind"
+                },
+                {
+                  "name": "message",
+                  "type": "string"
+                },
+                {
+                  "name": "retryable",
+                  "type": "bool"
+                },
+                {
+                  "name": "retry-after-ms",
+                  "type": "option<u32>"
+                },
+                {
+                  "name": "correlation-id",
+                  "type": "string"
+                },
+                {
+                  "name": "provider",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "backend",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "model",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "account-alias",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "status",
+                  "type": "option<u16>"
+                },
+                {
+                  "name": "attempts",
+                  "type": "u32"
+                }
+              ],
+              "kind": "record",
+              "lua": "Failure",
+              "name": "failure"
+            },
+            {
+              "cases": [
+                "rate-limit",
+                "quota",
+                "auth",
+                "permission",
+                "model-missing",
+                "unavailable",
+                "backend-unreachable",
+                "resource-exhausted",
+                "context-overflow",
+                "invalid-request",
+                "deadline",
+                "stream-interrupted",
+                "cancelled",
+                "provider",
+                "internal"
+              ],
+              "docs": "Structured failure taxonomy. A host maps every provider/transport failure\ninto exactly one of these kinds so a guest can branch on the failure\ninstead of matching message strings.",
+              "kind": "enum",
+              "lua": "FailureKind",
+              "name": "failure-kind"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "ready",
+                  "type": "bool"
+                },
+                {
+                  "name": "provider",
+                  "type": "string"
+                },
+                {
+                  "name": "model",
+                  "type": "string"
+                }
+              ],
+              "kind": "record",
+              "lua": "InferenceState",
+              "name": "inference-state"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "role",
+                  "type": "role"
+                },
+                {
+                  "name": "content",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "name",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "tool-call-id",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "tool-calls",
+                  "type": "list<tool-call>"
+                },
+                {
+                  "name": "attachments",
+                  "type": "list<attachment>"
+                },
+                {
+                  "name": "reasoning",
+                  "type": "option<string>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Message",
+              "name": "message"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "provider",
+                  "type": "string"
+                },
+                {
+                  "name": "context-window",
+                  "type": "option<u32>"
+                },
+                {
+                  "name": "tier",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "capabilities",
+                  "type": "list<capability>"
+                },
+                {
+                  "name": "embedding-dimensions",
+                  "type": "option<u32>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Model",
+              "name": "model"
+            },
+            {
+              "cases": [
+                {
+                  "name": "completed",
+                  "type": "response"
+                },
+                {
+                  "name": "failed",
+                  "type": "failure"
+                },
+                {
+                  "name": "cancelled",
+                  "type": null
+                }
+              ],
+              "docs": "Terminal outcome of one turn. Exactly one of these is reported.",
+              "kind": "variant",
+              "lua": "Outcome",
+              "name": "outcome"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "messages",
+                  "type": "list<message>"
+                },
+                {
+                  "name": "tools",
+                  "type": "list<tool>"
+                },
+                {
+                  "name": "max-output-tokens",
+                  "type": "option<u32>"
+                },
+                {
+                  "name": "temperature",
+                  "type": "option<f32>"
+                },
+                {
+                  "name": "prompt-cache-key",
+                  "type": "option<string>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Request",
+              "name": "request"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "message",
+                  "type": "message"
+                },
+                {
+                  "name": "finish-reason",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "usage",
+                  "type": "option<usage>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Response",
+              "name": "response"
+            },
+            {
+              "cases": [
+                "system",
+                "user",
+                "assistant",
+                "tool"
+              ],
+              "docs": null,
+              "kind": "enum",
+              "lua": "Role",
+              "name": "role"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "text",
+                  "type": "string"
+                },
+                {
+                  "name": "start-ms",
+                  "type": "u32"
+                },
+                {
+                  "name": "end-ms",
+                  "type": "u32"
+                },
+                {
+                  "name": "speaker",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "words",
+                  "type": "list<word>"
+                },
+                {
+                  "name": "confidence",
+                  "type": "option<f32>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Segment",
+              "name": "segment"
+            },
+            {
+              "docs": "Additional chunk metadata a host may attach to a streaming turn.",
+              "fields": [
+                {
+                  "name": "partial",
+                  "type": "bool"
+                },
+                {
+                  "name": "usage",
+                  "type": "option<usage>"
+                }
+              ],
+              "kind": "record",
+              "lua": "StreamStatus",
+              "name": "stream-status"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "name",
+                  "type": "string"
+                },
+                {
+                  "name": "description",
+                  "type": "string"
+                },
+                {
+                  "name": "parameters",
+                  "type": "string"
+                }
+              ],
+              "kind": "record",
+              "lua": "Tool",
+              "name": "tool"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "id",
+                  "type": "string"
+                },
+                {
+                  "name": "name",
+                  "type": "string"
+                },
+                {
+                  "name": "arguments",
+                  "type": "string"
+                }
+              ],
+              "kind": "record",
+              "lua": "ToolCall",
+              "name": "tool-call"
+            },
+            {
+              "docs": "One PCM16LE mono utterance or window for transcription. The host owns the\nSTT route and model; the guest only names the audio and optional language.",
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "sample-rate",
+                  "type": "u32"
+                },
+                {
+                  "name": "pcm16",
+                  "type": "list<u8>"
+                },
+                {
+                  "name": "language",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "prompt",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "timestamps",
+                  "type": "bool"
+                },
+                {
+                  "name": "diarize",
+                  "type": "bool"
+                }
+              ],
+              "kind": "record",
+              "lua": "TranscribeRequest",
+              "name": "transcribe-request"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "text",
+                  "type": "string"
+                },
+                {
+                  "name": "language",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "duration-ms",
+                  "type": "option<u32>"
+                },
+                {
+                  "name": "segments",
+                  "type": "list<segment>"
+                }
+              ],
+              "kind": "record",
+              "lua": "TranscribeResponse",
+              "name": "transcribe-response"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "prompt-tokens",
+                  "type": "u32"
+                },
+                {
+                  "name": "completion-tokens",
+                  "type": "u32"
+                },
+                {
+                  "name": "total-tokens",
+                  "type": "u32"
+                }
+              ],
+              "kind": "record",
+              "lua": "Usage",
+              "name": "usage"
+            },
+            {
+              "docs": "One PCM16LE mono utterance for speaker/voice embedding. The model and\ncheckpoint are named explicitly: voice templates are only comparable to\nembeddings from the same pipeline.",
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "checkpoint",
+                  "type": "string"
+                },
+                {
+                  "name": "sample-rate",
+                  "type": "u32"
+                },
+                {
+                  "name": "dimensions",
+                  "type": "option<u32>"
+                },
+                {
+                  "name": "pcm16",
+                  "type": "list<u8>"
+                }
+              ],
+              "kind": "record",
+              "lua": "VoiceEmbeddingRequest",
+              "name": "voice-embedding-request"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "model",
+                  "type": "string"
+                },
+                {
+                  "name": "embedding",
+                  "type": "list<f32>"
+                },
+                {
+                  "name": "usage",
+                  "type": "option<embed-usage>"
+                }
+              ],
+              "kind": "record",
+              "lua": "VoiceEmbeddingResponse",
+              "name": "voice-embedding-response"
+            },
+            {
+              "docs": null,
+              "fields": [
+                {
+                  "name": "text",
+                  "type": "string"
+                },
+                {
+                  "name": "start-ms",
+                  "type": "u32"
+                },
+                {
+                  "name": "end-ms",
+                  "type": "u32"
+                },
+                {
+                  "name": "speaker",
+                  "type": "option<string>"
+                },
+                {
+                  "name": "confidence",
+                  "type": "option<f32>"
+                }
+              ],
+              "kind": "record",
+              "lua": "Word",
+              "name": "word"
+            }
+          ]
+        }
+      ],
+      "name": "inference",
+      "namespace": "soil",
+      "version": "0.4.0"
+    },
+    {
       "docs": "Shared normalized input types.\n\nPresentation surfaces (Canvas, Terminal, imported surfaces) use the same\nsemantic key, pointer, scroll and text vocabulary. The host owns platform\nkeycode and IME translation; guests only see these normalized values.",
       "id": "soil:input@1.0.0",
       "interfaces": [
@@ -7161,6 +7989,137 @@
         }
       ],
       "name": "principal",
+      "namespace": "soil",
+      "version": "0.1.0"
+    },
+    {
+      "docs": "Process spawning with bidirectional pipes.\n\nThe host owns child processes and their stdio pipes. Soil gets opaque\nhandles. This is the native adapter behind `soil:process`; it is\ndeliberately opt-in (`--allow-process`) like `session.exec`.",
+      "id": "soil:process@0.1.0",
+      "interfaces": [
+        {
+          "docs": null,
+          "functions": [
+            {
+              "docs": null,
+              "kind": "method",
+              "lua": "close",
+              "member": "close",
+              "name": "[method]child.close",
+              "params": [
+                {
+                  "name": "self",
+                  "type": "borrow<child>"
+                }
+              ],
+              "resource": "child",
+              "result": "result<s32, error>"
+            },
+            {
+              "docs": null,
+              "kind": "method",
+              "lua": "read",
+              "member": "read",
+              "name": "[method]child.read",
+              "params": [
+                {
+                  "name": "self",
+                  "type": "borrow<child>"
+                },
+                {
+                  "name": "max",
+                  "type": "u32"
+                }
+              ],
+              "resource": "child",
+              "result": "result<option<list<u8>>, error>"
+            },
+            {
+              "docs": null,
+              "kind": "method",
+              "lua": "read_stderr",
+              "member": "read-stderr",
+              "name": "[method]child.read-stderr",
+              "params": [
+                {
+                  "name": "self",
+                  "type": "borrow<child>"
+                },
+                {
+                  "name": "max",
+                  "type": "u32"
+                }
+              ],
+              "resource": "child",
+              "result": "result<option<list<u8>>, error>"
+            },
+            {
+              "docs": null,
+              "kind": "method",
+              "lua": "write",
+              "member": "write",
+              "name": "[method]child.write",
+              "params": [
+                {
+                  "name": "self",
+                  "type": "borrow<child>"
+                },
+                {
+                  "name": "data",
+                  "type": "list<u8>"
+                }
+              ],
+              "resource": "child",
+              "result": "result<u64, error>"
+            },
+            {
+              "docs": null,
+              "kind": "freestanding",
+              "lua": "spawn",
+              "member": "spawn",
+              "name": "spawn",
+              "params": [
+                {
+                  "name": "command",
+                  "type": "string"
+                },
+                {
+                  "name": "args",
+                  "type": "list<string>"
+                },
+                {
+                  "name": "cwd",
+                  "type": "option<string>"
+                }
+              ],
+              "resource": null,
+              "result": "result<own<child>, error>"
+            }
+          ],
+          "id": "soil:process@0.1.0/process",
+          "name": "process",
+          "types": [
+            {
+              "docs": null,
+              "kind": "resource",
+              "lua": "Child",
+              "name": "child"
+            },
+            {
+              "cases": [
+                "denied",
+                "not-found",
+                "invalid",
+                "io"
+              ],
+              "docs": null,
+              "kind": "enum",
+              "lua": "Error",
+              "name": "error"
+            }
+          ]
+        }
+      ],
+      "name": "process",
       "namespace": "soil",
       "version": "0.1.0"
     },

@@ -693,6 +693,101 @@ function M.soil.inference.inference.voice_embed(args)
   return dispatch("soil:inference@0.3.0/inference", "voice-embed", args)
 end
 M.soil.inference = M.soil.inference.inference
+M.soil.inference.inference.types.Attachment = { fields = { { name = "name", type = "string" }, { name = "mime-type", type = "string" }, { name = "data", type = "list<u8>" }, { name = "extracted-text", type = "option<string>" } } }
+M.soil.inference.inference.types.Capability = { CHAT = "chat", TOOLS = "tools", VISION = "vision", EMBEDDINGS = "embeddings", RERANK = "rerank", TRANSCRIPTION = "transcription", SPEECH = "speech" }
+M.soil.inference.inference.types.Chunk = { fields = { { name = "data", type = "list<u8>" }, { name = "done", type = "bool" } } }
+M.soil.inference.inference.types.CompletionStream = { resource = true }
+M.soil.inference.inference.types.EmbedRequest = { fields = { { name = "model", type = "string" }, { name = "inputs", type = "list<string>" }, { name = "dimensions", type = "option<u32>" }, { name = "prompt-cache-key", type = "option<string>" } } }
+M.soil.inference.inference.types.EmbedResponse = { fields = { { name = "model", type = "string" }, { name = "vectors", type = "list<list<f32>>" }, { name = "usage", type = "option<embed-usage>" } } }
+M.soil.inference.inference.types.EmbedUsage = { fields = { { name = "prompt-tokens", type = "u32" }, { name = "total-tokens", type = "u32" } } }
+M.soil.inference.inference.types.Error = { DENIED = "denied", NOT_READY = "not-ready", OVER_BUDGET = "over-budget", INVALID = "invalid", UNAVAILABLE = "unavailable", AUTH = "auth", IO = "io", UNSUPPORTED = "unsupported" }
+M.soil.inference.inference.types.Failure = { fields = { { name = "kind", type = "failure-kind" }, { name = "message", type = "string" }, { name = "retryable", type = "bool" }, { name = "retry-after-ms", type = "option<u32>" }, { name = "correlation-id", type = "string" }, { name = "provider", type = "option<string>" }, { name = "backend", type = "option<string>" }, { name = "model", type = "option<string>" }, { name = "account-alias", type = "option<string>" }, { name = "status", type = "option<u16>" }, { name = "attempts", type = "u32" } } }
+M.soil.inference.inference.types.FailureKind = { RATE_LIMIT = "rate-limit", QUOTA = "quota", AUTH = "auth", PERMISSION = "permission", MODEL_MISSING = "model-missing", UNAVAILABLE = "unavailable", BACKEND_UNREACHABLE = "backend-unreachable", RESOURCE_EXHAUSTED = "resource-exhausted", CONTEXT_OVERFLOW = "context-overflow", INVALID_REQUEST = "invalid-request", DEADLINE = "deadline", STREAM_INTERRUPTED = "stream-interrupted", CANCELLED = "cancelled", PROVIDER = "provider", INTERNAL = "internal" }
+M.soil.inference.inference.types.InferenceState = { fields = { { name = "ready", type = "bool" }, { name = "provider", type = "string" }, { name = "model", type = "string" } } }
+M.soil.inference.inference.types.Message = { fields = { { name = "role", type = "role" }, { name = "content", type = "option<string>" }, { name = "name", type = "option<string>" }, { name = "tool-call-id", type = "option<string>" }, { name = "tool-calls", type = "list<tool-call>" }, { name = "attachments", type = "list<attachment>" }, { name = "reasoning", type = "option<string>" } } }
+M.soil.inference.inference.types.Model = { fields = { { name = "id", type = "string" }, { name = "provider", type = "string" }, { name = "context-window", type = "option<u32>" }, { name = "tier", type = "option<string>" }, { name = "capabilities", type = "list<capability>" }, { name = "embedding-dimensions", type = "option<u32>" } } }
+M.soil.inference.inference.types.Outcome = { COMPLETED = "completed", FAILED = "failed", CANCELLED = "cancelled" }
+M.soil.inference.inference.types.Request = { fields = { { name = "model", type = "string" }, { name = "messages", type = "list<message>" }, { name = "tools", type = "list<tool>" }, { name = "max-output-tokens", type = "option<u32>" }, { name = "temperature", type = "option<f32>" }, { name = "prompt-cache-key", type = "option<string>" } } }
+M.soil.inference.inference.types.Response = { fields = { { name = "model", type = "string" }, { name = "message", type = "message" }, { name = "finish-reason", type = "option<string>" }, { name = "usage", type = "option<usage>" } } }
+M.soil.inference.inference.types.Role = { SYSTEM = "system", USER = "user", ASSISTANT = "assistant", TOOL = "tool" }
+M.soil.inference.inference.types.Segment = { fields = { { name = "text", type = "string" }, { name = "start-ms", type = "u32" }, { name = "end-ms", type = "u32" }, { name = "speaker", type = "option<string>" }, { name = "words", type = "list<word>" }, { name = "confidence", type = "option<f32>" } } }
+M.soil.inference.inference.types.StreamStatus = { fields = { { name = "partial", type = "bool" }, { name = "usage", type = "option<usage>" } } }
+M.soil.inference.inference.types.Tool = { fields = { { name = "name", type = "string" }, { name = "description", type = "string" }, { name = "parameters", type = "string" } } }
+M.soil.inference.inference.types.ToolCall = { fields = { { name = "id", type = "string" }, { name = "name", type = "string" }, { name = "arguments", type = "string" } } }
+M.soil.inference.inference.types.TranscribeRequest = { fields = { { name = "model", type = "string" }, { name = "sample-rate", type = "u32" }, { name = "pcm16", type = "list<u8>" }, { name = "language", type = "option<string>" }, { name = "prompt", type = "option<string>" }, { name = "timestamps", type = "bool" }, { name = "diarize", type = "bool" } } }
+M.soil.inference.inference.types.TranscribeResponse = { fields = { { name = "model", type = "string" }, { name = "text", type = "string" }, { name = "language", type = "option<string>" }, { name = "duration-ms", type = "option<u32>" }, { name = "segments", type = "list<segment>" } } }
+M.soil.inference.inference.types.Usage = { fields = { { name = "prompt-tokens", type = "u32" }, { name = "completion-tokens", type = "u32" }, { name = "total-tokens", type = "u32" } } }
+M.soil.inference.inference.types.VoiceEmbeddingRequest = { fields = { { name = "model", type = "string" }, { name = "checkpoint", type = "string" }, { name = "sample-rate", type = "u32" }, { name = "dimensions", type = "option<u32>" }, { name = "pcm16", type = "list<u8>" } } }
+M.soil.inference.inference.types.VoiceEmbeddingResponse = { fields = { { name = "model", type = "string" }, { name = "embedding", type = "list<f32>" }, { name = "usage", type = "option<embed-usage>" } } }
+M.soil.inference.inference.types.Word = { fields = { { name = "text", type = "string" }, { name = "start-ms", type = "u32" }, { name = "end-ms", type = "u32" }, { name = "speaker", type = "option<string>" }, { name = "confidence", type = "option<f32>" } } }
+-- WIT: [method]completion-stream.cancel -> result<_, error>
+function M.soil.inference.inference.CompletionStream:cancel(args)
+  return dispatch("soil:inference@0.4.0/inference", "completion-stream.cancel", args, self)
+end
+--- Read the next chunk. `none` means the timeout elapsed without data.
+-- WIT: [method]completion-stream.next -> result<option<chunk>, error>
+function M.soil.inference.inference.CompletionStream:next(args)
+  return dispatch("soil:inference@0.4.0/inference", "completion-stream.next", args, self)
+end
+--- Non-streaming completion.
+-- WIT: complete -> result<response, error>
+function M.soil.inference.inference.complete(args)
+  return dispatch("soil:inference@0.4.0/inference", "complete", args)
+end
+--- Non-streaming completion with the structured failure envelope. This is the
+--- v0.4.0 path; `complete` above keeps the v0.3.0 `error` enum for adapters
+--- that have not migrated yet.
+-- WIT: complete-typed -> result<response, failure>
+function M.soil.inference.inference.complete_typed(args)
+  return dispatch("soil:inference@0.4.0/inference", "complete-typed", args)
+end
+--- Non-streaming text embeddings. The host scrubs every input before it
+--- leaves the process and returns vectors in input order.
+-- WIT: embed -> result<embed-response, error>
+function M.soil.inference.inference.embed(args)
+  return dispatch("soil:inference@0.4.0/inference", "embed", args)
+end
+--- List models visible to this host/profile.
+-- WIT: models -> result<list<model>, error>
+function M.soil.inference.inference.models(args)
+  return dispatch("soil:inference@0.4.0/inference", "models", args)
+end
+--- Open a streaming completion. The returned resource is bounded by the host
+--- session and must be cancelled or dropped when the guest is done.
+-- WIT: open-stream -> result<own<completion-stream>, error>
+function M.soil.inference.inference.open_stream(args)
+  return dispatch("soil:inference@0.4.0/inference", "open-stream", args)
+end
+--- Open a typed streaming completion. The stream yields chunks and then ends
+--- in exactly one terminal outcome; a premature EOF is `stream-interrupted`
+--- with `partial: true`, never a silent success.
+-- WIT: open-stream-typed -> result<own<completion-stream>, failure>
+function M.soil.inference.inference.open_stream_typed(args)
+  return dispatch("soil:inference@0.4.0/inference", "open-stream-typed", args)
+end
+-- WIT: state -> result<inference-state, error>
+function M.soil.inference.inference.state(args)
+  return dispatch("soil:inference@0.4.0/inference", "state", args)
+end
+--- Report the terminal outcome of a stream once it has ended. Idempotent:
+--- a second call returns the same outcome and does not re-run the turn.
+-- WIT: stream-outcome -> result<outcome, failure>
+function M.soil.inference.inference.stream_outcome(args)
+  return dispatch("soil:inference@0.4.0/inference", "stream-outcome", args)
+end
+--- Non-streaming speech-to-text. PCM16 goes to the host's STT route, never to
+--- the chat route. Segments and words stay in provider order.
+-- WIT: transcribe -> result<transcribe-response, error>
+function M.soil.inference.inference.transcribe(args)
+  return dispatch("soil:inference@0.4.0/inference", "transcribe", args)
+end
+--- Non-streaming speaker embedding. This is an audio path, deliberately
+--- separate from text `embed`: it sends PCM16, not scrubbed text.
+-- WIT: voice-embed -> result<voice-embedding-response, error>
+function M.soil.inference.inference.voice_embed(args)
+  return dispatch("soil:inference@0.4.0/inference", "voice-embed", args)
+end
+M.soil.inference = M.soil.inference.inference
 M.soil.input = M.soil.input or {}
 M.soil.input.types = M.soil.input.types or {}
 M.soil.input.types.types = M.soil.input.types.types or {}
@@ -1113,6 +1208,33 @@ function M.soil.principal.principal.signing_key(args)
   return dispatch("soil:principal@0.1.0/principal", "signing-key", args)
 end
 M.soil.principal = M.soil.principal.principal
+M.soil.process = M.soil.process or {}
+M.soil.process.process = M.soil.process.process or {}
+M.soil.process.process.types = M.soil.process.process.types or {}
+M.soil.process.process.types.Child = { resource = true }
+M.soil.process.process.types.Error = { DENIED = "denied", NOT_FOUND = "not-found", INVALID = "invalid", IO = "io" }
+M.soil.process.process.Child = M.soil.process.process.Child or {}
+-- WIT: [method]child.close -> result<s32, error>
+function M.soil.process.process.Child:close(args)
+  return dispatch("soil:process@0.1.0/process", "child.close", args, self)
+end
+-- WIT: [method]child.read -> result<option<list<u8>>, error>
+function M.soil.process.process.Child:read(args)
+  return dispatch("soil:process@0.1.0/process", "child.read", args, self)
+end
+-- WIT: [method]child.read-stderr -> result<option<list<u8>>, error>
+function M.soil.process.process.Child:read_stderr(args)
+  return dispatch("soil:process@0.1.0/process", "child.read-stderr", args, self)
+end
+-- WIT: [method]child.write -> result<u64, error>
+function M.soil.process.process.Child:write(args)
+  return dispatch("soil:process@0.1.0/process", "child.write", args, self)
+end
+-- WIT: spawn -> result<own<child>, error>
+function M.soil.process.process.spawn(args)
+  return dispatch("soil:process@0.1.0/process", "spawn", args)
+end
+M.soil.process = M.soil.process.process
 M.soil.records = M.soil.records or {}
 M.soil.records.records = M.soil.records.records or {}
 M.soil.records.records.types = M.soil.records.records.types or {}
