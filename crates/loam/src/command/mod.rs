@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use wasmtime::component::Resource;
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{
-    WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
+    FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
     p2::{
         bindings::sync::Command,
         pipe::{MemoryInputPipe, MemoryOutputPipe},
@@ -157,6 +157,7 @@ pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:unibus",
     "soil:mcp",
     "soil:streams",
+    "loam:image-project",
 ];
 
 #[derive(Debug, Clone)]
@@ -789,6 +790,7 @@ pub struct CommandRunner {
     /// the command declares `soil:streams`; a command without it cannot accept
     /// a session even if the host runs listeners.
     streams: Option<Arc<crate::stream::StreamHub>>,
+    image_projection: Option<Arc<dyn crate::image_projection::ImageProjection>>,
     components: Mutex<BTreeMap<PathBuf, Arc<wasmtime::component::Component>>>,
 }
 
@@ -805,6 +807,7 @@ impl CommandRunner {
             http: None,
             bus,
             streams: None,
+            image_projection: None,
             components: Mutex::new(BTreeMap::new()),
         })
     }
@@ -812,6 +815,16 @@ impl CommandRunner {
     /// Link `soil:streams` to the host's accepted-session queue.
     pub fn with_streams(mut self, hub: crate::stream::StreamHub) -> Self {
         self.streams = Some(Arc::new(hub));
+        self
+    }
+
+    /// Link the protocol-neutral projection primitive for a Soil command that
+    /// declares `loam:image-project`.
+    pub fn with_image_projection(
+        mut self,
+        projection: Arc<dyn crate::image_projection::ImageProjection>,
+    ) -> Self {
+        self.image_projection = Some(projection);
         self
     }
 
@@ -952,6 +965,12 @@ impl CommandRunner {
         if bus.is_some() {
             crate::unibus::add_to_linker::<Host>(&mut linker)?;
         }
+        if entry.requires.iter().any(|cap| cap == "loam:image-project") {
+            if self.image_projection.is_none() {
+                bail!("command requires loam:image-project but no projection target is configured");
+            }
+            crate::image_projection::add_to_linker::<Host>(&mut linker)?;
+        }
         let streams = if entry
             .requires
             .iter()
@@ -976,6 +995,9 @@ impl CommandRunner {
         wasi.stdin(MemoryInputPipe::new(request.stdin.clone()));
         wasi.stdout(stdout.clone());
         wasi.stderr(stderr.clone());
+        // A command package is a bundle, not a path into the caller's tree.
+        // Source/sidecar files it carries are visible read-only under /work.
+        wasi.preopened_dir(&entry.package, "/work", FsPerms::ReadOnly)?;
 
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)
@@ -1002,6 +1024,7 @@ impl CommandRunner {
                 http,
                 bus,
                 ipc,
+                image_projection: self.image_projection.clone(),
             },
         );
         store.limiter(|host| &mut host.limits);
@@ -1049,6 +1072,90 @@ impl CommandRunner {
     }
 }
 
+impl crate::image_projection::loam::image_project::projection::Host for Host {
+    fn catalog(
+        &mut self,
+    ) -> std::result::Result<Vec<crate::image_projection::Capability>, crate::image_projection::Error>
+    {
+        let Some(target) = self.image_projection.as_ref() else {
+            return Err(crate::image_projection::Error::Unavailable);
+        };
+        let functions = target.catalog().map_err(|error| {
+            let text = error.to_string().to_ascii_lowercase();
+            if text.contains("not authorized") || text.contains("denied") {
+                crate::image_projection::Error::Denied
+            } else if text.contains("unknown projected tool") || text.contains("not present") {
+                crate::image_projection::Error::NotFound
+            } else if text.contains("over the") && text.contains("bound") {
+                crate::image_projection::Error::OverBudget
+            } else {
+                crate::image_projection::Error::Invalid
+            }
+        })?;
+        Ok(functions
+            .into_iter()
+            .map(|f| crate::image_projection::Capability {
+                interface_name: f.interface,
+                function: f.function,
+                input_schema: f.tool.input_schema.to_string(),
+                output_schema: f.tool.output_schema.to_string(),
+                result_kind: f.result_kind,
+            })
+            .collect())
+    }
+
+    fn call(
+        &mut self,
+        tool: String,
+        arguments: String,
+    ) -> std::result::Result<crate::image_projection::Content, crate::image_projection::Error> {
+        let Some(target) = self.image_projection.as_ref() else {
+            return Err(crate::image_projection::Error::Unavailable);
+        };
+        let invocation = target.call(&tool, &arguments).map_err(|error| {
+            let text = error.to_string().to_ascii_lowercase();
+            if text.contains("not authorized") || text.contains("denied") {
+                crate::image_projection::Error::Denied
+            } else if text.contains("unknown projected tool") || text.contains("not present") {
+                crate::image_projection::Error::NotFound
+            } else if text.contains("over the") && text.contains("bound") {
+                crate::image_projection::Error::OverBudget
+            } else {
+                crate::image_projection::Error::Invalid
+            }
+        })?;
+        let bytes = if invocation.result_kind == "list<u8>" {
+            invocation.value.as_array().and_then(|values| {
+                values
+                    .iter()
+                    .map(|v| v.as_u64().and_then(|b| u8::try_from(b).ok()))
+                    .collect::<Option<Vec<u8>>>()
+            })
+        } else {
+            None
+        };
+        let data_base64 = bytes.as_ref().map(|bytes| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        });
+        let uri = if invocation.result_kind == "string" {
+            invocation.value.as_str().map(str::to_string)
+        } else {
+            None
+        };
+        let byte_length = bytes.as_ref().map_or(0, |bytes| bytes.len() as u64);
+        Ok(crate::image_projection::Content {
+            result_kind: invocation.result_kind,
+            json: serde_json::to_string(&invocation.value)
+                .map_err(|_| crate::image_projection::Error::Invalid)?,
+            bytes,
+            data_base64,
+            uri,
+            byte_length,
+        })
+    }
+}
+
 struct Host {
     wasi: WasiCtx,
     table: wasmtime::component::ResourceTable,
@@ -1066,6 +1173,7 @@ struct Host {
     streams: Option<Arc<crate::stream::StreamHub>>,
     /// `loam:plugin/ipc` backend, when a plugin provider named a sidecar.
     ipc: Option<Box<dyn crate::command::plugin_ipc::Backend>>,
+    image_projection: Option<Arc<dyn crate::image_projection::ImageProjection>>,
 }
 
 impl vfs::Host for Host {

@@ -1573,12 +1573,28 @@ impl Daemon {
             .and_then(ExecutionContext::records_binding)
             .or_else(|| self.records.clone());
         let plugins = self.plugins.read().expect("plugin lock poisoned").clone();
-        let runner = match CommandRunner::new(records, self.bus.clone()) {
+        let mut runner = match CommandRunner::new(records, self.bus.clone()) {
             Ok(runner) => runner
                 .with_plugins(plugins)
                 .with_streams(self.streams.clone()),
             Err(failure) => return error(format!("{failure:#}")),
         };
+        if execution
+            .as_ref()
+            .and_then(|execution| execution.principal_actor.as_deref())
+            .is_some()
+            && let Some(projection) = self.projection_bridge_for(
+                &id,
+                execution
+                    .as_ref()
+                    .and_then(|execution| execution.principal_actor.as_deref()),
+                execution
+                    .as_ref()
+                    .and_then(|execution| execution.desktop.as_deref()),
+            )
+        {
+            runner = runner.with_image_projection(projection);
+        }
         let cancel = runner.engine().clone();
         let mut env = env;
         if let Some(execution) = &execution {
