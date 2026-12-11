@@ -33,6 +33,7 @@ use crate::{
     mcp_projection::{Invocation, Policy, ProjectedFunction, Projection},
     policy::WasiHostPolicy,
     records_host::RecordsBookHost,
+    vfs_host::VfsHost,
 };
 
 const CALL_DEADLINE: Duration = Duration::from_secs(5);
@@ -79,6 +80,20 @@ impl LiveImage {
         desktop: Option<&str>,
         projection: Option<Arc<dyn ImageProjection>>,
     ) -> Result<Self> {
+        Self::start_with_projection_vfs(plan, records, principal, desktop, projection, None)
+    }
+
+    /// Start a native image with an optional VFS root for providers that import
+    /// `soil:vfs` or `soil:vfs-mut`. The package itself is also visible read-only
+    /// under `/work` so a compiled service runtime can load its Soil sources.
+    pub fn start_with_projection_vfs(
+        plan: &ImageHostPlan,
+        records: Option<RecordsBinding>,
+        principal: Option<&str>,
+        desktop: Option<&str>,
+        projection: Option<Arc<dyn ImageProjection>>,
+        vfs_root: Option<PathBuf>,
+    ) -> Result<Self> {
         let Some(principal) = principal.filter(|actor| !actor.trim().is_empty()) else {
             bail!("a native image requires a named principal");
         };
@@ -121,6 +136,17 @@ impl LiveImage {
                 binding.collection,
             )?);
         }
+        let needs_vfs = plan
+            .host_interfaces()
+            .iter()
+            .any(|interface| interface.starts_with("soil:vfs"));
+        if needs_vfs {
+            let root = vfs_root
+                .as_ref()
+                .context("native image imports soil:vfs but no vfs root is configured")?;
+            builder = builder.vfs(VfsHost::open(root).context("open VFS for native image")?);
+        }
+        builder = builder.preopen_read_only(&plan.package, "/work");
 
         let mut linker = Linker::<WasiHost>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
@@ -130,6 +156,17 @@ impl LiveImage {
         if builder.has_records() {
             crate::records_host::add_to_linker::<WasiHost>(&mut linker)
                 .context("link soil:records")?;
+        }
+        if builder.has_vfs() {
+            crate::vfs_host::add_to_linker::<WasiHost>(&mut linker).context("link soil:vfs")?;
+            if plan
+                .host_interfaces()
+                .iter()
+                .any(|interface| interface.starts_with("soil:vfs-mut"))
+            {
+                crate::vfs_host::add_mutation_to_linker::<WasiHost>(&mut linker)
+                    .context("link soil:vfs-mut")?;
+            }
         }
         crate::image_handler::add_to_linker::<WasiHost>(&mut linker)
             .context("link loam:image/handler")?;
@@ -144,13 +181,8 @@ impl LiveImage {
             .instantiate(&mut store, &component)
             .map_err(anyhow::Error::from)
             .context("instantiate live image component")?;
-        // Resolve once so a component that does not export the live surface
-        // fails at start, not on the first REPL call.
-        instance
-            .get_typed_func::<(), (u32,)>(&mut store, "probe")
-            .map_err(anyhow::Error::from)
-            .context("live image must export probe: func() -> u32")?;
-
+        // A projection target need not export the REPL probe. Resolve it on
+        // first use; a service/provider image is still a valid live store.
         Ok(Self {
             engine,
             store,
@@ -250,7 +282,7 @@ impl LiveImage {
             .instance
             .get_typed_func::<(), (u32,)>(&mut self.store, "probe")
             .map_err(anyhow::Error::from)
-            .context("live image lost probe export")?;
+            .context("live image has no probe export")?;
         let (value,) = probe
             .call(&mut self.store, ())
             .map_err(anyhow::Error::from)

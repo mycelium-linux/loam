@@ -18,7 +18,7 @@ fn usage() -> &'static str {
                      [--mycelium-home DIR] [--no-publish-leases]
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
        loamd image plan SPORE [--socket PATH]
-       loamd image start SPORE [--id ID] [--context ID] [--socket PATH]
+       loamd image start SPORE [--id ID] [--context ID] [--http-listen ADDR] [--socket PATH]
        loamd image eval ID SOURCE [--actor NAME] [--expect GENERATION] [--socket PATH]
        loamd image exports ID --policy FILE --actor NAME --desktop NAME [--socket PATH]
        loamd image invoke ID TOOL JSON --policy FILE --actor NAME --desktop NAME [--expect GENERATION] [--socket PATH]
@@ -293,6 +293,7 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut socket = daemon::default_socket();
     let mut id = None;
     let mut context = None;
+    let mut http_listen = None;
     let mut actor = None;
     let mut desktop = None;
     let mut policy = None;
@@ -311,6 +312,10 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
             }
             "--context" => {
                 context = Some(args.get(i + 1).context("--context ID")?.clone());
+                i += 2;
+            }
+            "--http-listen" => {
+                http_listen = Some(args.get(i + 1).context("--http-listen ADDR")?.clone());
                 i += 2;
             }
             "--actor" => {
@@ -358,7 +363,12 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "image".to_string())
             });
-            Request::ImageStart { id, spore, context }
+            Request::ImageStart {
+                id,
+                spore,
+                context,
+                http_listen,
+            }
         }
         "eval" => {
             let id = positional.get(1).context("image eval needs ID")?.clone();

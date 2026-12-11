@@ -212,6 +212,10 @@ impl HttpService {
         if builder.has_records() {
             crate::records_host::add_to_linker(&mut linker).context("link soil:records")?;
         }
+        if builder.has_image_projection() {
+            crate::image_projection::add_to_linker::<WasiHost>(&mut linker)
+                .context("link loam:image-project")?;
+        }
         if builder.has_http() {
             crate::http_host::api::add_to_linker::<
                 super::host::WasiHost,

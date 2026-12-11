@@ -95,14 +95,6 @@ impl Policy {
             if export.interface.is_empty() || export.function.is_empty() {
                 bail!("MCP export interface and function must be non-empty");
             }
-            if export.effect != Effect::Read {
-                bail!(
-                    "MCP export {}.{} requests {:?}; this slice is read-only",
-                    export.interface,
-                    export.function,
-                    export.effect
-                );
-            }
             match export.content {
                 Content::Image | Content::Audio => {
                     let mime = export
@@ -1151,7 +1143,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_are_refused() {
+    fn mutating_exports_are_policy_authorized() {
         let policy = Policy {
             schema_version: 1,
             principals: BTreeMap::new(),
@@ -1164,6 +1156,6 @@ mod tests {
                 max_bytes: 1,
             }],
         };
-        assert!(policy.validate().is_err());
+        assert!(policy.validate().is_ok());
     }
 }

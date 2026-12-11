@@ -96,6 +96,9 @@ pub enum Request {
         /// Host-owned generic execution context id.
         #[serde(default)]
         context: Option<String>,
+        /// Host-owned generic HTTP service address. None starts a native image.
+        #[serde(default)]
+        http_listen: Option<String>,
     },
     ImageEval {
         id: String,
@@ -970,6 +973,21 @@ struct InstanceRecord {
     error: Option<String>,
 }
 
+struct ImageHttp {
+    address: String,
+    abort: tokio::task::AbortHandle,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for ImageHttp {
+    fn drop(&mut self) {
+        self.abort.abort();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 struct ImageRecord {
     id: String,
     spore: String,
@@ -989,6 +1007,8 @@ struct ImageRecord {
     principal_kind: Option<String>,
     /// Authenticated Desktop context, when the host owns one.
     desktop: Option<String>,
+    /** Generic HTTP service surface, when this image exports wasi:http. */
+    http: Option<ImageHttp>,
 }
 
 /// A host-owned, opaque execution context. Loam does not know higher-level
@@ -1035,10 +1055,11 @@ impl ExecutionContext {
         Some(RecordsBinding {
             root: self.records_root.clone()?,
             book: self.records_book.clone()?,
-            collection: self
-                .records_collection
-                .clone()
-                .unwrap_or_else(|| "records".to_string()),
+            collection: match self.records_collection.as_deref() {
+                Some("*") => String::new(),
+                Some(collection) => collection.to_string(),
+                None => "records".to_string(),
+            },
         })
     }
 }
@@ -1224,6 +1245,7 @@ struct ImageView {
     spore: String,
     started_ms: u64,
     mode: String,
+    http: Option<String>,
     pid: Option<u32>,
     generation: Option<u64>,
     module_sha256: Option<String>,
@@ -1239,6 +1261,60 @@ struct ImageView {
     desktop: Option<String>,
 }
 
+fn start_http_image(
+    id: String,
+    spore: String,
+    bytes: Vec<u8>,
+    builder: crate::host::WasiHostBuilder,
+    listen: String,
+) -> anyhow::Result<(String, ImageHttp)> {
+    use std::sync::mpsc;
+    let listener = std::net::TcpListener::bind(&listen)
+        .with_context(|| format!("bind http image {listen}"))?;
+    listener.set_nonblocking(true)?;
+    let address = listener.local_addr()?.to_string();
+    let (sender, receiver) = mpsc::channel();
+    let thread = thread::Builder::new()
+        .name(format!("loamd-image-http-{id}"))
+        .spawn(move || {
+            let result = (|| -> anyhow::Result<()> {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()?;
+                let _runtime_guard = runtime.enter();
+                let listener = tokio::net::TcpListener::from_std(listener)?;
+                let service = std::sync::Arc::new(crate::service::HttpService::from_bytes_named(
+                    &spore, &bytes, builder,
+                )?);
+                let task = runtime.spawn(async move {
+                    if let Err(failure) = service.serve(listener).await {
+                        eprintln!("loamd: http image {spore}: {failure:#}");
+                    }
+                });
+                let _ = sender.send(Ok(task.abort_handle()));
+                runtime.block_on(task).map_err(anyhow::Error::from)?;
+                Ok(())
+            })();
+            if let Err(failure) = result {
+                let _ = sender.send(Err(format!("{failure:#}")));
+            }
+        })?;
+    let abort = receiver
+        .recv()
+        .map_err(|_| anyhow::anyhow!("http image thread exited before serving"))?
+        .map_err(anyhow::Error::msg)?;
+    let bound = address.clone();
+    Ok((
+        address,
+        ImageHttp {
+            address: bound,
+            abort,
+            thread: Some(thread),
+        },
+    ))
+}
+
 impl ImageRecord {
     fn view(&self) -> ImageView {
         let native = self
@@ -1249,12 +1325,15 @@ impl ImageRecord {
             id: self.id.clone(),
             spore: self.spore.clone(),
             started_ms: self.started_ms,
-            mode: if native.is_some() {
+            mode: if self.http.is_some() {
+                "http"
+            } else if native.is_some() {
                 "native"
             } else {
                 "external"
             }
             .to_string(),
+            http: self.http.as_ref().map(|http| http.address.clone()),
             pid: native
                 .as_ref()
                 .map(|status| status.pid)
@@ -1460,7 +1539,12 @@ impl Daemon {
             Request::Stop { id } => self.stop(&id),
             Request::ImageList => self.image_list(),
             Request::ImagePlan { spore } => self.image_plan(&spore),
-            Request::ImageStart { id, spore, context } => self.image_start(id, spore, context),
+            Request::ImageStart {
+                id,
+                spore,
+                context,
+                http_listen,
+            } => self.image_start(id, spore, context, http_listen),
             Request::ImageEval {
                 id,
                 source,
@@ -1721,7 +1805,13 @@ impl Daemon {
         }
     }
 
-    fn image_start(&self, id: String, spore: String, context: Option<String>) -> Value {
+    fn image_start(
+        &self,
+        id: String,
+        spore: String,
+        context: Option<String>,
+        http_listen: Option<String>,
+    ) -> Value {
         if id.trim().is_empty() {
             return error("image id must not be empty");
         }
@@ -1741,6 +1831,78 @@ impl Daemon {
             .as_ref()
             .and_then(|execution| execution.records_book.clone())
             .or_else(|| std::env::var("LOAM_IMAGE_BOOK").ok());
+        if let Some(http_listen) = http_listen {
+            let manifest = match crate::spore::load_source(Path::new(&spore)) {
+                Ok(manifest) => manifest,
+                Err(failure) => return error(format!("load http image manifest: {failure:#}")),
+            };
+            let Some(module) = manifest.module.as_ref() else {
+                return error("http image package has no module");
+            };
+            let module_path = Path::new(&spore).join(&module.path);
+            let bytes = match std::fs::read(&module_path) {
+                Ok(bytes) => bytes,
+                Err(failure) => {
+                    return error(format!(
+                        "read http image module {}: {failure}",
+                        module_path.display()
+                    ));
+                }
+            };
+            let principal = execution
+                .as_ref()
+                .and_then(|execution| execution.principal_actor.as_deref());
+            let desktop = execution
+                .as_ref()
+                .and_then(|execution| execution.desktop.as_deref());
+            let target = execution
+                .as_ref()
+                .and_then(|execution| execution.projection_target.as_deref());
+            let projection = self.projection_bridge_for(&id, principal, desktop, target);
+            let mut builder =
+                crate::host::WasiHostBuilder::new(crate::policy::WasiHostPolicy::default());
+            builder = builder.preopen_read_only(Path::new(&spore), "/work");
+            if let Some(projection) = projection {
+                builder = builder.image_projection(projection);
+            }
+            let (address, http) =
+                match start_http_image(id.clone(), spore.clone(), bytes, builder, http_listen) {
+                    Ok(result) => result,
+                    Err(failure) => return error(format!("start http image: {failure:#}")),
+                };
+            let started_ms = now_millis();
+            let mut images = self.images.lock().expect("image lock poisoned");
+            if images.contains_key(&id) {
+                return error(format!("image {id:?} already exists"));
+            }
+            let record = ImageRecord {
+                id: id.clone(),
+                spore,
+                plan: serde_json::json!({"http": true}),
+                child: None,
+                stdin: None,
+                stdout: None,
+                native: None,
+                started_ms,
+                context: execution.as_ref().map(|execution| execution.id.clone()),
+                vfs_root,
+                records_root,
+                records_book,
+                principal_actor: execution
+                    .as_ref()
+                    .and_then(|execution| execution.principal_actor.clone()),
+                principal_kind: execution
+                    .as_ref()
+                    .and_then(|execution| execution.principal_kind.clone()),
+                desktop: execution
+                    .as_ref()
+                    .and_then(|execution| execution.desktop.clone()),
+                http: Some(http),
+            };
+            images.insert(id.clone(), record);
+            return ok(json!({"id": id, "http": address, "view": images[&id].view()}));
+        }
+
         let typed_plan = match self.plan_for(&spore) {
             Ok(plan) => plan,
             Err(failure) => return error(format!("{failure:#}")),
@@ -1794,13 +1956,17 @@ impl Daemon {
             let desktop = execution
                 .as_ref()
                 .and_then(|execution| execution.desktop.as_deref());
-            let projection = self.projection_bridge_for(&id, principal, desktop, None);
-            let native = match crate::live_image::LiveImage::start_with_projection(
+            let target = execution
+                .as_ref()
+                .and_then(|execution| execution.projection_target.as_deref());
+            let projection = self.projection_bridge_for(&id, principal, desktop, target);
+            let native = match crate::live_image::LiveImage::start_with_projection_vfs(
                 &typed_plan,
                 records,
                 principal,
                 desktop,
                 projection,
+                vfs_root.clone(),
             ) {
                 Ok(native) => native,
                 Err(failure) => return error(format!("start native image: {failure:#}")),
@@ -1815,6 +1981,7 @@ impl Daemon {
                 stdout: None,
                 native: Some(native),
                 started_ms,
+                http: None,
                 context: execution.as_ref().map(|execution| execution.id.clone()),
                 vfs_root,
                 records_root,
@@ -1891,6 +2058,7 @@ impl Daemon {
             stdout: Some(BufReader::new(stdout)),
             native: None,
             started_ms,
+            http: None,
             context: execution.as_ref().map(|execution| execution.id.clone()),
             vfs_root,
             records_root,
@@ -2022,7 +2190,8 @@ impl Daemon {
             expected_generation,
         ) {
             Ok((invocation, rendered)) => {
-                let generation = image.view().generation.unwrap_or_default();
+                let generation = native.status().generation;
+                drop(native);
                 ok(json!({
                     "tool": invocation.tool,
                     "interface": invocation.interface,
@@ -2041,12 +2210,16 @@ impl Daemon {
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
+        if image.http.is_some() {
+            return ok(json!({"view": image.view()}));
+        }
         if let Some(native) = image.native.as_ref() {
             let runtime = match native.lock() {
                 Ok(native) => native.status(),
                 Err(_) => return error("image lock poisoned"),
             };
-            return ok(json!({"view": image.view(), "runtime": runtime}));
+            let view = image.view();
+            return ok(json!({"view": view, "runtime": runtime}));
         }
         match image.request(json!({"op": "status"})) {
             Ok(response) => ok(json!({"view": image.view(), "runtime": response})),
@@ -2062,6 +2235,11 @@ impl Daemon {
         if image.native.is_some() {
             image.native = None;
             return ok(json!({"id": id, "state": "stopped", "mode": "native"}));
+        }
+        if let Some(http) = image.http.take() {
+            let address = http.address.clone();
+            drop(http);
+            return ok(json!({"id": id, "state": "stopped", "mode": "http", "http": address}));
         }
         let response = image.request(json!({"op": "stop"}));
         if let Some(child) = image.child.as_mut() {

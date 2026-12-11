@@ -200,8 +200,12 @@ impl RecordsBookHost {
         Ok(value)
     }
 
+    fn accepts(&self, collection: &str) -> bool {
+        self.collection.is_empty() || collection == self.collection
+    }
+
     fn key(&self, key: &records::Key) -> Result<String, records::Error> {
-        if key.collection != self.collection || key.id.is_empty() {
+        if !self.accepts(&key.collection) || key.id.is_empty() {
             return Err(records::Error::Invalid);
         }
         Ok(key.id.clone())
@@ -211,7 +215,11 @@ impl RecordsBookHost {
         let body = serde_json::to_vec(&record.fields).unwrap_or_default();
         records::Entry {
             key: records::Key {
-                collection: self.collection.clone(),
+                collection: if self.collection.is_empty() {
+                    String::new()
+                } else {
+                    self.collection.clone()
+                },
                 id: record.entity_id,
             },
             schema: record.schema_id,
@@ -250,7 +258,7 @@ impl RecordsBookHost {
     /// Rust. A per-project query is the difference between reading a few rows
     /// and copying the entire book through the component once per project.
     fn query_sql(&mut self, spec: &records::QuerySpec) -> Result<records::Page, records::Error> {
-        if spec.collection != self.collection {
+        if !self.accepts(&spec.collection) {
             return Err(records::Error::Invalid);
         }
         if spec.limit == 0 || spec.limit > MAX_PAGE {
@@ -394,7 +402,7 @@ impl records::Host for RecordsBookHost {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<records::Page, records::Error> {
-        if collection != self.collection {
+        if !self.accepts(&collection) {
             return Err(records::Error::Invalid);
         }
         if limit == 0 || limit > MAX_PAGE {
@@ -441,7 +449,7 @@ impl records::Host for RecordsBookHost {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<records::PackedPage, records::Error> {
-        if collection != self.collection {
+        if !self.accepts(&collection) {
             return Err(records::Error::Invalid);
         }
         if limit == 0 || limit > MAX_PAGE {
