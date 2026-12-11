@@ -101,7 +101,7 @@ bytes = { version = "1", optional = true }
 libc = { version = "0.2", optional = true }
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 fungos-records = { workspace = true, optional = true }
-fungos-vfs = { git = "https://github.com/mycelium-linux/fungos-vfs.git", rev = "8ad45a7fb1ce01fbbc6f764d10524baf5a24c0af", optional = true }
+fungos-vfs = { git = "https://github.com/mycelium-linux/fungos-vfs.git", rev = "ef289e815c97fa95d381e4d267112431474837e3", optional = true }
 hmac = { version = "0.12", optional = true }
 http = { version = "1", optional = true }
 http-body = { version = "1", optional = true }

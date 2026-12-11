@@ -73,6 +73,8 @@ pub mod context;
 pub mod creds;
 #[cfg(all(unix, feature = "wasi"))]
 pub mod daemon;
+#[cfg(all(feature = "vfs", feature = "principal"))]
+pub mod docs;
 pub mod edit;
 #[cfg(feature = "wasi")]
 mod gateway;
