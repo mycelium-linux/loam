@@ -114,7 +114,8 @@ First-party native plugins:
 |---|---|---|
 | Surface | `loam-surface` | native |
 | BLE | `loam-ble-api`, `loam-ble-host`, `loam-ble-sim` | native |
-| Audio + codec | `loam-media` | native |
+| Audio playback | `loam-audio` | native provider (CPAL/Isochrone) |
+| Codec | `loam-media` | portable native |
 
 `soil:process` is a plugin/extra contract in `wit/`. `soil:http` and
 `soil:streams` already live with their opt-in host implementations under
@@ -272,7 +273,8 @@ See [`docs/architecture.md`](docs/architecture.md).
 crates/loam              runtime, host, command runner, plugin linker, Spore package
 crates/loam-surface      winit + WebGPU surface host
 crates/loam-ble-*        first-party BLE plugin
-crates/loam-media        first-party audio + codec plugin
+crates/loam-audio        first-party wasi:audio playback provider
+crates/loam-media        portable Opus/WAV codec host
 wit/                     canonical capability contracts
 ```
 
