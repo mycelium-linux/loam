@@ -3311,11 +3311,7 @@ done
     #[test]
     fn external_image_timeout_kills_and_reaps_child() {
         let dir = tempfile::tempdir().unwrap();
-        let runtime = write_test_runtime(
-            dir.path(),
-            "image-runtime",
-            "#!/bin/sh\nexec cat >/dev/null\n",
-        );
+        let runtime = write_test_runtime(dir.path(), "image-runtime", "#!/bin/sh\nexec sleep 30\n");
         let mut image = test_external_image(&runtime, Duration::from_millis(50));
         let error = image
             .request(json!({"op": "ping"}))
@@ -3324,6 +3320,31 @@ done
         assert!(error.contains("request timeout"), "{error}");
         assert!(image.child.is_none(), "timeout left a live child");
         assert!(image.dead_error("after timeout").is_some());
+    }
+
+    #[test]
+    fn external_image_cancel_then_restart_uses_fresh_child_and_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = write_test_runtime(
+            dir.path(),
+            "image-runtime",
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' '{"ok":true,"result":"alive"}'
+done
+"#,
+        );
+        let mut first = test_external_image(&runtime, Duration::from_secs(2));
+        assert_eq!(first.request(json!({"op": "ping"})).unwrap()["ok"], true);
+        first.generation = 1;
+        first.terminate_child("cancel");
+        assert!(first.child.is_none());
+
+        let mut second = test_external_image(&runtime, Duration::from_secs(2));
+        second.generation = 2;
+        assert_eq!(second.request(json!({"op": "ping"})).unwrap()["ok"], true);
+        assert_ne!(first.generation, second.generation);
+        second.terminate_child("test cleanup");
     }
 
     #[test]
