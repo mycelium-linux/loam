@@ -29,6 +29,7 @@ use crate::{
     host::{WasiHost, WasiHostBuilder},
     image::ImageHostPlan,
     image_handler::{ImageHandler, ImageHandlerState},
+    mcp_projection::{Invocation, Policy, ProjectedFunction, Projection},
     policy::WasiHostPolicy,
     records_host::RecordsBookHost,
 };
@@ -54,6 +55,7 @@ pub struct LiveImage {
     generation: u64,
     records_linked: bool,
     principal: String,
+    module_bytes: Vec<u8>,
 }
 
 impl LiveImage {
@@ -136,7 +138,61 @@ impl LiveImage {
             generation: 1,
             records_linked,
             principal,
+            module_bytes: bytes,
         })
+    }
+
+    /// Decode the component's embedded WIT and apply an operator export policy.
+    /// The policy is the authority; an export is not visible because it exists.
+    pub fn projection(&self, policy: &Policy) -> Result<Projection> {
+        Projection::build(&self.module_bytes, policy)
+    }
+
+    pub fn principal(&self) -> &str {
+        &self.principal
+    }
+
+    /// Authorized exports for one policy, without invoking anything.
+    pub fn exports(
+        &self,
+        policy: &Policy,
+        actor: &str,
+        desktop: &str,
+    ) -> Result<Vec<ProjectedFunction>> {
+        if actor != self.principal {
+            bail!("image exports are not authorized for actor {actor:?}");
+        }
+        policy.authorize(actor, desktop)?;
+        Ok(self.projection(policy)?.functions().to_vec())
+    }
+
+    /// Invoke one policy-authorized WIT export through the live Store. The
+    /// component still sees only the host capabilities linked at start; this
+    /// does not add a grant or instantiate a second component.
+    pub fn invoke(
+        &mut self,
+        policy: &Policy,
+        actor: &str,
+        desktop: &str,
+        tool: &str,
+        arguments: &serde_json::Value,
+        expected_generation: Option<u64>,
+    ) -> Result<(Invocation, serde_json::Value)> {
+        if actor != self.principal {
+            bail!("image invocation is not authorized for actor {actor:?}");
+        }
+        policy.authorize(actor, desktop)?;
+        let projection = self.projection(policy)?;
+        let invocation = projection.invoke(
+            &mut self.store,
+            &self.instance,
+            tool,
+            arguments,
+            expected_generation,
+            self.generation,
+        )?;
+        let rendered = projection.render(&invocation)?;
+        Ok((invocation, rendered))
     }
 
     fn probe(&mut self) -> Result<u32> {
@@ -246,7 +302,7 @@ impl LiveImage {
     }
 }
 
-fn arm_deadline(engine: &Engine) {
+pub(crate) fn arm_deadline(engine: &Engine) {
     let engine = engine.clone();
     std::thread::spawn(move || {
         std::thread::sleep(CALL_DEADLINE);
@@ -361,6 +417,197 @@ mod live_tests {
         std::fs::write(package.join("spore.lock"), lock.render()).unwrap();
         std::fs::write(package.join("signatures/test.asc"), b"test").unwrap();
         package
+    }
+
+    const PROJECTION: &str = include_str!("../fixtures/projection/module.wat");
+
+    fn projection_package(root: &Path) -> PathBuf {
+        let package = root.join("projection");
+        std::fs::create_dir_all(package.join("signatures")).unwrap();
+        std::fs::write(
+            package.join("module.wasm"),
+            wat::parse_str(PROJECTION).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("spore.toml"),
+            "schema = 1\n[spore]\nid = \"test.projection\"\nname = \"projection\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\nsummary = \"projection fixture\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"native\"\nsurfaces = [\"native\"]\n[grants]\n\"loam:image\" = \"live handler\"\n",
+        )
+        .unwrap();
+        let manifest = crate::spore::load_source(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        std::fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        std::fs::write(package.join("signatures/test.asc"), b"test").unwrap();
+        package
+    }
+
+    fn projection_policy() -> crate::mcp_projection::Policy {
+        use crate::mcp_projection::{Content, Effect, ExportPolicy, Policy};
+        use std::collections::BTreeMap;
+        let export = |function: &str, content: Content, mime: Option<&str>| ExportPolicy {
+            interface: "test:projection/api@0.1.0".into(),
+            function: function.into(),
+            effect: Effect::Read,
+            content,
+            mime_type: mime.map(str::to_string),
+            max_bytes: 64,
+        };
+        Policy {
+            schema_version: 1,
+            principals: BTreeMap::from([("test@example.invalid".into(), vec!["fpl".into()])]),
+            exports: vec![
+                export("count", Content::Json, None),
+                export("echo", Content::Json, None),
+                export("shot", Content::Image, Some("image/png")),
+                export("tone", Content::Audio, Some("audio/wav")),
+                export("link", Content::ResourceLink, None),
+            ],
+        }
+    }
+
+    #[test]
+    fn generic_wit_invocation_and_rich_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = projection_package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let mut image = LiveImage::start(&plan, None, Some("test@example.invalid")).unwrap();
+        let policy = projection_policy();
+        let exports = image
+            .exports(&policy, "test@example.invalid", "fpl")
+            .unwrap();
+        assert_eq!(exports.len(), 5);
+        assert!(exports.iter().any(|export| export.function == "shot"
+            && export.content == crate::mcp_projection::Content::Image));
+
+        let (count, rendered) = image
+            .invoke(
+                &policy,
+                "test@example.invalid",
+                "fpl",
+                "test_projection_api_0_1_0_count",
+                &serde_json::json!({}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(count.value, serde_json::json!(7));
+        assert_eq!(rendered["structuredContent"]["value"], 7);
+
+        let (echo, _) = image
+            .invoke(
+                &policy,
+                "test@example.invalid",
+                "fpl",
+                "test_projection_api_0_1_0_echo",
+                &serde_json::json!({"s": "hello"}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(echo.value, serde_json::json!("hello"));
+
+        let (shot, rendered) = image
+            .invoke(
+                &policy,
+                "test@example.invalid",
+                "fpl",
+                "test_projection_api_0_1_0_shot",
+                &serde_json::json!({}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            shot.value,
+            serde_json::json!([137, 80, 78, 71, 13, 10, 26, 10])
+        );
+        assert_eq!(rendered["content"][0]["type"], "image");
+        assert_eq!(rendered["content"][0]["mimeType"], "image/png");
+
+        let (tone, rendered) = image
+            .invoke(
+                &policy,
+                "test@example.invalid",
+                "fpl",
+                "test_projection_api_0_1_0_tone",
+                &serde_json::json!({}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            tone.value,
+            serde_json::json!([137, 80, 78, 71, 13, 10, 26, 10])
+        );
+        assert_eq!(rendered["content"][0]["type"], "audio");
+        assert_eq!(rendered["content"][0]["mimeType"], "audio/wav");
+
+        let (link, rendered) = image
+            .invoke(
+                &policy,
+                "test@example.invalid",
+                "fpl",
+                "test_projection_api_0_1_0_link",
+                &serde_json::json!({}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(link.value, serde_json::json!("vfs://x"));
+        assert_eq!(rendered["content"][0]["type"], "resource_link");
+        assert_eq!(rendered["content"][0]["uri"], "vfs://x");
+    }
+
+    #[test]
+    fn projection_denies_stale_cross_actor_and_unlisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = projection_package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let mut image = LiveImage::start(&plan, None, Some("test@example.invalid")).unwrap();
+        let policy = projection_policy();
+        assert!(
+            image
+                .invoke(
+                    &policy,
+                    "other@example.invalid",
+                    "fpl",
+                    "test_projection_api_0_1_0_count",
+                    &serde_json::json!({}),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            image
+                .invoke(
+                    &policy,
+                    "test@example.invalid",
+                    "other-desktop",
+                    "test_projection_api_0_1_0_count",
+                    &serde_json::json!({}),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            image
+                .invoke(
+                    &policy,
+                    "test@example.invalid",
+                    "fpl",
+                    "test_projection_api_0_1_0_absent",
+                    &serde_json::json!({}),
+                    None,
+                )
+                .is_err()
+        );
+        assert!(
+            image
+                .invoke(
+                    &policy,
+                    "test@example.invalid",
+                    "fpl",
+                    "test_projection_api_0_1_0_count",
+                    &serde_json::json!({}),
+                    Some(99),
+                )
+                .is_err()
+        );
     }
 
     #[test]

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "principals": {
+    "test@example.invalid": ["fpl"]
+  },
+  "exports": [
+    {"interface": "test:projection/api@0.1.0", "function": "count", "effect": "read", "content": "json"},
+    {"interface": "test:projection/api@0.1.0", "function": "echo", "effect": "read", "content": "json"},
+    {"interface": "test:projection/api@0.1.0", "function": "shot", "effect": "read", "content": "image", "mime_type": "image/png", "max_bytes": 64},
+    {"interface": "test:projection/api@0.1.0", "function": "tone", "effect": "read", "content": "audio", "mime_type": "audio/wav", "max_bytes": 64},
+    {"interface": "test:projection/api@0.1.0", "function": "link", "effect": "read", "content": "resource-link"}
+  ]
+}

@@ -107,6 +107,24 @@ pub enum Request {
         #[serde(default)]
         expected_generation: Option<u64>,
     },
+    ImageExports {
+        id: String,
+        /// Operator-owned MCP export policy. The caller is local admin; the
+        /// image cannot authorize its own exports.
+        policy: Value,
+        actor: String,
+        desktop: String,
+    },
+    ImageInvoke {
+        id: String,
+        tool: String,
+        arguments: Value,
+        policy: Value,
+        actor: String,
+        desktop: String,
+        #[serde(default)]
+        expected_generation: Option<u64>,
+    },
     ImageStatus {
         id: String,
     },
@@ -1384,6 +1402,29 @@ impl Daemon {
                 actor,
                 expected_generation,
             } => self.image_eval(&id, &source, actor.as_deref(), expected_generation),
+            Request::ImageExports {
+                id,
+                policy,
+                actor,
+                desktop,
+            } => self.image_exports(&id, policy, &actor, &desktop),
+            Request::ImageInvoke {
+                id,
+                tool,
+                arguments,
+                policy,
+                actor,
+                desktop,
+                expected_generation,
+            } => self.image_invoke(
+                &id,
+                &tool,
+                arguments,
+                policy,
+                &actor,
+                &desktop,
+                expected_generation,
+            ),
             Request::ImageStatus { id } => self.image_status(&id),
             Request::ImageStop { id } => self.image_stop(&id),
             Request::WindowList => self.window_list(),
@@ -1780,6 +1821,83 @@ impl Daemon {
         }
         match image.request(json!({"op": "eval", "source": source})) {
             Ok(response) => ok(response),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn image_exports(&self, id: &str, policy: Value, actor: &str, desktop: &str) -> Value {
+        let images = self.images.lock().expect("image lock poisoned");
+        let Some(image) = images.get(id) else {
+            return error(format!("unknown image {id:?}"));
+        };
+        let Some(native) = image.native.as_ref() else {
+            return error("image exports require a native image");
+        };
+        let policy = match serde_json::from_value::<crate::mcp_projection::Policy>(policy) {
+            Ok(policy) => policy,
+            Err(failure) => return error(format!("invalid MCP projection policy: {failure}")),
+        };
+        match native.projection(&policy) {
+            Ok(projection) => {
+                if let Err(failure) = policy.authorize(actor, desktop) {
+                    return error(format!("{failure:#}"));
+                }
+                if actor != native.principal() {
+                    return error("image exports are not authorized for this actor");
+                }
+                ok(json!({
+                    "id": id,
+                    "interface_catalog": projection.catalog(),
+                    "catalog_digest": projection.catalog_digest(),
+                    "functions": projection.functions(),
+                    "mode": "native",
+                }))
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn image_invoke(
+        &self,
+        id: &str,
+        tool: &str,
+        arguments: Value,
+        policy: Value,
+        actor: &str,
+        desktop: &str,
+        expected_generation: Option<u64>,
+    ) -> Value {
+        let mut images = self.images.lock().expect("image lock poisoned");
+        let Some(image) = images.get_mut(id) else {
+            return error(format!("unknown image {id:?}"));
+        };
+        let Some(native) = image.native.as_mut() else {
+            return error("image invocation requires a native image");
+        };
+        let policy = match serde_json::from_value::<crate::mcp_projection::Policy>(policy) {
+            Ok(policy) => policy,
+            Err(failure) => return error(format!("invalid MCP projection policy: {failure}")),
+        };
+        match native.invoke(
+            &policy,
+            actor,
+            desktop,
+            tool,
+            &arguments,
+            expected_generation,
+        ) {
+            Ok((invocation, rendered)) => {
+                let generation = image.view().generation.unwrap_or_default();
+                ok(json!({
+                    "tool": invocation.tool,
+                    "interface": invocation.interface,
+                    "function": invocation.function,
+                    "value": invocation.value,
+                    "generation": generation,
+                    "result": rendered,
+                }))
+            }
             Err(failure) => error(format!("{failure:#}")),
         }
     }

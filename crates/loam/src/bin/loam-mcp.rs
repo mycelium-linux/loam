@@ -16,6 +16,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
+use soil::daemon::{self, Request};
+
 fn main() {
     if let Err(error) = run() {
         eprintln!("loam-mcp: {error:#}");
@@ -26,6 +28,11 @@ fn main() {
 fn run() -> Result<()> {
     let mut servers = BTreeMap::new();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut image_socket: Option<String> = None;
+    let mut image: Option<String> = None;
+    let mut policy: Option<String> = None;
+    let mut actor: Option<String> = None;
+    let mut desktop: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -40,13 +47,45 @@ fn run() -> Result<()> {
                 servers.insert(id.to_string(), McpServer::new(command));
                 i += 2;
             }
+            "--image-socket" => {
+                image_socket = Some(args.get(i + 1).context("--image-socket PATH")?.clone());
+                i += 2;
+            }
+            "--image" => {
+                image = Some(args.get(i + 1).context("--image ID")?.clone());
+                i += 2;
+            }
+            "--policy" => {
+                policy = Some(args.get(i + 1).context("--policy FILE")?.clone());
+                i += 2;
+            }
+            "--actor" => {
+                actor = Some(args.get(i + 1).context("--actor NAME")?.clone());
+                i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop NAME")?.clone());
+                i += 2;
+            }
             "--help" | "-h" => {
                 println!("usage: loam-mcp [--server ID=COMMAND]...");
+                println!(
+                    "       loam-mcp --image-socket PATH --image ID --policy FILE --actor NAME --desktop NAME"
+                );
                 return Ok(());
             }
             other => bail!("unknown argument {other}"),
         }
     }
+    if let Some(socket) = image_socket {
+        let socket = std::path::PathBuf::from(socket);
+        let image = image.context("--image is required with --image-socket")?;
+        let policy = policy.context("--policy is required with --image-socket")?;
+        let actor = actor.context("--actor is required with --image-socket")?;
+        let desktop = desktop.context("--desktop is required with --image-socket")?;
+        return run_image_mcp(&socket, &image, &policy, &actor, &desktop);
+    }
+
     if servers.is_empty() {
         servers.insert("loopback".into(), McpServer::loopback());
     }
@@ -126,6 +165,156 @@ fn handle(
         }
         _ => Err("invalid"),
     }
+}
+
+fn run_image_mcp(
+    socket: &std::path::Path,
+    image: &str,
+    policy_path: &str,
+    actor: &str,
+    desktop: &str,
+) -> Result<()> {
+    let policy_text = std::fs::read_to_string(policy_path)
+        .with_context(|| format!("read policy {policy_path}"))?;
+    let policy: Value = serde_json::from_str(&policy_text).context("parse projection policy")?;
+    let exports = daemon::request(
+        socket,
+        &Request::ImageExports {
+            id: image.to_string(),
+            policy: policy.clone(),
+            actor: actor.to_string(),
+            desktop: desktop.to_string(),
+        },
+    )
+    .with_context(|| format!("query image exports via {}", socket.display()))?;
+    if exports["ok"] != true {
+        bail!(
+            "image exports refused: {}",
+            exports["error"].as_str().unwrap_or("unknown error")
+        );
+    }
+    let catalog = exports["data"]["interface_catalog"].clone();
+    if !catalog.is_array() {
+        bail!("image exports returned no catalog");
+    }
+    let catalog_digest = exports["data"]["catalog_digest"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let request: Value = match serde_json::from_str(&line) {
+            Ok(request) => request,
+            Err(error) => {
+                writeln!(
+                    stdout,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":error.to_string()}})
+                )?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+        let id = request.get("id").cloned().unwrap_or(Value::Null);
+        let method = request
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let is_notification = request.get("id").is_none();
+        let response = match method {
+            "initialize" => Ok(json!({
+                "protocolVersion": request.pointer("/params/protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": "loam-mcp-image", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Native Loam live-image WIT exports. Read-only and policy-scoped.",
+                "_meta": {"image": image, "catalog_digest": catalog_digest, "actor": actor, "desktop": desktop},
+            })),
+            "notifications/initialized" => continue,
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({
+                "tools": catalog,
+                "_meta": {"image": image, "catalog_digest": catalog_digest},
+            })),
+            "tools/call" => {
+                let tool = request
+                    .pointer("/params/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let arguments = request
+                    .pointer("/params/arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                if !arguments.is_object() {
+                    Err(anyhow::anyhow!("tool arguments must be an object"))
+                } else {
+                    let invoked = daemon::request(
+                        socket,
+                        &Request::ImageInvoke {
+                            id: image.to_string(),
+                            tool: tool.to_string(),
+                            arguments,
+                            policy: policy.clone(),
+                            actor: actor.to_string(),
+                            desktop: desktop.to_string(),
+                            expected_generation: None,
+                        },
+                    )?;
+                    if invoked["ok"] != true {
+                        Err(anyhow::anyhow!(
+                            "{}",
+                            invoked["error"]
+                                .as_str()
+                                .unwrap_or("image invocation refused")
+                        ))
+                    } else {
+                        let mut result = invoked["data"]["result"].clone();
+                        if let Some(object) = result.as_object_mut() {
+                            object.insert(
+                                "_meta".into(),
+                                json!({
+                                    "image": image,
+                                    "tool": invoked["data"]["tool"],
+                                    "interface": invoked["data"]["interface"],
+                                    "function": invoked["data"]["function"],
+                                    "generation": invoked["data"]["generation"],
+                                    "catalog_digest": catalog_digest,
+                                }),
+                            );
+                        }
+                        Ok(result)
+                    }
+                }
+            }
+            other => Err(anyhow::anyhow!("method not found: {other}")),
+        };
+        if is_notification {
+            continue;
+        }
+        match response {
+            Ok(result) => writeln!(
+                stdout,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"result":result})
+            )?,
+            Err(error) if method == "tools/call" => writeln!(
+                stdout,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32009,"message":format!("{error:#}")}})
+            )?,
+            Err(error) => writeln!(
+                stdout,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("{error:#}")}})
+            )?,
+        }
+        stdout.flush()?;
+    }
+    Ok(())
 }
 
 struct McpServer {

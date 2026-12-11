@@ -2475,7 +2475,7 @@ pub fn imported_interfaces(bytes: &[u8]) -> Result<BTreeSet<String>> {
     Ok(interfaces)
 }
 
-fn decoded_world(bytes: &[u8]) -> Result<(wit_parser::Resolve, wit_parser::WorldId)> {
+pub(crate) fn decoded_world(bytes: &[u8]) -> Result<(wit_parser::Resolve, wit_parser::WorldId)> {
     // `wit_component::decode` also accepts a bare core module and reports an
     // empty world for it, which would make the manifest rule vacuous. A Spore
     // module is a component by definition, so check the preamble first: a

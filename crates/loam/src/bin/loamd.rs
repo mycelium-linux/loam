@@ -20,6 +20,8 @@ fn usage() -> &'static str {
        loamd image plan SPORE [--socket PATH]
        loamd image start SPORE [--id ID] [--context ID] [--socket PATH]
        loamd image eval ID SOURCE [--actor NAME] [--expect GENERATION] [--socket PATH]
+       loamd image exports ID --policy FILE --actor NAME --desktop NAME [--socket PATH]
+       loamd image invoke ID TOOL JSON --policy FILE --actor NAME --desktop NAME [--expect GENERATION] [--socket PATH]
        loamd image status ID [--socket PATH]
        loamd image stop ID [--socket PATH]
        loamd image list [--socket PATH]
@@ -285,6 +287,8 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut id = None;
     let mut context = None;
     let mut actor = None;
+    let mut desktop = None;
+    let mut policy = None;
     let mut expected_generation = None;
     let mut positional = Vec::new();
     let mut i = 0;
@@ -304,6 +308,14 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
             }
             "--actor" => {
                 actor = Some(args.get(i + 1).context("--actor NAME")?.clone());
+                i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop NAME")?.clone());
+                i += 2;
+            }
+            "--policy" => {
+                policy = Some(args.get(i + 1).context("--policy FILE")?.clone());
                 i += 2;
             }
             "--expect" => {
@@ -351,6 +363,46 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
                 id,
                 source,
                 actor,
+                expected_generation,
+            }
+        }
+        "exports" => {
+            let id = positional.get(1).context("image exports needs ID")?.clone();
+            let policy = policy.context("image exports needs --policy FILE")?;
+            let policy: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(&policy).with_context(|| format!("read policy {policy}"))?,
+            )
+            .context("parse policy JSON")?;
+            Request::ImageExports {
+                id,
+                policy,
+                actor: actor.context("image exports needs --actor NAME")?,
+                desktop: desktop.context("image exports needs --desktop NAME")?,
+            }
+        }
+        "invoke" => {
+            let id = positional.get(1).context("image invoke needs ID")?.clone();
+            let tool = positional
+                .get(2)
+                .context("image invoke needs TOOL")?
+                .clone();
+            let arguments = positional
+                .get(3)
+                .context("image invoke needs JSON arguments")?;
+            let arguments: serde_json::Value =
+                serde_json::from_str(arguments).context("parse invocation arguments JSON")?;
+            let policy = policy.context("image invoke needs --policy FILE")?;
+            let policy: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(&policy).with_context(|| format!("read policy {policy}"))?,
+            )
+            .context("parse policy JSON")?;
+            Request::ImageInvoke {
+                id,
+                tool,
+                arguments,
+                policy,
+                actor: actor.context("image invoke needs --actor NAME")?,
+                desktop: desktop.context("image invoke needs --desktop NAME")?,
                 expected_generation,
             }
         }

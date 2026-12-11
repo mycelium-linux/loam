@@ -80,6 +80,8 @@ pub mod live_image;
 pub mod local_identity;
 #[cfg(feature = "wasi")]
 pub mod log;
+#[cfg(feature = "wasi")]
+pub mod mcp_projection;
 pub mod metrics;
 #[cfg(any(feature = "http", feature = "wasi"))]
 mod policy;
