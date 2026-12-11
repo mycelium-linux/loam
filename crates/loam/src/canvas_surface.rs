@@ -363,6 +363,12 @@ impl CanvasSurfaces {
             .expect("canvas surfaces poisoned")
             .remove(id)
             .with_context(|| format!("unknown canvas surface {id:?}"))?;
+        // Canvas's producer EOF path removes the surface but does not move
+        // focus. If this surface is focused, the next document validation sees
+        // an unknown focus and Canvas aborts. The control CloseSurface path does
+        // reassign focus, so use it first and let the producer close be the
+        // transport teardown. On a host without control.sock this is a no-op.
+        let _ = self.close_orphan(id);
         let after = surface.next_reply();
         let _ = surface.send(&json!({"kind": "close"}));
         let _ = surface.wait_reply(after, REPLY_TIMEOUT);
@@ -802,6 +808,102 @@ mod tests {
         assert_eq!(seen[1]["kind"], "present");
         assert_eq!(seen[1]["payload"]["kind"], "rgba");
         assert_eq!(seen.last().unwrap()["kind"], "close");
+    }
+
+    #[test]
+    fn close_uses_canvas_control_before_the_producer_eof() {
+        let root = tempfile::tempdir().unwrap();
+        let order = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+
+        let control_listener = UnixListener::bind(root.path().join("control.sock")).unwrap();
+        let control_order = order.clone();
+        let control = std::thread::spawn(move || {
+            let (stream, _) = control_listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let reader = BufReader::new(stream);
+            for line in reader.lines() {
+                let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                assert_eq!(request["command"]["command"], "close_surface");
+                control_order.lock().unwrap().push("control".into());
+                writeln!(
+                    writer,
+                    "{}",
+                    json!({
+                        "schema_version": 1,
+                        "request_id": request["request_id"],
+                        "revision": 2,
+                        "outcome": {"status": "ok", "receipt": {"kind": "surface_closed", "surface_id": request["command"]["surface_id"]}}
+                    })
+                )
+                .unwrap();
+                writer.flush().unwrap();
+                break;
+            }
+        });
+
+        let ui_listener = UnixListener::bind(root.path().join("ui.sock")).unwrap();
+        let ui_order = order.clone();
+        let ui = std::thread::spawn(move || {
+            let (stream, _) = ui_listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let reader = BufReader::new(stream);
+            let mut generation = 0_u64;
+            for line in reader.lines() {
+                let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                match message["kind"].as_str() {
+                    Some("hello") => {
+                        generation += 1;
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                    }
+                    Some("present") => {
+                        generation += 1;
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                    }
+                    Some("close") => {
+                        ui_order.lock().unwrap().push("ui".into());
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                        writer.flush().unwrap();
+                        break;
+                    }
+                    _ => {}
+                }
+                writer.flush().unwrap();
+            }
+        });
+
+        let surfaces = CanvasSurfaces::new(
+            Some(root.path().join("ui.sock")),
+            Some(root.path().join("control.sock")),
+        );
+        surfaces.create("probe", "Probe", 320, 200).unwrap();
+        surfaces
+            .update(
+                "probe",
+                json!({"kind":"rgba","width":1,"height":1,"pixels":[0,0,0,255]}),
+            )
+            .unwrap();
+        surfaces.close("probe").unwrap();
+        ui.join().unwrap();
+        control.join().unwrap();
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["control".to_string(), "ui".to_string()]
+        );
     }
 
     #[test]

@@ -54,9 +54,13 @@ Canvas computes and returns the normalized bounds.
 (`pointer`, `scroll`, `key`). Frame requests are counted, not treated as input.
 The queue is capped at 64 events; a producer that stops reading cannot grow it.
 
-`surface-close` sends Canvas's existing `close` line and shuts the producer side
-down. `surface-close-orphan` calls Canvas's `close_surface` control command for
-a surface this daemon did not create.
+`surface-close` first calls Canvas's `close_surface` control command, then sends
+Canvas's existing producer `close` line and shuts the socket down. The control
+step is not cosmetic: this Canvas build's producer-EOF path removes the surface
+but does not move focus, so closing a focused producer makes the next document
+validation abort with `Unknown focused surface`. `close_surface` reassigns focus
+before the producer disappears. `surface-close-orphan` is the same control
+command for a surface this daemon did not create.
 
 ## CLI
 
