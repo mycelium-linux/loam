@@ -69,6 +69,7 @@ mod host;
 pub mod http_host;
 pub mod image;
 #[cfg(feature = "wasi")]
+pub mod image_control;
 pub mod image_handler;
 #[cfg(feature = "wasi")]
 pub mod image_projection;
@@ -127,6 +128,7 @@ pub use host::{HttpCapability, Preopen, WasiHost, WasiHostBuilder};
 #[cfg(any(feature = "http", feature = "wasi"))]
 pub use http_host::HttpHost;
 #[cfg(feature = "wasi")]
+pub use image_control::ImageControl;
 pub use image_handler::ImageHandlerState;
 #[cfg(any(feature = "http", feature = "wasi"))]
 pub use policy::{HttpPolicy, NetworkPolicy, WasiHostPolicy};

@@ -1,0 +1,44 @@
+// Generic host-owned image lifecycle for an authorized Soil application.
+// This is not an MCP contract and it does not grant capabilities: every
+// operation is checked against the host execution context and image ACL.
+package loam:image-control@0.1.0;
+
+interface control {
+  enum error {
+    denied,
+    not-found,
+    invalid,
+    over-budget,
+    unavailable,
+    busy,
+  }
+
+  record image {
+    id: string,
+    spore: string,
+    generation: u64,
+    actor: string,
+    desktop: string,
+    state: string,
+  }
+
+  record capability {
+    interface-name: string,
+    function: string,
+    input-schema: string,
+    output-schema: string,
+    result-kind: string,
+  }
+
+  create: func(id: string, spore: string, context: string) -> result<image, error>;
+  attach: func(id: string) -> result<image, error>;
+  status: func(id: string) -> result<image, error>;
+  capabilities: func(id: string) -> result<list<capability>, error>;
+  eval: func(id: string, source: string) -> result<string, error>;
+  invoke: func(id: string, function: string, arguments: string) -> result<string, error>;
+  stop: func(id: string) -> result<_, error>;
+}
+
+world control-host {
+  import control;
+}

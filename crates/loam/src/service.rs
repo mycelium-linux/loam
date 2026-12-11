@@ -212,9 +212,14 @@ impl HttpService {
         if builder.has_records() {
             crate::records_host::add_to_linker(&mut linker).context("link soil:records")?;
         }
-        if builder.has_image_projection() {
-            crate::image_projection::add_to_linker::<WasiHost>(&mut linker)
-                .context("link loam:image-project")?;
+        // The interface is linked independent of a configured target. A Spore
+        // without a target sees `unavailable`; a component that imports it can
+        // still instantiate and can report that fact as data.
+        crate::image_projection::add_to_linker::<WasiHost>(&mut linker)
+            .context("link loam:image-project")?;
+        if builder.has_image_control() {
+            crate::image_control::add_to_linker::<WasiHost>(&mut linker)
+                .context("link loam:image-control")?;
         }
         if builder.has_http() {
             crate::http_host::api::add_to_linker::<

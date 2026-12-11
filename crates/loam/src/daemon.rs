@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        Arc, Mutex, RwLock, Weak,
+        Arc, Mutex, OnceLock, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -269,9 +269,11 @@ pub fn serve(options: Options) -> Result<()> {
         instances: Mutex::new(BTreeMap::new()),
         images: Mutex::new(BTreeMap::new()),
         windows: Mutex::new(BTreeMap::new()),
+        self_ref: OnceLock::new(),
         projection_target: options.projection_target,
         shutdown: AtomicBool::new(false),
     });
+    let _ = daemon.self_ref.set(Arc::downgrade(&daemon));
     let api: Arc<dyn SporeApi> = Arc::new(DaemonApi {
         daemon: Arc::downgrade(&daemon),
     });
@@ -905,6 +907,9 @@ struct Daemon {
     instances: Mutex<BTreeMap<String, InstanceRecord>>,
     images: Mutex<BTreeMap<String, ImageRecord>>,
     windows: Mutex<BTreeMap<String, WindowRecord>>,
+    /// Weak handle used by the generic image-control host seam. Set once after
+    /// the daemon is wrapped in Arc; never set by a guest.
+    self_ref: OnceLock<Weak<Daemon>>,
     /// Optional target image for a Soil application Spore started in this
     /// daemon. The target is looked up by id at start time; no guest can choose
     /// an arbitrary image or actor.
@@ -1239,7 +1244,7 @@ impl WindowRecord {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct ImageView {
     id: String,
     spore: String,
@@ -1313,6 +1318,211 @@ fn start_http_image(
             thread: Some(thread),
         },
     ))
+}
+
+#[derive(Clone)]
+struct DaemonImageControl {
+    daemon: Weak<Daemon>,
+    principal: String,
+    desktop: String,
+}
+
+impl DaemonImageControl {
+    fn daemon(&self) -> Result<Arc<Daemon>, crate::image_control::Error> {
+        self.daemon
+            .upgrade()
+            .ok_or(crate::image_control::Error::Unavailable)
+    }
+
+    fn image(&self, id: &str) -> Result<crate::image_control::Image, crate::image_control::Error> {
+        let daemon = self.daemon()?;
+        let images = daemon
+            .images
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let image = images
+            .get(id)
+            .ok_or(crate::image_control::Error::NotFound)?;
+        if image.principal_actor.as_deref() != Some(self.principal.as_str())
+            || image.desktop.as_deref() != Some(self.desktop.as_str())
+        {
+            return Err(crate::image_control::Error::Denied);
+        }
+        let view = image.view();
+        Ok(image_from_view(&view))
+    }
+}
+
+fn image_from_view(view: &ImageView) -> crate::image_control::Image {
+    crate::image_control::Image {
+        id: view.id.clone(),
+        spore: view.spore.clone(),
+        generation: view.generation.unwrap_or_default(),
+        actor: view.principal_actor.clone().unwrap_or_default(),
+        desktop: view.desktop.clone().unwrap_or_default(),
+        state: view.mode.clone(),
+    }
+}
+
+fn control_error(value: &Value) -> crate::image_control::Error {
+    let text = value
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if text.contains("denied") || text.contains("not authorized") {
+        crate::image_control::Error::Denied
+    } else if text.contains("not found") || text.contains("unknown image") {
+        crate::image_control::Error::NotFound
+    } else if text.contains("already exists") {
+        crate::image_control::Error::Busy
+    } else if text.contains("invalid") || text.contains("requires") || text.contains("must") {
+        crate::image_control::Error::Invalid
+    } else if text.contains("over") || text.contains("budget") {
+        crate::image_control::Error::OverBudget
+    } else {
+        crate::image_control::Error::Unavailable
+    }
+}
+
+impl crate::image_control::ImageControl for DaemonImageControl {
+    fn create(
+        &self,
+        id: String,
+        spore: String,
+        context: String,
+    ) -> Result<crate::image_control::Image, crate::image_control::Error> {
+        if self.principal.is_empty() || self.desktop.is_empty() {
+            return Err(crate::image_control::Error::Denied);
+        }
+        let daemon = self.daemon()?;
+        let response = daemon.image_start(id.clone(), spore, Some(context), None);
+        if response["ok"] != true {
+            return Err(control_error(&response));
+        }
+        let view = response
+            .get("data")
+            .and_then(|data| data.get("view"))
+            .ok_or(crate::image_control::Error::Unavailable)?;
+        let view: ImageView = serde_json::from_value(view.clone())
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        if view.principal_actor.as_deref() != Some(self.principal.as_str())
+            || view.desktop.as_deref() != Some(self.desktop.as_str())
+        {
+            let _ = daemon.image_stop(&id);
+            return Err(crate::image_control::Error::Denied);
+        }
+        Ok(image_from_view(&view))
+    }
+
+    fn attach(
+        &self,
+        id: String,
+    ) -> Result<crate::image_control::Image, crate::image_control::Error> {
+        self.image(&id)
+    }
+
+    fn status(
+        &self,
+        id: String,
+    ) -> Result<crate::image_control::Image, crate::image_control::Error> {
+        self.image(&id)
+    }
+
+    fn capabilities(
+        &self,
+        id: String,
+    ) -> Result<Vec<crate::image_control::Capability>, crate::image_control::Error> {
+        let daemon = self.daemon()?;
+        let images = daemon
+            .images
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let image = images
+            .get(&id)
+            .ok_or(crate::image_control::Error::NotFound)?;
+        if image.principal_actor.as_deref() != Some(self.principal.as_str())
+            || image.desktop.as_deref() != Some(self.desktop.as_str())
+        {
+            return Err(crate::image_control::Error::Denied);
+        }
+        let native = image
+            .native
+            .as_ref()
+            .ok_or(crate::image_control::Error::Unavailable)?;
+        let native = native
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let catalog = native
+            .raw_catalog()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        Ok(catalog
+            .into_iter()
+            .map(|function| crate::image_control::Capability {
+                interface_name: function.interface,
+                function: function.function,
+                input_schema: function.tool.input_schema.to_string(),
+                output_schema: function.tool.output_schema.to_string(),
+                result_kind: function.result_kind,
+            })
+            .collect())
+    }
+
+    fn eval(&self, id: String, source: String) -> Result<String, crate::image_control::Error> {
+        self.image(&id)?;
+        let daemon = self.daemon()?;
+        let response = daemon.image_eval(&id, &source, Some(&self.principal), None);
+        if response["ok"] != true {
+            return Err(control_error(&response));
+        }
+        Ok(serde_json::to_string(&response["data"])
+            .map_err(|_| crate::image_control::Error::Unavailable)?)
+    }
+
+    fn invoke(
+        &self,
+        id: String,
+        function: String,
+        arguments: String,
+    ) -> Result<String, crate::image_control::Error> {
+        let daemon = self.daemon()?;
+        let images = daemon
+            .images
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let image = images
+            .get(&id)
+            .ok_or(crate::image_control::Error::NotFound)?;
+        if image.principal_actor.as_deref() != Some(self.principal.as_str())
+            || image.desktop.as_deref() != Some(self.desktop.as_str())
+        {
+            return Err(crate::image_control::Error::Denied);
+        }
+        let native = image
+            .native
+            .as_ref()
+            .ok_or(crate::image_control::Error::Unavailable)?;
+        let mut native = native
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let arguments: Value =
+            serde_json::from_str(&arguments).map_err(|_| crate::image_control::Error::Invalid)?;
+        let invocation = native
+            .raw_invoke(&function, &arguments)
+            .map_err(|_| crate::image_control::Error::Invalid)?;
+        serde_json::to_string(&invocation.value)
+            .map_err(|_| crate::image_control::Error::Unavailable)
+    }
+
+    fn stop(&self, id: String) -> Result<(), crate::image_control::Error> {
+        self.image(&id)?;
+        let daemon = self.daemon()?;
+        let response = daemon.image_stop(&id);
+        if response["ok"] != true {
+            return Err(control_error(&response));
+        }
+        Ok(())
+    }
 }
 
 impl ImageRecord {
@@ -1864,6 +2074,15 @@ impl Daemon {
             builder = builder.preopen_read_only(Path::new(&spore), "/work");
             if let Some(projection) = projection {
                 builder = builder.image_projection(projection);
+            }
+            if let (Some(principal), Some(desktop), Some(weak)) =
+                (principal, desktop, self.self_ref.get().cloned())
+            {
+                builder = builder.image_control(Arc::new(DaemonImageControl {
+                    daemon: weak,
+                    principal: principal.to_string(),
+                    desktop: desktop.to_string(),
+                }));
             }
             let (address, http) =
                 match start_http_image(id.clone(), spore.clone(), bytes, builder, http_listen) {

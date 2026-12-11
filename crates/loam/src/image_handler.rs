@@ -19,7 +19,7 @@ wasmtime::component::bindgen!({
 
 pub use self::loam::image::handler;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ImageHandlerState {
     /// `None` means the component's built-in implementation is active.
     pub override_value: Option<u32>,

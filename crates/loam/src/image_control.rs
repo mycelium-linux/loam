@@ -1,0 +1,96 @@
+//! Host-owned, generic live-image lifecycle for authorized Soil applications.
+//!
+//! The image registry and Store are the existing `loamd` ones. This module is
+//! only a typed host seam; it does not start a second runtime or infer an
+//! authority from a package name.
+
+use anyhow::Result;
+use wasmtime::component::{HasSelf, Linker};
+
+use crate::host::WasiHost;
+
+wasmtime::component::bindgen!({
+    path: "../../wit/loam-image-control.wit",
+    world: "control-host",
+});
+
+pub use self::loam::image_control::control::{Capability, Error, Image};
+
+pub trait ImageControl: Send + Sync {
+    fn create(&self, id: String, spore: String, context: String) -> Result<Image, Error>;
+    fn attach(&self, id: String) -> Result<Image, Error>;
+    fn status(&self, id: String) -> Result<Image, Error>;
+    fn capabilities(&self, id: String) -> Result<Vec<Capability>, Error>;
+    fn eval(&self, id: String, source: String) -> Result<String, Error>;
+    fn invoke(&self, id: String, function: String, arguments: String) -> Result<String, Error>;
+    fn stop(&self, id: String) -> Result<(), Error>;
+}
+
+pub fn add_to_linker<T>(linker: &mut Linker<T>) -> Result<()>
+where
+    T: self::loam::image_control::control::Host + 'static,
+{
+    self::loam::image_control::control::add_to_linker::<T, HasSelf<T>>(linker, |state| state)?;
+    Ok(())
+}
+
+impl self::loam::image_control::control::Host for WasiHost {
+    fn create(
+        &mut self,
+        id: String,
+        spore: String,
+        context: String,
+    ) -> std::result::Result<Image, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .create(id, spore, context)
+    }
+
+    fn attach(&mut self, id: String) -> std::result::Result<Image, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .attach(id)
+    }
+
+    fn status(&mut self, id: String) -> std::result::Result<Image, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .status(id)
+    }
+
+    fn capabilities(&mut self, id: String) -> std::result::Result<Vec<Capability>, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .capabilities(id)
+    }
+
+    fn eval(&mut self, id: String, source: String) -> std::result::Result<String, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .eval(id, source)
+    }
+
+    fn invoke(
+        &mut self,
+        id: String,
+        function: String,
+        arguments: String,
+    ) -> std::result::Result<String, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .invoke(id, function, arguments)
+    }
+
+    fn stop(&mut self, id: String) -> std::result::Result<(), Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .stop(id)
+    }
+}
