@@ -44,7 +44,7 @@ decision, not an ambient grant.
 
 ```text
 soil:command          command package surface
-soil:spore            package/catalog surface
+soil:spore            package/catalog/install + external store boundary
 soil:time             compatibility clock at the plugin edge
 fungos:http-context   host-attested request context for wasi:http
 loam:plugin           narrow adapter-to-sidecar IPC
