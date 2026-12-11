@@ -128,6 +128,7 @@ end
 "#,
     );
     let mut declared = BTreeSet::new();
+    let mut aliases: Vec<(String, String)> = Vec::new();
     let mut package_json = Vec::new();
 
     for package in &packages {
@@ -218,10 +219,7 @@ end
                 .count()
                 == 1
         {
-            lua.push_str(&format!(
-                "{package_path} = {package_path}.{}\n",
-                lua_ident(name)
-            ));
+            aliases.push((package_path.clone(), lua_ident(name)));
         }
 
         package_json.push(json!({
@@ -232,6 +230,21 @@ end
             "docs": docs_text(&package.docs),
             "interfaces": interface_json,
         }));
+    }
+
+    // Install package aliases only after every package body has been emitted.
+    // Two WIT versions can share one namespace/name (for example
+    // soil:inference@0.3.0 and @0.4.0); aliasing the first package before the
+    // second body runs replaces the namespace table with the interface table,
+    // so the second body indexes a missing child. Deferring the aliases keeps
+    // both bodies writing to the same namespace and remains idempotent.
+    let mut aliased = BTreeSet::new();
+    for (package_path, interface) in aliases {
+        if aliased.insert(package_path.clone()) {
+            lua.push_str(&format!(
+                "{package_path} = {package_path}.{interface}\n"
+            ));
+        }
     }
 
     lua.push_str("\nreturn M\n");
