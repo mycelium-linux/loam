@@ -586,7 +586,7 @@ fn host_probe(
 ) -> Option<Response<HyperOutgoingBody>> {
     match path {
         "/healthz" => Some(text_response(StatusCode::OK, "ok")),
-        "/metrics" => Some(text_response(StatusCode::OK, &metrics())),
+        "/metrics" => Some(metrics_response(&metrics())),
         "/readyz" => {
             let readiness = readiness();
             let status = if readiness.is_ready() {
@@ -607,6 +607,23 @@ fn text_response(status: StatusCode, message: &str) -> Response<HyperOutgoingBod
     Response::builder()
         .status(status)
         .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .body(body)
+        .expect("static response")
+}
+
+/// A scrape is OpenMetrics, which is what Prometheus asks for when it sends
+/// `Accept: application/openmetrics-text`. The body ends in `# EOF`, so the
+/// content type is not a claim the bytes do not keep.
+fn metrics_response(message: &str) -> Response<HyperOutgoingBody> {
+    let body = Full::new(Bytes::from(message.to_string()))
+        .map_err(|never| match never {})
+        .boxed_unsync();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            http::header::CONTENT_TYPE,
+            "application/openmetrics-text; version=1.0.0; charset=utf-8",
+        )
         .body(body)
         .expect("static response")
 }

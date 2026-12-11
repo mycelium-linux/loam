@@ -1,0 +1,10 @@
+// A real, minimal Soil app: one HTTP route that emits a counter, a gauge and a
+// histogram through `soil:metrics@0.2.0`. The host owns the registry and the
+// `/metrics` endpoint; the guest never sees a port or a scraper.
+package mycelium:metrics-qual@0.1.0;
+
+world metrics-qual {
+  import soil:metrics/metrics@0.2.0;
+
+  export wasi:http/incoming-handler@0.2.12;
+}

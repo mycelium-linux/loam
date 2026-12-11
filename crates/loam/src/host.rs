@@ -268,6 +268,16 @@ impl WasiHostBuilder {
         &self.metrics
     }
 
+    /// Replace the registry with one scoped to the host's trusted identity.
+    ///
+    /// Called by the service that knows the Spore name; a guest never supplies
+    /// the `spore`/`instance` labels, and the registry starts empty anyway.
+    #[must_use]
+    pub fn metrics_scope(mut self, scope: crate::metrics::MetricScope) -> Self {
+        self.metrics = Arc::new(Metrics::with_scope(scope));
+        self
+    }
+
     /// Grant `soil:metrics` to this Spore.
     ///
     /// The interface is linked whether or not the grant is given, because a
@@ -818,7 +828,17 @@ impl crate::http_host::metrics_api::Host for WasiHost {
         crate::http_host::emit_metrics(registry, samples)
     }
 
-    fn snapshot(&mut self) -> Vec<crate::http_host::metrics_api::Sample> {
+    fn reset(
+        &mut self,
+        name: Option<String>,
+    ) -> std::result::Result<u64, crate::http_host::metrics_api::Error> {
+        let Some(registry) = self.metrics.as_ref() else {
+            return Err(crate::http_host::metrics_api::Error::Denied);
+        };
+        crate::http_host::reset_metrics(registry, name)
+    }
+
+    fn snapshot(&mut self) -> Vec<crate::http_host::metrics_api::Series> {
         self.metrics.as_ref().map_or_else(Vec::new, |registry| {
             crate::http_host::snapshot_metrics(registry)
         })
@@ -1177,7 +1197,9 @@ mod readiness_tests {
             kind: crate::http_host::metrics_api::Kind::Gauge,
             value,
             help: None,
+            unit: None,
             labels: Vec::new(),
+            buckets: Vec::new(),
         }
     }
 

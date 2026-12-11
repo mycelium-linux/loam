@@ -966,8 +966,28 @@ impl metrics_api::Host for HttpHost {
         emit_metrics(&self.metrics, samples)
     }
 
-    fn snapshot(&mut self) -> Vec<metrics_api::Sample> {
+    fn reset(&mut self, name: Option<String>) -> std::result::Result<u64, metrics_api::Error> {
+        reset_metrics(&self.metrics, name)
+    }
+
+    fn snapshot(&mut self) -> Vec<metrics_api::Series> {
         snapshot_metrics(&self.metrics)
+    }
+}
+
+fn kind_from_wit(kind: metrics_api::Kind) -> crate::metrics::Kind {
+    match kind {
+        metrics_api::Kind::Counter => crate::metrics::Kind::Counter,
+        metrics_api::Kind::Gauge => crate::metrics::Kind::Gauge,
+        metrics_api::Kind::Histogram => crate::metrics::Kind::Histogram,
+    }
+}
+
+fn kind_to_wit(kind: crate::metrics::Kind) -> metrics_api::Kind {
+    match kind {
+        crate::metrics::Kind::Counter => metrics_api::Kind::Counter,
+        crate::metrics::Kind::Gauge => metrics_api::Kind::Gauge,
+        crate::metrics::Kind::Histogram => metrics_api::Kind::Histogram,
     }
 }
 
@@ -975,27 +995,41 @@ impl metrics_api::Host for HttpHost {
 fn registry_sample(sample: metrics_api::Sample) -> crate::metrics::Sample {
     crate::metrics::Sample {
         name: sample.name,
-        kind: match sample.kind {
-            metrics_api::Kind::Counter => crate::metrics::Kind::Counter,
-            metrics_api::Kind::Gauge => crate::metrics::Kind::Gauge,
-        },
+        kind: kind_from_wit(sample.kind),
         value: sample.value,
         help: sample.help,
+        unit: sample.unit,
         labels: sample.labels.into_iter().collect(),
+        buckets: sample.buckets,
     }
 }
 
-/// Translate one registry sample back onto the interface, for `snapshot`.
-fn guest_sample(sample: crate::metrics::Sample) -> metrics_api::Sample {
-    metrics_api::Sample {
-        name: sample.name,
-        kind: match sample.kind {
-            crate::metrics::Kind::Counter => metrics_api::Kind::Counter,
-            crate::metrics::Kind::Gauge => metrics_api::Kind::Gauge,
-        },
-        value: sample.value,
-        help: sample.help,
-        labels: sample.labels.into_iter().collect(),
+/// Translate one registry series back onto the interface, for `snapshot`.
+fn guest_series(series: crate::metrics::Series) -> metrics_api::Series {
+    metrics_api::Series {
+        name: series.name,
+        kind: kind_to_wit(series.kind),
+        value: series.value,
+        help: series.help,
+        unit: series.unit,
+        labels: series.labels.into_iter().collect(),
+        count: series.count,
+        sum: series.sum,
+        buckets: series
+            .buckets
+            .into_iter()
+            .map(|bucket| metrics_api::Bucket {
+                le: bucket.le,
+                count: bucket.count,
+            })
+            .collect(),
+    }
+}
+
+fn metrics_error(error: crate::metrics::MetricsError) -> metrics_api::Error {
+    match error {
+        crate::metrics::MetricsError::Invalid => metrics_api::Error::Invalid,
+        crate::metrics::MetricsError::OverBudget => metrics_api::Error::OverBudget,
     }
 }
 
@@ -1006,14 +1040,18 @@ pub(crate) fn emit_metrics(
     samples: Vec<metrics_api::Sample>,
 ) -> std::result::Result<(), metrics_api::Error> {
     let mapped: Vec<crate::metrics::Sample> = samples.into_iter().map(registry_sample).collect();
-    registry.emit(&mapped).map_err(|error| match error {
-        crate::metrics::MetricsError::Invalid => metrics_api::Error::Invalid,
-        crate::metrics::MetricsError::OverBudget => metrics_api::Error::OverBudget,
-    })
+    registry.emit(&mapped).map_err(metrics_error)
 }
 
-pub(crate) fn snapshot_metrics(registry: &crate::metrics::Metrics) -> Vec<metrics_api::Sample> {
-    registry.snapshot().into_iter().map(guest_sample).collect()
+pub(crate) fn reset_metrics(
+    registry: &crate::metrics::Metrics,
+    name: Option<String>,
+) -> std::result::Result<u64, metrics_api::Error> {
+    registry.reset(name.as_deref()).map_err(metrics_error)
+}
+
+pub(crate) fn snapshot_metrics(registry: &crate::metrics::Metrics) -> Vec<metrics_api::Series> {
+    registry.snapshot().into_iter().map(guest_series).collect()
 }
 
 /// Run a component that imports `soil:http` and exports `run(args)`.

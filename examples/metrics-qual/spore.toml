@@ -1,0 +1,47 @@
+# A real, minimal Soil app manifest for the `soil:metrics@0.2.0` qualification.
+#
+# Build the guest with:
+#   (cd guest && cargo build --release --target wasm32-wasip2)
+#   cp guest/target/wasm32-wasip2/release/metrics_qual.wasm module.wasm
+#
+# Then `tend build .` packs it, `loam install` installs it, and the generic
+# HTTP gateway serves it. `/metrics` is the host's endpoint, not the guest's.
+schema = 1
+
+[spore]
+id = "dev.mycelium.metrics-qual"
+name = "metrics-qual"
+title = "Metrics qualification"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+summary = "One HTTP route, one counter, one gauge and one histogram"
+description = "The smallest real app that proves soil:metrics@0.2.0 counters, gauges, histograms, units and host-owned identity survive build, install, launch and scrape."
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+abi = { http = "0.2.12", metrics = "0.2.0" }
+
+[module]
+path = "module.wasm"
+
+[ui]
+entry = "ui/view.lua"
+
+[http]
+hosts = ["metrics-qual.local"]
+routes = [{ methods = ["GET"], path = "/" }]
+
+[launch]
+default = "native"
+surfaces = ["native"]
+
+[grants]
+"soil:metrics" = "publish one counter, one gauge and one histogram per request"
+"wasi:http" = "answer the one name the host routes here"
+"wasi:io" = "the response body stream"
+"wasi:clocks" = "the monotonic clock the HTTP types carry"
+
+[denied]
+transport = ["socket", "quic", "iroh", "ssh"]
+host = ["process", "secrets", "environment", "raw-filesystem", "clock"]

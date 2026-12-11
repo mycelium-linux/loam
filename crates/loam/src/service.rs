@@ -225,6 +225,9 @@ impl HttpService {
         if spore.trim().is_empty() {
             bail!("spore name must not be empty");
         }
+        // The host knows which Spore this registry belongs to; the guest never
+        // supplies the identity label it is rendered with.
+        let builder = builder.metrics_scope(crate::metrics::MetricScope::new(spore.clone()));
         Ok(Self {
             pre,
             builder,
