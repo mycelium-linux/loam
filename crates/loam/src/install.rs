@@ -303,6 +303,20 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         );
     }
     let entries = command::package_commands(&previous_package)?;
+    // A generation carries the package bytes and manifest it was installed
+    // from, so rollback can restore the identity that belongs to that
+    // generation instead of retaining the newer record's version/digest.
+    let previous_manifest = if previous_package.join("spore.toml").is_file() {
+        Some(crate::spore::load_source(&previous_package)?)
+    } else {
+        None
+    };
+    let (_, previous_version, previous_digest, _) =
+        identity(&previous_package, previous_manifest.as_ref(), &entries)?;
+    let previous_composition = fs::read_to_string(previous_package.join("runtime.key"))
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let final_package = root.join(&record.package);
     for entry in &entries {
         command::warm_entry(entry, &final_package)
@@ -313,6 +327,9 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
     let rolled_back = InstallRecord {
         current: previous.clone(),
         previous: Some(record.current.clone()),
+        version: previous_version,
+        package_digest: previous_digest,
+        composition_key: previous_composition,
         warm: !entries.is_empty(),
         installed_at: now(),
         drift: None,
@@ -918,6 +935,35 @@ mod tests {
         assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
         let rolled = rollback(root.path(), &first.id).unwrap();
         assert_eq!(rolled.generation, first.generation);
+    }
+
+    #[test]
+    fn rollback_restores_the_generation_identity_it_activates() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        let first = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(first.version, "0.1.0");
+
+        fs::write(
+            package.join("command.toml"),
+            "schema = 1\n[command]\nname = \"hello\"\nversion = \"0.2.0\"\nsummary = \"upgrade canary\"\nmodule = \"module.wasm\"\n",
+        )
+        .unwrap();
+        let second = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(second.version, "0.2.0");
+        assert_ne!(second.package_digest, first.package_digest);
+
+        let rolled = rollback(root.path(), &first.id).unwrap();
+        assert_eq!(rolled.generation, first.generation);
+        assert_eq!(rolled.previous.as_deref(), Some(second.generation.as_str()));
+        assert_eq!(rolled.version, "0.1.0");
+        assert_eq!(rolled.package_digest, first.package_digest);
+
+        let status = status(root.path()).unwrap();
+        assert_eq!(status.installs[0].current, first.generation);
+        assert_eq!(status.installs[0].version, "0.1.0");
+        assert_eq!(status.installs[0].package_digest, first.package_digest);
     }
 
     const FUNCTION_PROVIDER: &str = r#"
