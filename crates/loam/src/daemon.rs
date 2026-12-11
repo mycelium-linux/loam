@@ -277,6 +277,7 @@ pub fn serve(options: Options) -> Result<()> {
         images: Mutex::new(BTreeMap::new()),
         windows: Mutex::new(BTreeMap::new()),
         self_ref: OnceLock::new(),
+        attachments: Mutex::new(BTreeMap::new()),
         projection_target: options.projection_target,
         shutdown: AtomicBool::new(false),
     });
@@ -896,6 +897,15 @@ fn peer_uid(_stream: &UnixStream) -> Result<u32> {
     bail!("peer credential checks are not implemented on this Unix")
 }
 
+#[derive(Clone)]
+struct AttachmentRecord {
+    handle: String,
+    image: String,
+    started_ms: u64,
+    actor: String,
+    desktop: String,
+}
+
 struct Daemon {
     roots: Vec<PathBuf>,
     registry: RwLock<Arc<CommandRegistry>>,
@@ -917,6 +927,8 @@ struct Daemon {
     /// Weak handle used by the generic image-control host seam. Set once after
     /// the daemon is wrapped in Arc; never set by a guest.
     self_ref: OnceLock<Weak<Daemon>>,
+    /// Opaque connection-scoped attachment handles. They do not own the image.
+    attachments: Mutex<BTreeMap<String, AttachmentRecord>>,
     /// Optional target image for a Soil application Spore started in this
     /// daemon. The target is looked up by id at start time; no guest can choose
     /// an arbitrary image or actor.
@@ -1362,6 +1374,11 @@ impl DaemonImageControl {
     }
 
     fn image(&self, id: &str) -> Result<crate::image_control::Image, crate::image_control::Error> {
+        let (view, _) = self.with_image(id)?;
+        Ok(image_from_view(&view))
+    }
+
+    fn with_image(&self, id: &str) -> Result<(ImageView, u64), crate::image_control::Error> {
         let daemon = self.daemon()?;
         let images = daemon
             .images
@@ -1375,8 +1392,40 @@ impl DaemonImageControl {
         {
             return Err(crate::image_control::Error::Denied);
         }
-        let view = image.view();
-        Ok(image_from_view(&view))
+        Ok((image.view(), image.started_ms))
+    }
+
+    fn attachment(
+        &self,
+        handle: &str,
+    ) -> Result<(AttachmentRecord, ImageView), crate::image_control::Error> {
+        let daemon = self.daemon()?;
+        let record = daemon
+            .attachments
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?
+            .get(handle)
+            .cloned()
+            .ok_or(crate::image_control::Error::NotFound)?;
+        if record.actor != self.principal || record.desktop != self.desktop {
+            return Err(crate::image_control::Error::Denied);
+        }
+        let images = daemon
+            .images
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let image = images
+            .get(&record.image)
+            .ok_or(crate::image_control::Error::NotFound)?;
+        if image.started_ms != record.started_ms {
+            return Err(crate::image_control::Error::Denied);
+        }
+        if image.principal_actor.as_deref() != Some(self.principal.as_str())
+            || image.desktop.as_deref() != Some(self.desktop.as_str())
+        {
+            return Err(crate::image_control::Error::Denied);
+        }
+        Ok((record, image.view()))
     }
 }
 
@@ -1541,6 +1590,76 @@ impl crate::image_control::ImageControl for DaemonImageControl {
             .map_err(|_| crate::image_control::Error::Unavailable)
     }
 
+    fn attach_handle(
+        &self,
+        id: String,
+    ) -> Result<crate::image_control::Attachment, crate::image_control::Error> {
+        let (view, started_ms) = self.with_image(&id)?;
+        let daemon = self.daemon()?;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let handle = format!("att-{}-{n}", std::process::id());
+        daemon
+            .attachments
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?
+            .insert(
+                handle.clone(),
+                AttachmentRecord {
+                    handle: handle.clone(),
+                    image: id,
+                    started_ms,
+                    actor: self.principal.clone(),
+                    desktop: self.desktop.clone(),
+                },
+            );
+        Ok(crate::image_control::Attachment {
+            handle,
+            image: view.id,
+            generation: view.generation.unwrap_or_default(),
+            actor: view.principal_actor.unwrap_or_default(),
+            desktop: view.desktop.unwrap_or_default(),
+            state: view.mode,
+            started_ms,
+        })
+    }
+
+    fn detach(&self, handle: String) -> Result<(), crate::image_control::Error> {
+        let (record, _) = self.attachment(&handle)?;
+        let daemon = self.daemon()?;
+        daemon
+            .attachments
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?
+            .remove(&record.handle);
+        Ok(())
+    }
+
+    fn status_handle(
+        &self,
+        handle: String,
+    ) -> Result<crate::image_control::Image, crate::image_control::Error> {
+        let (_, view) = self.attachment(&handle)?;
+        Ok(image_from_view(&view))
+    }
+
+    fn capabilities_handle(
+        &self,
+        handle: String,
+    ) -> Result<Vec<crate::image_control::Capability>, crate::image_control::Error> {
+        let (record, _) = self.attachment(&handle)?;
+        self.capabilities(record.image)
+    }
+
+    fn eval_handle(
+        &self,
+        handle: String,
+        source: String,
+    ) -> Result<String, crate::image_control::Error> {
+        let (record, _) = self.attachment(&handle)?;
+        self.eval(record.image, source)
+    }
+
     fn stop(&self, id: String) -> Result<(), crate::image_control::Error> {
         self.image(&id)?;
         let daemon = self.daemon()?;
@@ -1548,6 +1667,11 @@ impl crate::image_control::ImageControl for DaemonImageControl {
         if response["ok"] != true {
             return Err(control_error(&response));
         }
+        daemon
+            .attachments
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?
+            .retain(|_, attachment| attachment.image != id);
         Ok(())
     }
 }
@@ -2587,10 +2711,26 @@ impl Daemon {
                 .as_ref()
                 .and_then(|execution| execution.desktop.clone()),
         };
+        let workspace = record
+            .vfs_root
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let records_root = record
+            .records_root
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let book = record
+            .records_book
+            .clone()
+            .unwrap_or_else(|| "soil".to_string());
         let response = record.request(json!({
-            "op": "start",
-            "id": id,
-            "plan": record.plan,
+            "op": "attach",
+            "name": id,
+            "workspace": workspace,
+            "records": records_root,
+            "book": book,
         }));
         match response {
             Ok(response) => {
@@ -2639,7 +2779,7 @@ impl Daemon {
                 image.generation
             ));
         }
-        match image.request(json!({"op": "eval", "source": source})) {
+        match image.request(json!({"op": "eval", "name": id, "source": source})) {
             Ok(response) => ok(response),
             Err(failure) => error(format!("{failure:#}")),
         }
@@ -2754,7 +2894,7 @@ impl Daemon {
                 "runtime": {"state": "exited", "error": detail},
             }));
         }
-        match image.request(json!({"op": "status"})) {
+        match image.request(json!({"op": "status", "name": id})) {
             Ok(response) => ok(json!({"view": image.view(), "runtime": response})),
             Err(failure) => error(format!("{failure:#}")),
         }
@@ -2780,7 +2920,7 @@ impl Daemon {
             image.terminate_child("stopped after exit");
             return ok(json!({"id": id, "state": "stopped", "mode": "external", "error": detail}));
         }
-        let response = image.request(json!({"op": "stop"}));
+        let response = image.request(json!({"op": "detach", "name": id}));
         image.terminate_child("stopped");
         match response {
             Ok(response) => ok(json!({"id": id, "response": response})),
