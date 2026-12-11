@@ -22,6 +22,16 @@ interface control {
     state: string,
   }
 
+  record attachment {
+    handle: string,
+    image: string,
+    generation: u64,
+    actor: string,
+    desktop: string,
+    state: string,
+    started-ms: u64,
+  }
+
   record capability {
     interface-name: string,
     function: string,
@@ -32,6 +42,11 @@ interface control {
 
   create: func(id: string, spore: string, context: string) -> result<image, error>;
   attach: func(id: string) -> result<image, error>;
+  attach-handle: func(id: string) -> result<attachment, error>;
+  detach: func(handle: string) -> result<_, error>;
+  status-handle: func(handle: string) -> result<image, error>;
+  capabilities-handle: func(handle: string) -> result<list<capability>, error>;
+  eval-handle: func(handle: string, source: string) -> result<string, error>;
   status: func(id: string) -> result<image, error>;
   capabilities: func(id: string) -> result<list<capability>, error>;
   eval: func(id: string, source: string) -> result<string, error>;
