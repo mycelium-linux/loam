@@ -820,25 +820,24 @@ mod tests {
         let control = std::thread::spawn(move || {
             let (stream, _) = control_listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
-            let reader = BufReader::new(stream);
-            for line in reader.lines() {
-                let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
-                assert_eq!(request["command"]["command"], "close_surface");
-                control_order.lock().unwrap().push("control".into());
-                writeln!(
-                    writer,
-                    "{}",
-                    json!({
-                        "schema_version": 1,
-                        "request_id": request["request_id"],
-                        "revision": 2,
-                        "outcome": {"status": "ok", "receipt": {"kind": "surface_closed", "surface_id": request["command"]["surface_id"]}}
-                    })
-                )
-                .unwrap();
-                writer.flush().unwrap();
-                break;
-            }
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["command"]["command"], "close_surface");
+            control_order.lock().unwrap().push("control".into());
+            writeln!(
+                writer,
+                "{}",
+                json!({
+                    "schema_version": 1,
+                    "request_id": request["request_id"],
+                    "revision": 2,
+                    "outcome": {"status": "ok", "receipt": {"kind": "surface_closed", "surface_id": request["command"]["surface_id"]}}
+                })
+            )
+            .unwrap();
+            writer.flush().unwrap();
         });
 
         let ui_listener = UnixListener::bind(root.path().join("ui.sock")).unwrap();
