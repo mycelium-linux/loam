@@ -13,16 +13,18 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
+        process::ExitStatusExt,
     },
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -46,6 +48,11 @@ use crate::{
 
 /// How many live instances one daemon may own.
 pub const DEFAULT_MAX_INSTANCES: usize = 8;
+
+const DEFAULT_IMAGE_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_IMAGE_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IMAGE_LINE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IMAGE_STDERR_BYTES: usize = 64 * 1024;
 
 /// A request from `loamd`'s local control client.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -970,6 +977,16 @@ struct InstanceRecord {
     error: Option<String>,
 }
 
+#[derive(Debug, Default, Clone)]
+struct ImageDiagnostics {
+    /// Human-readable exit status, once the child has been reaped.
+    exit: Option<String>,
+    /// Bounded tail of the child's stderr.
+    stderr: String,
+    /// Last transport/protocol/supervision failure.
+    last_error: Option<String>,
+}
+
 struct ImageRecord {
     id: String,
     spore: String,
@@ -981,6 +998,12 @@ struct ImageRecord {
     /// In-process live image store, when this is the native path.
     native: Option<Arc<Mutex<crate::live_image::LiveImage>>>,
     started_ms: u64,
+    /// External image generation is its start time; native images use their
+    /// own generation from `LiveImage::status`.
+    generation: u64,
+    diagnostics: Arc<Mutex<ImageDiagnostics>>,
+    stderr_thread: Option<thread::JoinHandle<()>>,
+    request_timeout: Duration,
     context: Option<String>,
     vfs_root: Option<PathBuf>,
     records_root: Option<PathBuf>,
@@ -1224,6 +1247,7 @@ struct ImageView {
     spore: String,
     started_ms: u64,
     mode: String,
+    state: String,
     pid: Option<u32>,
     generation: Option<u64>,
     module_sha256: Option<String>,
@@ -1237,6 +1261,9 @@ struct ImageView {
     principal_actor: Option<String>,
     principal_kind: Option<String>,
     desktop: Option<String>,
+    exit: Option<String>,
+    stderr: Option<String>,
+    error: Option<String>,
 }
 
 impl ImageRecord {
@@ -1245,6 +1272,11 @@ impl ImageRecord {
             .native
             .as_ref()
             .and_then(|native| native.lock().ok().map(|native| native.status()));
+        let diagnostics = self
+            .diagnostics
+            .lock()
+            .map(|diagnostics| diagnostics.clone())
+            .unwrap_or_default();
         ImageView {
             id: self.id.clone(),
             spore: self.spore.clone(),
@@ -1255,11 +1287,21 @@ impl ImageRecord {
                 "external"
             }
             .to_string(),
+            state: if native.is_some() {
+                "running".to_string()
+            } else if diagnostics.exit.is_some() {
+                "exited".to_string()
+            } else {
+                "running".to_string()
+            },
             pid: native
                 .as_ref()
                 .map(|status| status.pid)
                 .or_else(|| self.child.as_ref().map(Child::id)),
-            generation: native.as_ref().map(|status| status.generation),
+            generation: native
+                .as_ref()
+                .map(|status| status.generation)
+                .or_else(|| self.native.is_none().then_some(self.generation)),
             module_sha256: native.as_ref().map(|status| status.module_sha256.clone()),
             handler: native.as_ref().map(|status| status.handler.clone()),
             imports: self
@@ -1299,28 +1341,262 @@ impl ImageRecord {
             principal_actor: self.principal_actor.clone(),
             principal_kind: self.principal_kind.clone(),
             desktop: self.desktop.clone(),
+            exit: diagnostics.exit,
+            stderr: (!diagnostics.stderr.is_empty()).then_some(diagnostics.stderr),
+            error: diagnostics.last_error,
+        }
+    }
+
+    fn refresh(&mut self) {
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut diagnostics = self.diagnostics.lock().expect("image diagnostics lock");
+                if diagnostics.exit.is_none() {
+                    diagnostics.exit = Some(describe_exit(status));
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.diagnostics
+                    .lock()
+                    .expect("image diagnostics lock")
+                    .last_error = Some(format!("wait for image runtime: {error}"));
+            }
+        }
+    }
+
+    fn dead_error(&self, action: &str) -> Option<String> {
+        let diagnostics = self.diagnostics.lock().ok()?;
+        let exit = diagnostics.exit.as_deref()?;
+        let stderr = diagnostics.stderr.trim();
+        Some(format!(
+            "image runtime {action} failed ({exit}){}{}",
+            diagnostics
+                .last_error
+                .as_deref()
+                .map(|error| format!("; {error}"))
+                .unwrap_or_default(),
+            if stderr.is_empty() {
+                String::new()
+            } else {
+                format!("; stderr: {stderr}")
+            }
+        ))
+    }
+
+    fn terminate_child(&mut self, reason: &str) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            match child.wait() {
+                Ok(status) => {
+                    let mut diagnostics = self.diagnostics.lock().expect("image diagnostics lock");
+                    if diagnostics.exit.is_none() {
+                        diagnostics.exit = Some(describe_exit(status));
+                    }
+                }
+                Err(error) => {
+                    self.diagnostics
+                        .lock()
+                        .expect("image diagnostics lock")
+                        .last_error = Some(format!("wait for image runtime: {error}"));
+                }
+            }
+        }
+        self.stdin = None;
+        self.stdout = None;
+        if let Some(stderr_thread) = self.stderr_thread.take() {
+            let _ = stderr_thread.join();
+        }
+        let mut diagnostics = self.diagnostics.lock().expect("image diagnostics lock");
+        if diagnostics.last_error.is_none() {
+            diagnostics.last_error = Some(reason.to_string());
         }
     }
 
     fn request(&mut self, request: Value) -> Result<Value> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .context("external image runtime has no stdin")?;
+        self.refresh();
+        if let Some(error) = self.dead_error("request") {
+            bail!("{error}");
+        }
+        let line = serde_json::to_string(&request)?;
+        if line.len() > MAX_IMAGE_REQUEST_BYTES {
+            bail!("image request exceeds {MAX_IMAGE_REQUEST_BYTES} bytes");
+        }
+        let write_result = {
+            let stdin = self
+                .stdin
+                .as_mut()
+                .context("external image runtime has no stdin")?;
+            stdin
+                .write_all(line.as_bytes())
+                .and_then(|()| stdin.write_all(b"\n"))
+                .and_then(|()| stdin.flush())
+        };
+        if let Err(error) = write_result {
+            self.diagnostics
+                .lock()
+                .expect("image diagnostics lock")
+                .last_error = Some(format!("write image request: {error}"));
+            self.terminate_child("write request");
+            let detail = self
+                .dead_error("write request")
+                .unwrap_or_else(|| format!("write image request: {error}"));
+            bail!("{detail}");
+        }
+
         let stdout = self
             .stdout
-            .as_mut()
+            .take()
             .context("external image runtime has no stdout")?;
-        let line = serde_json::to_string(&request)?;
-        stdin.write_all(line.as_bytes())?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()?;
-        let mut response = String::new();
-        if stdout.read_line(&mut response)? == 0 {
-            bail!("image runtime closed stdout");
+        let (sender, receiver) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            let mut stdout = stdout;
+            let result = read_bounded_line(&mut stdout, MAX_IMAGE_LINE_BYTES);
+            let _ = sender.send((result, stdout));
+        });
+
+        match receiver.recv_timeout(self.request_timeout) {
+            Ok((Ok(Some(response)), stdout)) => {
+                self.stdout = Some(stdout);
+                serde_json::from_str(&response).with_context(|| {
+                    self.terminate_child("invalid response frame");
+                    format!(
+                        "image runtime returned an invalid response frame{}{}",
+                        self.dead_suffix(),
+                        if response.chars().count() > 200 {
+                            format!(": {}…", response.chars().take(200).collect::<String>())
+                        } else {
+                            format!(": {response}")
+                        }
+                    )
+                })
+            }
+            Ok((Ok(None), stdout)) => {
+                self.stdout = Some(stdout);
+                self.refresh();
+                self.terminate_child("stdout closed");
+                let detail = self
+                    .dead_error("read response")
+                    .unwrap_or_else(|| "image runtime closed stdout".to_string());
+                bail!("{detail}");
+            }
+            Ok((Err(error), stdout)) => {
+                self.stdout = Some(stdout);
+                self.diagnostics
+                    .lock()
+                    .expect("image diagnostics lock")
+                    .last_error = Some(format!("read image response: {error}"));
+                self.terminate_child("read response");
+                let detail = self
+                    .dead_error("read response")
+                    .unwrap_or_else(|| format!("read image response: {error}"));
+                bail!("{detail}");
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.terminate_child("request timeout");
+                let _ = reader.join();
+                let detail = self
+                    .dead_error("request")
+                    .unwrap_or_else(|| "image runtime request timed out".to_string());
+                bail!("{detail}");
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.terminate_child("response reader disappeared");
+                let _ = reader.join();
+                let detail = self
+                    .dead_error("request")
+                    .unwrap_or_else(|| "image response reader disappeared".to_string());
+                bail!("{detail}");
+            }
         }
-        Ok(serde_json::from_str(&response)?)
     }
+
+    fn dead_suffix(&self) -> String {
+        self.dead_error("request")
+            .map(|error| format!("; {error}"))
+            .unwrap_or_default()
+    }
+}
+
+fn describe_exit(status: ExitStatus) -> String {
+    match status.code() {
+        Some(code) => format!("exit code {code}"),
+        None => format!("signal {}", status.signal().unwrap_or_default()),
+    }
+}
+
+fn read_bounded_line<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<Option<String>> {
+    let mut line = Vec::new();
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(available) => available,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if available.is_empty() {
+            if line.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(index) = available.iter().position(|byte| *byte == b'\n') {
+            if line.len() + index > max {
+                return Err(std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("image response exceeds {max} bytes"),
+                ));
+            }
+            line.extend_from_slice(&available[..index]);
+            reader.consume(index + 1);
+            break;
+        }
+        if line.len() + available.len() > max {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidData,
+                format!("image response exceeds {max} bytes"),
+            ));
+        }
+        let length = available.len();
+        line.extend_from_slice(available);
+        reader.consume(length);
+    }
+    String::from_utf8(line)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))
+}
+
+fn spawn_stderr_reader<R: std::io::Read + Send + 'static>(
+    stderr: R,
+    diagnostics: Arc<Mutex<ImageDiagnostics>>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    eprintln!("loamd: image runtime stderr: {}", line.trim_end());
+                    let mut diagnostics = diagnostics.lock().expect("image diagnostics lock");
+                    diagnostics.stderr.push_str(&line);
+                    if diagnostics.stderr.len() > MAX_IMAGE_STDERR_BYTES {
+                        let mut cut = diagnostics.stderr.len() - MAX_IMAGE_STDERR_BYTES;
+                        while cut < diagnostics.stderr.len()
+                            && !diagnostics.stderr.is_char_boundary(cut)
+                        {
+                            cut += 1;
+                        }
+                        diagnostics.stderr.drain(..cut);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -1700,7 +1976,10 @@ impl Daemon {
     }
 
     fn image_list(&self) -> Value {
-        let images = self.images.lock().expect("image lock poisoned");
+        let mut images = self.images.lock().expect("image lock poisoned");
+        for image in images.values_mut() {
+            image.refresh();
+        }
         ok(json!({
             "images": images.values().map(ImageRecord::view).collect::<Vec<_>>(),
         }))
@@ -1815,6 +2094,10 @@ impl Daemon {
                 stdout: None,
                 native: Some(native),
                 started_ms,
+                generation: 0,
+                diagnostics: Arc::new(Mutex::new(ImageDiagnostics::default())),
+                stderr_thread: None,
+                request_timeout: DEFAULT_IMAGE_REQUEST_TIMEOUT,
                 context: execution.as_ref().map(|execution| execution.id.clone()),
                 vfs_root,
                 records_root,
@@ -1840,7 +2123,7 @@ impl Daemon {
             .env("LOAM_IMAGE_PLAN", plan.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
         if let Some(vfs_root) = &vfs_root {
             command.env("LOAM_IMAGE_WORKSPACE", vfs_root);
         }
@@ -1882,6 +2165,10 @@ impl Daemon {
                 return error("image runtime has no stdout");
             }
         };
+        let stderr = child.stderr.take();
+        let diagnostics = Arc::new(Mutex::new(ImageDiagnostics::default()));
+        let stderr_thread =
+            stderr.map(|stderr| spawn_stderr_reader(stderr, Arc::clone(&diagnostics)));
         let mut record = ImageRecord {
             id: id.clone(),
             spore,
@@ -1891,6 +2178,10 @@ impl Daemon {
             stdout: Some(BufReader::new(stdout)),
             native: None,
             started_ms,
+            generation: started_ms,
+            diagnostics,
+            stderr_thread,
+            request_timeout: DEFAULT_IMAGE_REQUEST_TIMEOUT,
             context: execution.as_ref().map(|execution| execution.id.clone()),
             vfs_root,
             records_root,
@@ -1916,10 +2207,14 @@ impl Daemon {
                 ok(json!({"id": id, "response": response, "view": images[&id].view()}))
             }
             Err(failure) => {
-                if let Some(child) = record.child.as_mut() {
-                    let _ = child.kill();
-                }
-                error(format!("start image: {failure:#}"))
+                record.terminate_child("start failed");
+                error(format!(
+                    "start image: {failure:#}{}",
+                    record
+                        .dead_error("start")
+                        .map(|detail| format!("; {detail}"))
+                        .unwrap_or_default()
+                ))
             }
         }
     }
@@ -1944,6 +2239,14 @@ impl Daemon {
                 Ok(response) => ok(response),
                 Err(failure) => error(format!("{failure:#}")),
             };
+        }
+        if let Some(expected) = expected_generation
+            && expected != image.generation
+        {
+            return error(format!(
+                "stale image generation: expected {expected}, current is {}",
+                image.generation
+            ));
         }
         match image.request(json!({"op": "eval", "source": source})) {
             Ok(response) => ok(response),
@@ -2048,6 +2351,13 @@ impl Daemon {
             };
             return ok(json!({"view": image.view(), "runtime": runtime}));
         }
+        image.refresh();
+        if let Some(detail) = image.dead_error("status") {
+            return ok(json!({
+                "view": image.view(),
+                "runtime": {"state": "exited", "error": detail},
+            }));
+        }
         match image.request(json!({"op": "status"})) {
             Ok(response) => ok(json!({"view": image.view(), "runtime": response})),
             Err(failure) => error(format!("{failure:#}")),
@@ -2063,11 +2373,14 @@ impl Daemon {
             image.native = None;
             return ok(json!({"id": id, "state": "stopped", "mode": "native"}));
         }
-        let response = image.request(json!({"op": "stop"}));
-        if let Some(child) = image.child.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
+        image.refresh();
+        if image.dead_error("stop").is_some() {
+            let detail = image.dead_error("stop");
+            image.terminate_child("stopped after exit");
+            return ok(json!({"id": id, "state": "stopped", "mode": "external", "error": detail}));
         }
+        let response = image.request(json!({"op": "stop"}));
+        image.terminate_child("stopped");
         match response {
             Ok(response) => ok(json!({"id": id, "response": response})),
             Err(failure) => error(format!("{failure:#}")),
@@ -2877,5 +3190,161 @@ kind = "web"
         assert!(context.records_binding().is_some());
         assert!(read_execution_context_from(&contexts, "../alpha").is_err());
         assert!(read_execution_context_from(&contexts, "missing").is_err());
+    }
+
+    fn write_test_runtime(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn test_external_image(script: &Path, timeout: Duration) -> ImageRecord {
+        let mut child = Command::new(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let stderr = child.stderr.take().unwrap();
+        let diagnostics = Arc::new(Mutex::new(ImageDiagnostics::default()));
+        let stderr_thread = Some(spawn_stderr_reader(stderr, Arc::clone(&diagnostics)));
+        ImageRecord {
+            id: "test".into(),
+            spore: "test".into(),
+            plan: json!({}),
+            child: Some(child),
+            stdin: Some(stdin),
+            stdout: Some(stdout),
+            native: None,
+            started_ms: 1,
+            generation: 1,
+            diagnostics,
+            stderr_thread,
+            request_timeout: timeout,
+            context: None,
+            vfs_root: None,
+            records_root: None,
+            records_book: None,
+            principal_actor: None,
+            principal_kind: None,
+            desktop: None,
+        }
+    }
+
+    #[test]
+    fn external_image_survives_repeated_and_idle_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = write_test_runtime(
+            dir.path(),
+            "image-runtime",
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *idle*) sleep 0.05; printf '%s\n' '{"ok":true,"idle":true}' ;;
+    *) printf '%s\n' '{"ok":true,"echo":true}' ;;
+  esac
+done
+"#,
+        );
+        let mut image = test_external_image(&runtime, Duration::from_secs(2));
+        for _ in 0..3 {
+            let response = image.request(json!({"op": "ping"})).unwrap();
+            assert_eq!(response["ok"], true);
+        }
+        thread::sleep(Duration::from_millis(80));
+        let response = image.request(json!({"op": "idle"})).unwrap();
+        assert_eq!(response["idle"], true);
+        image.terminate_child("test cleanup");
+    }
+
+    #[test]
+    fn external_image_preserves_exit_and_stderr_after_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = write_test_runtime(
+            dir.path(),
+            "image-runtime",
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *eval*) printf '%s\n' 'runtime exploded' >&2; exit 7 ;;
+    *) printf '%s\n' '{"ok":true}' ;;
+  esac
+done
+"#,
+        );
+        let mut image = test_external_image(&runtime, Duration::from_secs(2));
+        let error = image
+            .request(json!({"op": "eval", "source": "(missing-p0)"}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("exit code 7"), "{error}");
+        assert!(error.contains("runtime exploded"), "{error}");
+        assert!(image.child.is_none(), "child was not reaped");
+        assert!(image.dead_error("after crash").is_some());
+    }
+
+    #[test]
+    fn external_image_fails_closed_on_truncated_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = write_test_runtime(
+            dir.path(),
+            "image-runtime",
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s' '{"ok":true,"result":'
+  exit 0
+done
+"#,
+        );
+        let mut image = test_external_image(&runtime, Duration::from_secs(2));
+        let error = image
+            .request(json!({"op": "ping"}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("invalid response frame"), "{error}");
+        assert!(image.child.is_none(), "truncated frame left a live child");
+    }
+
+    #[test]
+    fn external_image_timeout_kills_and_reaps_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = write_test_runtime(
+            dir.path(),
+            "image-runtime",
+            "#!/bin/sh\nexec cat >/dev/null\n",
+        );
+        let mut image = test_external_image(&runtime, Duration::from_millis(50));
+        let error = image
+            .request(json!({"op": "ping"}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("request timeout"), "{error}");
+        assert!(image.child.is_none(), "timeout left a live child");
+        assert!(image.dead_error("after timeout").is_some());
+    }
+
+    #[test]
+    fn external_image_stop_is_safe_after_child_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = write_test_runtime(
+            dir.path(),
+            "image-runtime",
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *stop*) printf '%s\n' '{"ok":true}'; exit 0 ;;
+    *) printf '%s\n' '{"ok":true}' ;;
+  esac
+done
+"#,
+        );
+        let mut image = test_external_image(&runtime, Duration::from_secs(2));
+        assert_eq!(image.request(json!({"op": "stop"})).unwrap()["ok"], true);
+        image.terminate_child("stopped");
+        image.terminate_child("stopped again");
+        assert!(image.child.is_none());
     }
 }
