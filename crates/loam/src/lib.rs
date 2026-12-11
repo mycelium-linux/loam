@@ -70,6 +70,8 @@ pub mod http_host;
 pub mod image;
 #[cfg(feature = "wasi")]
 pub mod image_handler;
+#[cfg(feature = "wasi")]
+pub mod image_projection;
 #[cfg(feature = "inference")]
 pub mod inference;
 pub mod install;

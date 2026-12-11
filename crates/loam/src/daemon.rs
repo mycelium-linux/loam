@@ -174,6 +174,8 @@ pub struct Options {
     /// reported and skipped, not fatal: a host may be configured for a stream
     /// it was not compiled to serve.
     pub stream: Option<crate::config::StreamConfig>,
+    /// Target image whose exports a Soil application Spore may project.
+    pub projection_target: Option<String>,
 }
 
 impl Options {
@@ -193,6 +195,7 @@ impl Options {
             mycelium_home: None,
             publish_leases: true,
             stream: None,
+            projection_target: None,
         }
     }
 }
@@ -263,6 +266,7 @@ pub fn serve(options: Options) -> Result<()> {
         instances: Mutex::new(BTreeMap::new()),
         images: Mutex::new(BTreeMap::new()),
         windows: Mutex::new(BTreeMap::new()),
+        projection_target: options.projection_target,
         shutdown: AtomicBool::new(false),
     });
     let api: Arc<dyn SporeApi> = Arc::new(DaemonApi {
@@ -898,6 +902,10 @@ struct Daemon {
     instances: Mutex<BTreeMap<String, InstanceRecord>>,
     images: Mutex<BTreeMap<String, ImageRecord>>,
     windows: Mutex<BTreeMap<String, WindowRecord>>,
+    /// Optional target image for a Soil application Spore started in this
+    /// daemon. The target is looked up by id at start time; no guest can choose
+    /// an arbitrary image or actor.
+    projection_target: Option<String>,
     shutdown: AtomicBool,
 }
 
@@ -971,7 +979,7 @@ struct ImageRecord {
     stdin: Option<ChildStdin>,
     stdout: Option<BufReader<ChildStdout>>,
     /// In-process live image store, when this is the native path.
-    native: Option<crate::live_image::LiveImage>,
+    native: Option<Arc<Mutex<crate::live_image::LiveImage>>>,
     started_ms: u64,
     context: Option<String>,
     vfs_root: Option<PathBuf>,
@@ -979,6 +987,8 @@ struct ImageRecord {
     records_book: Option<String>,
     principal_actor: Option<String>,
     principal_kind: Option<String>,
+    /// Authenticated Desktop context, when the host owns one.
+    desktop: Option<String>,
 }
 
 /// A host-owned, opaque execution context. Loam does not know higher-level
@@ -1001,6 +1011,8 @@ struct ExecutionContextConfig {
     principal_actor: Option<String>,
     #[serde(default)]
     principal_kind: Option<String>,
+    #[serde(default)]
+    desktop: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1012,6 +1024,7 @@ struct ExecutionContext {
     records_collection: Option<String>,
     principal_actor: Option<String>,
     principal_kind: Option<String>,
+    desktop: Option<String>,
 }
 
 impl ExecutionContext {
@@ -1091,11 +1104,52 @@ fn read_execution_context_from(dir: &Path, id: &str) -> Result<ExecutionContext>
         principal_kind: config
             .principal_kind
             .filter(|value| !value.trim().is_empty()),
+        desktop: config.desktop.filter(|value| !value.trim().is_empty()),
     })
 }
 
 fn read_execution_context(id: &str) -> Result<ExecutionContext> {
     read_execution_context_from(&context_dir(), id)
+}
+
+struct ImageProjectionBridge {
+    target: Arc<Mutex<crate::live_image::LiveImage>>,
+    caller_principal: String,
+    caller_desktop: String,
+}
+
+impl crate::image_projection::ImageProjection for ImageProjectionBridge {
+    fn catalog(&self) -> anyhow::Result<Vec<crate::mcp_projection::ProjectedFunction>> {
+        let target = self
+            .target
+            .lock()
+            .map_err(|_| anyhow::anyhow!("target image lock poisoned"))?;
+        if target.principal() != self.caller_principal
+            || target.desktop() != Some(self.caller_desktop.as_str())
+        {
+            anyhow::bail!("image projection is not authorized for this principal/Desktop");
+        }
+        target.raw_catalog()
+    }
+
+    fn call(
+        &self,
+        tool: &str,
+        arguments: &str,
+    ) -> anyhow::Result<crate::mcp_projection::Invocation> {
+        let arguments: Value = serde_json::from_str(arguments)
+            .map_err(|error| anyhow::anyhow!("invalid projection arguments: {error}"))?;
+        let mut target = self
+            .target
+            .lock()
+            .map_err(|_| anyhow::anyhow!("target image lock poisoned"))?;
+        if target.principal() != self.caller_principal
+            || target.desktop() != Some(self.caller_desktop.as_str())
+        {
+            anyhow::bail!("image projection is not authorized for this principal/Desktop");
+        }
+        target.raw_invoke(tool, &arguments)
+    }
 }
 
 struct WindowRecord {
@@ -1176,11 +1230,15 @@ struct ImageView {
     records_book: Option<String>,
     principal_actor: Option<String>,
     principal_kind: Option<String>,
+    desktop: Option<String>,
 }
 
 impl ImageRecord {
     fn view(&self) -> ImageView {
-        let native = self.native.as_ref().map(|native| native.status());
+        let native = self
+            .native
+            .as_ref()
+            .and_then(|native| native.lock().ok().map(|native| native.status()));
         ImageView {
             id: self.id.clone(),
             spore: self.spore.clone(),
@@ -1234,6 +1292,7 @@ impl ImageRecord {
             records_book: self.records_book.clone(),
             principal_actor: self.principal_actor.clone(),
             principal_kind: self.principal_kind.clone(),
+            desktop: self.desktop.clone(),
         }
     }
 
@@ -1593,6 +1652,27 @@ impl Daemon {
         ok(json!({"id": id, "state": "running"}))
     }
 
+    fn projection_bridge_for(
+        &self,
+        caller_id: &str,
+        caller_principal: Option<&str>,
+        caller_desktop: Option<&str>,
+    ) -> Option<Arc<dyn crate::image_projection::ImageProjection>> {
+        let target_id = self.projection_target.as_deref()?;
+        if target_id == caller_id {
+            return None;
+        }
+        let principal = caller_principal?.to_string();
+        let desktop = caller_desktop?.to_string();
+        let images = self.images.lock().ok()?;
+        let target = images.get(target_id)?.native.as_ref()?.clone();
+        Some(Arc::new(ImageProjectionBridge {
+            target,
+            caller_principal: principal,
+            caller_desktop: desktop,
+        }))
+    }
+
     fn image_list(&self) -> Value {
         let images = self.images.lock().expect("image lock poisoned");
         ok(json!({
@@ -1685,11 +1765,21 @@ impl Daemon {
             let principal = execution
                 .as_ref()
                 .and_then(|execution| execution.principal_actor.as_deref());
-            let native = match crate::live_image::LiveImage::start(&typed_plan, records, principal)
-            {
+            let desktop = execution
+                .as_ref()
+                .and_then(|execution| execution.desktop.as_deref());
+            let projection = self.projection_bridge_for(&id, principal, desktop);
+            let native = match crate::live_image::LiveImage::start_with_projection(
+                &typed_plan,
+                records,
+                principal,
+                desktop,
+                projection,
+            ) {
                 Ok(native) => native,
                 Err(failure) => return error(format!("start native image: {failure:#}")),
             };
+            let native = Arc::new(Mutex::new(native));
             let record = ImageRecord {
                 id: id.clone(),
                 spore,
@@ -1709,6 +1799,9 @@ impl Daemon {
                 principal_kind: execution
                     .as_ref()
                     .and_then(|execution| execution.principal_kind.clone()),
+                desktop: execution
+                    .as_ref()
+                    .and_then(|execution| execution.desktop.clone()),
             };
             images.insert(id.clone(), record);
             return ok(json!({"id": id, "view": images[&id].view()}));
@@ -1782,6 +1875,9 @@ impl Daemon {
             principal_kind: execution
                 .as_ref()
                 .and_then(|execution| execution.principal_kind.clone()),
+            desktop: execution
+                .as_ref()
+                .and_then(|execution| execution.desktop.clone()),
         };
         let response = record.request(json!({
             "op": "start",
@@ -1813,7 +1909,11 @@ impl Daemon {
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
-        if let Some(native) = image.native.as_mut() {
+        if let Some(native) = image.native.as_ref() {
+            let mut native = match native.lock() {
+                Ok(native) => native,
+                Err(_) => return error("image lock poisoned"),
+            };
             return match native.repl(source, actor, expected_generation) {
                 Ok(response) => ok(response),
                 Err(failure) => error(format!("{failure:#}")),
@@ -1832,6 +1932,10 @@ impl Daemon {
         };
         let Some(native) = image.native.as_ref() else {
             return error("image exports require a native image");
+        };
+        let native = match native.lock() {
+            Ok(native) => native,
+            Err(_) => return error("image lock poisoned"),
         };
         let policy = match serde_json::from_value::<crate::mcp_projection::Policy>(policy) {
             Ok(policy) => policy,
@@ -1872,8 +1976,12 @@ impl Daemon {
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
-        let Some(native) = image.native.as_mut() else {
+        let Some(native) = image.native.as_ref() else {
             return error("image invocation requires a native image");
+        };
+        let mut native = match native.lock() {
+            Ok(native) => native,
+            Err(_) => return error("image lock poisoned"),
         };
         let policy = match serde_json::from_value::<crate::mcp_projection::Policy>(policy) {
             Ok(policy) => policy,
@@ -1908,7 +2016,10 @@ impl Daemon {
             return error(format!("unknown image {id:?}"));
         };
         if let Some(native) = image.native.as_ref() {
-            let runtime = native.status();
+            let runtime = match native.lock() {
+                Ok(native) => native.status(),
+                Err(_) => return error("image lock poisoned"),
+            };
             return ok(json!({"view": image.view(), "runtime": runtime}));
         }
         match image.request(json!({"op": "status"})) {

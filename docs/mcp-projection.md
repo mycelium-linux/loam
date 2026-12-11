@@ -70,3 +70,27 @@ MJS prototype remains as a fallback and is not used by this path.
 - no placement lease or fencing;
 - no gateway route or OAuth/consent integration;
 - two-node testing means two disposable `loamd` processes, not a fleet.
+
+## Correction: Soil application, Rust primitive
+
+The owner correction is implemented in two layers:
+
+1. `crates/loam/src/image_projection.rs` and `wit/loam-image-project.wit` are
+   the reusable protocol-neutral host primitive. They return raw WIT export
+   metadata and typed content; no MCP tool names, schemas, policy, JSON-RPC or
+   content-block decisions live here.
+2. `harness/src/mcp_server.soil` is the MCP application Spore. It owns policy
+   filtering, catalog composition, JSON-RPC methods, argument validation,
+   image/audio/resource_link composition and typed errors.
+
+`loamd --projection-target ID` gives a Spore a host-owned target image. The
+bridge derives principal and Desktop from the caller's live context and refuses
+a target with a different canonical principal/Desktop; the guest never supplies
+an actor. `crates/loam/src/bin/loam-mcp.rs --image` remains the previous native
+debug path and is not the candidate Soil serving path.
+
+The Soil source is not yet componentized: the current Tend build path refuses
+`host-call` (`tools/tend/build.soil`: "host-call -> typed WIT imports is not
+lowered yet") and no native Tend component builder is installed. That is the
+exact dependency on the Loam/Tend lifecycle owner, not a reason to replace the
+Soil application with another Rust server.

@@ -164,6 +164,7 @@ pub struct ProjectedFunction {
     pub content: Content,
     pub mime_type: Option<String>,
     pub max_bytes: usize,
+    pub result_kind: String,
     pub tool: ProjectedTool,
 }
 
@@ -263,6 +264,11 @@ impl Projection {
                 content: export.content,
                 mime_type: export.mime_type.clone(),
                 max_bytes: export.max_bytes,
+                result_kind: function
+                    .result
+                    .map(|ty| wit_type_name(&resolve, ty))
+                    .transpose()?
+                    .unwrap_or_else(|| "none".to_string()),
                 tool: ProjectedTool {
                     name: tool_name,
                     description: format!(
@@ -287,6 +293,38 @@ impl Projection {
 
     pub fn functions(&self) -> &[ProjectedFunction] {
         &self.functions
+    }
+
+    /// Raw discovery for a protocol-neutral host primitive. Every freestanding
+    /// export is visible; caller policy is a Soil application concern, not this
+    /// decoder. All values are typed JSON; no MCP content mapping is applied.
+    pub fn build_all(bytes: &[u8]) -> Result<Self> {
+        let (resolve, world) = crate::spore::decoded_world(bytes)?;
+        let mut exports = Vec::new();
+        for (key, item) in &resolve.worlds[world].exports {
+            let WorldItem::Interface { id, .. } = item else {
+                continue;
+            };
+            let interface = resolve.name_world_key(key);
+            for (name, function) in &resolve.interfaces[*id].functions {
+                if function.kind == FunctionKind::Freestanding {
+                    exports.push(ExportPolicy {
+                        interface: interface.clone(),
+                        function: name.clone(),
+                        effect: Effect::Read,
+                        content: Content::Json,
+                        mime_type: None,
+                        max_bytes: default_max_bytes(),
+                    });
+                }
+            }
+        }
+        let policy = Policy {
+            schema_version: 1,
+            principals: BTreeMap::new(),
+            exports,
+        };
+        Self::build(bytes, &policy)
     }
 
     pub fn catalog(&self) -> Value {
@@ -397,6 +435,7 @@ impl Projection {
             content: function.content,
             mime_type: function.mime_type.clone(),
             max_bytes: function.max_bytes,
+            result_kind: function.result_kind.clone(),
             value,
         })
     }
@@ -480,6 +519,7 @@ pub struct Invocation {
     pub content: Content,
     pub mime_type: Option<String>,
     pub max_bytes: usize,
+    pub result_kind: String,
     pub value: Value,
 }
 
@@ -513,6 +553,80 @@ fn tool_name(interface: &str, function: &str) -> String {
 
 fn sha256_json(value: &Value) -> String {
     format!("sha256:{:x}", Sha256::digest(value.to_string().as_bytes()))
+}
+
+fn wit_type_name(resolve: &Resolve, ty: Type) -> Result<String> {
+    Ok(match ty {
+        Type::Bool => "bool".into(),
+        Type::U8 => "u8".into(),
+        Type::U16 => "u16".into(),
+        Type::U32 => "u32".into(),
+        Type::U64 => "u64".into(),
+        Type::S8 => "s8".into(),
+        Type::S16 => "s16".into(),
+        Type::S32 => "s32".into(),
+        Type::S64 => "s64".into(),
+        Type::F32 => "f32".into(),
+        Type::F64 => "f64".into(),
+        Type::Char => "char".into(),
+        Type::String => "string".into(),
+        Type::Id(id) => match &resolve.types[id].kind {
+            TypeDefKind::Type(ty) => wit_type_name(resolve, *ty)?,
+            TypeDefKind::List(Type::U8) => "list<u8>".into(),
+            TypeDefKind::List(ty) => format!("list<{}>", wit_type_name(resolve, *ty)?),
+            TypeDefKind::Option(ty) => format!("option<{}>", wit_type_name(resolve, *ty)?),
+            TypeDefKind::Result(result) => {
+                let ok = result
+                    .ok
+                    .map(|ty| wit_type_name(resolve, ty))
+                    .transpose()?
+                    .unwrap_or_else(|| "none".into());
+                let err = result
+                    .err
+                    .map(|ty| wit_type_name(resolve, ty))
+                    .transpose()?
+                    .unwrap_or_else(|| "none".into());
+                format!("result<{ok},{err}>")
+            }
+            TypeDefKind::Record(record) => format!(
+                "record<{}>",
+                record
+                    .fields
+                    .iter()
+                    .map(|field| field.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            TypeDefKind::Tuple(tuple) => format!(
+                "tuple<{}>",
+                tuple
+                    .types
+                    .iter()
+                    .map(|ty| wit_type_name(resolve, *ty))
+                    .collect::<Result<Vec<_>>>()?
+                    .join(",")
+            ),
+            TypeDefKind::Variant(_) => "variant".into(),
+            TypeDefKind::Enum(_) => "enum".into(),
+            TypeDefKind::Flags(_) => "flags".into(),
+            TypeDefKind::FixedLengthList(ty, len) => {
+                format!("list<{}>;{len}", wit_type_name(resolve, *ty)?)
+            }
+            TypeDefKind::Map(key, value) => format!(
+                "map<{},{}>",
+                wit_type_name(resolve, *key)?,
+                wit_type_name(resolve, *value)?
+            ),
+            TypeDefKind::Resource
+            | TypeDefKind::Handle(_)
+            | TypeDefKind::Future(_)
+            | TypeDefKind::Stream(_)
+            | TypeDefKind::Unknown => {
+                bail!("WIT type is not projectable in this slice")
+            }
+        },
+        Type::ErrorContext => bail!("WIT error-context is not projectable"),
+    })
 }
 
 fn schema_for(resolve: &Resolve, ty: Type, depth: usize) -> Result<Value> {

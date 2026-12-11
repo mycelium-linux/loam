@@ -102,6 +102,8 @@ pub struct WasiHostBuilder {
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
     /// `loam:image/handler` state for a live image store.
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
+    /// Protocol-neutral projection of another live image.
+    pub(crate) image_projection: Option<Arc<dyn crate::image_projection::ImageProjection>>,
 }
 
 /// What a Spore's granted dependencies look like from the host, for `/readyz`.
@@ -244,6 +246,19 @@ impl WasiHostBuilder {
         self
     }
 
+    /// Link the protocol-neutral projection primitive for a Soil Spore.
+    pub fn image_projection(
+        mut self,
+        projection: Arc<dyn crate::image_projection::ImageProjection>,
+    ) -> Self {
+        self.image_projection = Some(projection);
+        self
+    }
+
+    pub fn has_image_projection(&self) -> bool {
+        self.image_projection.is_some()
+    }
+
     pub fn has_image_handler(&self) -> bool {
         self.image_handler.is_some()
     }
@@ -316,6 +331,7 @@ impl WasiHostBuilder {
             #[cfg(feature = "inference")]
             inference: self.inference.clone(),
             image_handler: self.image_handler.clone(),
+            image_projection: self.image_projection.clone(),
         })
     }
 
@@ -386,6 +402,8 @@ pub struct WasiHost {
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
     /// `loam:image/handler` state for a live image store.
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
+    /// Protocol-neutral projection of another live image.
+    pub(crate) image_projection: Option<Arc<dyn crate::image_projection::ImageProjection>>,
 }
 
 impl vfs::Host for WasiHost {

@@ -29,6 +29,7 @@ use crate::{
     host::{WasiHost, WasiHostBuilder},
     image::ImageHostPlan,
     image_handler::{ImageHandler, ImageHandlerState},
+    image_projection::ImageProjection,
     mcp_projection::{Invocation, Policy, ProjectedFunction, Projection},
     policy::WasiHostPolicy,
     records_host::RecordsBookHost,
@@ -55,6 +56,7 @@ pub struct LiveImage {
     generation: u64,
     records_linked: bool,
     principal: String,
+    desktop: Option<String>,
     module_bytes: Vec<u8>,
 }
 
@@ -63,6 +65,19 @@ impl LiveImage {
         plan: &ImageHostPlan,
         records: Option<RecordsBinding>,
         principal: Option<&str>,
+    ) -> Result<Self> {
+        Self::start_with_projection(plan, records, principal, None, None)
+    }
+
+    /// Start a live image with a protocol-neutral projection of another image.
+    /// `principal` and `desktop` are the authenticated caller context derived
+    /// by the host, never arguments supplied by the guest.
+    pub fn start_with_projection(
+        plan: &ImageHostPlan,
+        records: Option<RecordsBinding>,
+        principal: Option<&str>,
+        desktop: Option<&str>,
+        projection: Option<Arc<dyn ImageProjection>>,
     ) -> Result<Self> {
         let Some(principal) = principal.filter(|actor| !actor.trim().is_empty()) else {
             bail!("a native image requires a named principal");
@@ -96,6 +111,9 @@ impl LiveImage {
         let handler: ImageHandler = Arc::new(Mutex::new(ImageHandlerState::default()));
         let mut builder =
             WasiHostBuilder::new(WasiHostPolicy::default()).image_handler(handler.clone());
+        if let Some(projection) = projection {
+            builder = builder.image_projection(projection);
+        }
         if let Some(binding) = records {
             builder = builder.records_book(RecordsBookHost::open(
                 &binding.root,
@@ -115,6 +133,10 @@ impl LiveImage {
         }
         crate::image_handler::add_to_linker::<WasiHost>(&mut linker)
             .context("link loam:image/handler")?;
+        if builder.has_image_projection() {
+            crate::image_projection::add_to_linker::<WasiHost>(&mut linker)
+                .context("link loam:image-project")?;
+        }
 
         let mut store = Store::new(&engine, builder.build()?);
         store.set_epoch_deadline(1);
@@ -138,6 +160,7 @@ impl LiveImage {
             generation: 1,
             records_linked,
             principal,
+            desktop: desktop.map(str::to_string),
             module_bytes: bytes,
         })
     }
@@ -150,6 +173,31 @@ impl LiveImage {
 
     pub fn principal(&self) -> &str {
         &self.principal
+    }
+
+    pub fn desktop(&self) -> Option<&str> {
+        self.desktop.as_deref()
+    }
+
+    /// Raw protocol-neutral catalog for another Soil application.
+    pub fn raw_catalog(&self) -> Result<Vec<ProjectedFunction>> {
+        Ok(Projection::build_all(&self.module_bytes)?
+            .functions()
+            .to_vec())
+    }
+
+    /// Raw typed invocation with no MCP content mapping. The host primitive
+    /// that calls this is responsible for caller policy.
+    pub fn raw_invoke(&mut self, tool: &str, arguments: &serde_json::Value) -> Result<Invocation> {
+        let projection = Projection::build_all(&self.module_bytes)?;
+        projection.invoke(
+            &mut self.store,
+            &self.instance,
+            tool,
+            arguments,
+            None,
+            self.generation,
+        )
     }
 
     /// Authorized exports for one policy, without invoking anything.

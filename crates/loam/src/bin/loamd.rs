@@ -110,6 +110,7 @@ fn parse_options(args: &[String]) -> Result<Options> {
     let mut mycelium_home = config.mycelium_home;
     let mut publish_leases = config.publish_leases.unwrap_or(true);
     let stream = config.stream.clone();
+    let mut projection_target = None;
     let mut roots_from_cli = false;
 
     let mut i = 0;
@@ -206,6 +207,11 @@ fn parse_options(args: &[String]) -> Result<Options> {
                 publish_leases = false;
                 i += 1;
             }
+            "--projection-target" => {
+                projection_target =
+                    Some(args.get(i + 1).context("--projection-target ID")?.clone());
+                i += 2;
+            }
             other => bail!("unknown loamd option {other}"),
         }
     }
@@ -256,6 +262,7 @@ fn parse_options(args: &[String]) -> Result<Options> {
         mycelium_home,
         publish_leases,
         stream,
+        projection_target,
     })
 }
 

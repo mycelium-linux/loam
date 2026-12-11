@@ -1,0 +1,45 @@
+// Protocol-neutral projection of another live image's exported WIT functions.
+//
+// The host owns the target image, its Store and the caller's image context.
+// This interface returns raw export metadata and typed values; it deliberately
+// does not know MCP, JSON-RPC, catalogs, consent policy or content blocks.
+package loam:image-project@0.1.0;
+
+interface types {
+  record capability {
+    interface-name: string,
+    function: string,
+    input-schema: string,
+    output-schema: string,
+    result-kind: string,
+  }
+
+  record content {
+    result-kind: string,
+    json: string,
+    bytes: option<list<u8>>,
+    /// Base64 transport of `bytes`; Soil decides the MCP content block.
+    data-base64: option<string>,
+    uri: option<string>,
+    byte-length: u64,
+  }
+
+  enum error {
+    denied,
+    not-found,
+    invalid,
+    over-budget,
+    unavailable,
+  }
+}
+
+interface projection {
+  use types.{capability, content, error};
+
+  catalog: func() -> result<list<capability>, error>;
+  call: func(tool: string, arguments: string) -> result<content, error>;
+}
+
+world projection-host {
+  import projection;
+}

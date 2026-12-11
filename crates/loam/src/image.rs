@@ -165,6 +165,7 @@ fn host_capability(interface: &str) -> bool {
         "soil:unibus/",
         "soil:vfs",
         "loam:image/",
+        "loam:image-project/",
     ]
     .iter()
     .any(|prefix| interface.starts_with(prefix))
