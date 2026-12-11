@@ -1,0 +1,62 @@
+# Steam managed Spore: a Soil manifest and native APT/process adapter.
+# Valve's Steam client and Proton remain proprietary upstream software. This
+# package owns only the manifest, the local lifecycle adapter and the recipe.
+schema = 1
+
+[spore]
+id = "com.valvesoftware.steam.managed"
+name = "steam-managed"
+version = "0.1.0"
+license = "MIT"
+summary = "Official Linux Steam with a manager-owned lifecycle and Proton status"
+description = "A managed Spore for the official Ubuntu Steam package. APT owns the system package; the native adapter owns only the per-user client start/stop/status state. Steam authentication stays in Valve's interactive client. The Windows NTFS library is not adopted or modified."
+homepage = "https://store.steampowered.com/linux"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+abi = { canvas = "1.0.0" }
+
+[ui]
+entry = "ui/status.lua"
+jit = true
+hot_reload = false
+
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+
+[docs]
+usage = [
+  "steam-lifecycle-adapter.sh status",
+  "steam-lifecycle-adapter.sh start",
+  "steam-lifecycle-adapter.sh stop",
+  "steam-lifecycle-adapter.sh proton-status",
+  "steam-lifecycle-adapter.sh login-step",
+]
+man = "docs/man.md"
+
+[catalog]
+categories = ["games", "system"]
+keywords = ["steam", "proton", "games", "managed", "apt"]
+
+[assets.adapter]
+path = "scripts/steam-lifecycle-adapter.sh"
+media_type = "text/x-shellscript"
+
+[assets.recipe]
+path = "recipe/steam-linux.toml"
+media_type = "application/toml"
+
+[assets.runbook]
+path = "docs/RUNBOOK.md"
+media_type = "text/markdown"
+
+[denied]
+host = ["process", "secrets", "environment", "raw-filesystem"]
+"soil:process" = ["the guest does not spawn Steam; the host-native adapter is explicit and reviewable"]
+
+[presentation]
+badge = "S"
+color = "#171a21"
+mark = "assets/icon.svg"
