@@ -519,7 +519,7 @@ start_instance() {
   : > "$LOG_FILE"
   umask 077
   env SUNSHINE_MANAGED_RUN_ID="$run_id" DISPLAY="$DISPLAY_ARG" \
-    setsid "$SUNSHINE_BIN" -1 "$CONF" >> "$LOG_FILE" 2>&1 &
+    setsid "$SUNSHINE_BIN" "$CONF" >> "$LOG_FILE" 2>&1 &
   pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
   for i in $(seq 1 80); do
