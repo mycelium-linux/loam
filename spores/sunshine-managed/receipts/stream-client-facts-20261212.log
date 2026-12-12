@@ -1,0 +1,4 @@
+00:00:06 - SDL Info (0): Video stream is 1920x1080x60 (format 0x100)
+00:00:06 - SDL Info (0): Received first video packet after 0 ms
+00:00:06 - SDL Info (0): Gamepad 0 (player 0) is: Xbox 360 Controller (VID/PID: 0x045e/0x028e) (haptic capabilities: 0x0) (mapping: 030081b85e0400008e02000014010000 -> 030081b85e0400008e02000014010000,Xbox 360 Controller,a:b0,b:b1,back:b6,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b8,leftshoulder:b4,leftstick:b9,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b10,righttrigger:a5,rightx:a3,righty:a4,start:b7,x:b2,y:b3,platform:Linux,)
+00:00:59 - SDL Info (0): Gamepad 0 is gone

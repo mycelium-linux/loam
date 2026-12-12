@@ -6,7 +6,8 @@
       "capture": "kms",
       "encoder": "nvenc",
       "lan_encryption_mode": "2",
-      "origin_web_ui_allowed": "wan",
+      "min_log_level": "2",
+      "origin_web_ui_allowed": "lan",
       "sunshine_name": "Agora One",
       "upnp": "disabled",
       "wan_encryption_mode": "2"
@@ -25,16 +26,6 @@
       "severity": "warning"
     },
     {
-      "detail": "fresh attachment reports 2.5 GT/s PCIe; this is a current link state, not a capability bound",
-      "id": "gpu-link-idle",
-      "severity": "info"
-    },
-    {
-      "detail": "default ~/.config/sunshine/sunshine.conf allows WAN web UI origins",
-      "id": "default-sunshine-wan-origin",
-      "severity": "high"
-    },
-    {
       "detail": "existing remote desktop is loopback-only WayVNC on 127.0.0.1:5901",
       "id": "existing-desktop-vnc",
       "severity": "info"
@@ -45,7 +36,7 @@
       "severity": "info"
     }
   ],
-  "gpu": "NVIDIA GeForce RTX 3060, 595.99.02, 12288 MiB, 216 MiB, 0 %",
+  "gpu": "NVIDIA GeForce RTX 3060, 595.99.02, 12288 MiB, 432 MiB, 9 %",
   "gpu_attachments": [
     {
       "fresh": true,
@@ -56,7 +47,7 @@
       "resource_id": "gpu/a0985aa30a07401621832132",
       "transport": {
         "address": "0000:2d:00.0",
-        "current_speed": "2.5 GT/s PCIe",
+        "current_speed": "16.0 GT/s PCIe",
         "current_width": "16",
         "kind": "pcie"
       }
@@ -76,12 +67,12 @@
       }
     }
   ],
-  "gpu_compute_apps": "718186, gst-launch-1.0, 104 MiB",
+  "gpu_compute_apps": "718186, gst-launch-1.0, 104 MiB\n2790137, /home/ajmwagar/soil/target/release/canvas-winit, 198 MiB",
   "gpu_resource_observations": [
     {
-      "expires_at": 1797065664,
+      "expires_at": 1797066568,
       "fresh": true,
-      "observed_at": 1797064764,
+      "observed_at": 1797065668,
       "observer": "87a7134985e83ac40cbb0e3e3d4d889093f9c8564db4f3ec5aab28eeebe3a67f",
       "profile": {
         "backends": [
@@ -125,7 +116,7 @@
     "LISTEN 0      16                                  127.0.0.1:5901       0.0.0.0:*    users:((\"wayvnc\",pid=2198404,fd=10))"
   ],
   "node_id": "87a7134985e83ac40cbb0e3e3d4d889093f9c8564db4f3ec5aab28eeebe3a67f",
-  "observed_at": 1797064865,
+  "observed_at": 1797065785,
   "processes": [
     "718186 ajmwagar gst-launch-1.0  gst-launch-1.0 -q mpegtsmux name=mux bitrate=8000000 alignment=7 ! fdsink fd=1 sync=false udpsrc address=192.168.2.67 buffer-size=4194304 port=35300 caps=application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96 ! rtpjitterbuffer latency=100 drop-on-latency=false ! rtph264depay wait-for-keyframe=true ! h264parse ! nvh264dec ! video/x-raw(memory:CU",
     "1362562 ajmwagar servoshell      /opt/servo/servoshell --headless --webdriver=7102 --temporary-storage --config-dir /home/ajmwagar/work/surf-canonical/run/worker-state/sessions/qa-root/profile --window-size 1440x900",

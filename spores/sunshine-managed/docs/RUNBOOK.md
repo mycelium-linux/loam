@@ -14,9 +14,10 @@ before starting anything. The shipped Agora One audit found:
   (`gpu/bc97cd6b…`) from an earlier observer identity;
 - the existing remote desktop is Sway `HEADLESS-1/2` with WayVNC on
   `127.0.0.1:5901`, not a public listener;
-- the default `~/.config/sunshine/sunshine.conf` binds the overlay address but
-  sets `origin_web_ui_allowed = wan`; the adapter intentionally uses a separate
-  state directory and `origin_web_ui_allowed = lan`;
+- the default `~/.config/sunshine/sunshine.conf` bound the overlay address but
+  allowed WAN web UI origins; it was corrected to `origin_web_ui_allowed = lan`
+  and `min_log_level = 2` on 2026-12-12 (backup retained beside it). The adapter
+  still uses its own isolated state directory and a LAN-only web origin;
 - the installed Sunshine user service is inactive;
 - Jupyter and GPU decode work are running and must not be restarted.
 
@@ -124,3 +125,54 @@ sudo apt-get remove -y sunshine
 
 State under `~/.local/state/mycelium/sunshine-managed-spore` is intentionally
 left in place for inspection and can be removed separately.
+
+## 10. Host input access (Agora One, 2026-12-12)
+
+The distro package grants `/dev/uinput` and `/dev/uhid` to the broad `input`
+group and adds `TAG+="uaccess"`. Agora One instead uses a dedicated
+`sunshine-input` group and a higher-priority local rule:
+
+```text
+/etc/udev/rules.d/70-sunshine-input-access.rules
+```
+
+It sets only `uinput`, `uhid`, and Sunshine-created virtual pads to
+`root:sunshine-input 0660`; it grants no physical `/dev/input` read access and
+does not use mode `0666`. The package rule remains for upgrades but is
+overridden for these nodes.
+
+```sh
+sudo -n modprobe uinput
+sudo -n modprobe uhid
+sudo -n groupadd --system sunshine-input
+sudo -n usermod -aG sunshine-input ajmwagar
+sudo -n udevadm control --reload-rules
+sudo -n udevadm trigger --action=add --name-match=uinput
+sudo -n udevadm trigger --action=add --name-match=uhid
+```
+
+A stale user manager keeps its old supplementary groups until the next login.
+For the current run, start the adapter in a refreshed target identity instead of
+restarting the desktop or inference services:
+
+```sh
+sudo -n -u ajmwagar env HOME=/home/ajmwagar XDG_RUNTIME_DIR=/run/user/1000   DISPLAY=:97 SUNSHINE_MANAGED_STATE_ROOT=...   sunshine-managed-adapter.sh start --bind overlay --capture x11 --display :97 --output 0
+```
+
+Do not run Sunshine as root. Rollback:
+
+```sh
+sudo -n rm -f /etc/udev/rules.d/70-sunshine-input-access.rules
+sudo -n udevadm control --reload-rules
+sudo -n udevadm trigger --action=add --name-match=uinput
+sudo -n udevadm trigger --action=add --name-match=uhid
+sudo -n gpasswd -d ajmwagar sunshine-input
+sudo -n groupdel sunshine-input
+cp ~/.config/sunshine/sunshine.conf.bak-20261212T085504Z-sunshine-access \
+  ~/.config/sunshine/sunshine.conf
+```
+
+The live 1080p60 HEVC stream and controller-event evidence is in
+`receipts/nvenc-controller-live-20261212.json`. The disposable Moonlight pairing
+was revoked after the test; the retained Sunshine log has no client certificate,
+pairing secret, PIN, or Debug pairing lines.

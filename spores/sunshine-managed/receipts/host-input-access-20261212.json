@@ -1,0 +1,83 @@
+{
+  "change": {
+    "broad_input_group_granted": false,
+    "dedicated_group": {
+      "gid": 971,
+      "members": [
+        "ajmwagar"
+      ],
+      "name": "sunshine-input",
+      "purpose": "Sunshine virtual keyboard, mouse and gamepad only"
+    },
+    "default_sunshine_config": {
+      "backup": "~/.config/sunshine/sunshine.conf.bak-20261212T085504Z-sunshine-access",
+      "bind_address": "unchanged, overlay 100.80.85.86",
+      "changed": {
+        "min_log_level": "unset -> 2",
+        "origin_web_ui_allowed": "wan -> lan"
+      },
+      "path": "~/.config/sunshine/sunshine.conf",
+      "upnp": "already disabled"
+    },
+    "device_permissions": {
+      "/dev/uhid": "root:sunshine-input 0660",
+      "/dev/uinput": "root:sunshine-input 0660"
+    },
+    "local_udev_rule": "/etc/udev/rules.d/70-sunshine-input-access.rules",
+    "local_udev_rule_content": [
+      "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", OPTIONS+=\"static_node=uinput\", GROUP=\"sunshine-input\", MODE=\"0660\", TAG-=\"uaccess\"",
+      "KERNEL==\"uhid\", GROUP=\"sunshine-input\", MODE=\"0660\", TAG-=\"uaccess\"",
+      "KERNEL==\"hidraw*\", ATTRS{name}==\"Sunshine PS5 (virtual) pad*\", GROUP=\"sunshine-input\", MODE=\"0660\"",
+      "SUBSYSTEMS==\"input\", ATTRS{name}==\"Sunshine X-Box One (virtual) pad*\", GROUP=\"sunshine-input\", MODE=\"0660\"",
+      "SUBSYSTEMS==\"input\", ATTRS{name}==\"Sunshine gamepad (virtual) motion sensors*\", GROUP=\"sunshine-input\", MODE=\"0660\"",
+      "SUBSYSTEMS==\"input\", ATTRS{name}==\"Sunshine Nintendo (virtual) pad*\", GROUP=\"sunshine-input\", MODE=\"0660\"",
+      "SUBSYSTEMS==\"input\", ATTRS{name}==\"Sunshine PS5 (virtual) pad*\", GROUP=\"sunshine-input\", MODE=\"0660\""
+    ],
+    "uaccess_tag_removed_from_current_uinput_tags": true
+  },
+  "distro_package": {
+    "package": "sunshine",
+    "package_rule_effect": "uinput and uhid are root:input 0660 with TAG+=uaccess; Sunshine virtual pads use the broad input group",
+    "package_udev_rule": "/usr/lib/udev/rules.d/60-sunshine.rules",
+    "service_identity": "user ajmwagar, not root",
+    "service_state_at_audit": "inactive",
+    "service_unit": "/usr/lib/systemd/user/app-dev.lizardbyte.app.Sunshine.service",
+    "version": "2026.516.143833"
+  },
+  "host": "agora-one",
+  "notes": [
+    "The distro package rule remains in place for package upgrades; the local rule has higher priority and replaces its group for these nodes.",
+    "No physical input device was added to the dedicated group. Only uinput, uhid and Sunshine-created virtual pads are covered.",
+    "The upstream Sunshine user unit was not started; the managed instance ran as user ajmwagar."
+  ],
+  "observed_at": "2026-12-12T08:55:04Z",
+  "rollback": [
+    "sudo -n rm -f /etc/udev/rules.d/70-sunshine-input-access.rules",
+    "sudo -n udevadm control --reload-rules",
+    "sudo -n udevadm trigger --action=add --name-match=uinput",
+    "sudo -n udevadm trigger --action=add --name-match=uhid",
+    "sudo -n gpasswd -d ajmwagar sunshine-input",
+    "sudo -n groupdel sunshine-input",
+    "cp ~/.config/sunshine/sunshine.conf.bak-20261212T085504Z-sunshine-access ~/.config/sunshine/sunshine.conf"
+  ],
+  "schema": "fungos.sunshine.host-input-access.v1",
+  "verification": {
+    "current_user_manager_context": "stale until next login: it does not include sunshine-input; the managed instance was started through sudo -u ajmwagar for this run",
+    "no_chmod_666": true,
+    "no_root_sunshine": true,
+    "refreshed_group_context": "sudo -n -u ajmwagar id includes 971(sunshine-input)",
+    "sunshine_gamepad_owner": "root:sunshine-input 0660",
+    "sunshine_permission_warnings_after_fix": 0,
+    "uhid_write": "test -w /dev/uhid succeeded in refreshed context",
+    "uinput_write": "test -w /dev/uinput succeeded in refreshed context",
+    "virtual_devices_created": [
+      "/dev/input/event14 Mouse passthrough",
+      "/dev/input/event15 Mouse passthrough (absolute)",
+      "/dev/input/event16 Keyboard passthrough",
+      "/dev/input/event18 Touch passthrough",
+      "/dev/input/event19 Pen passthrough",
+      "/dev/input/event20 Sunshine X-Box One (virtual) pad",
+      "/dev/input/js2 Sunshine X-Box One (virtual) pad"
+    ]
+  }
+}

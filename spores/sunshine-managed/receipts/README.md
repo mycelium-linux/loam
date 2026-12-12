@@ -18,3 +18,12 @@ These files are evidence from the Agora One host, not configuration defaults.
 
 No pairing PIN, Sunshine password, client certificate, or private key is stored
 in these receipts.
+
+Additional 2026-12-12 host-qualification receipts:
+
+- `host-input-access-20261212.json` records the dedicated `sunshine-input`
+  group, restricted `/dev/uinput` and `/dev/uhid` rule, exact rollback, and the
+  default-config WAN-origin/log-level fix.
+- `nvenc-controller-live-20261212.json` records a live 1080p60 HEVC NVENC stream
+  plus end-to-end controller events on the Sunshine virtual pad. The disposable
+  client pairing was revoked after the test; no PIN or certificate is retained.
