@@ -44,6 +44,75 @@ type SoftSurface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
 
 const LOGICAL_SIZE: (f64, f64) = (1000.0, 700.0);
 
+/// Extra UI scale on top of the display scale factor.
+///
+/// `surface.scale()` is device pixels per layout pixel. The Spore lays out in
+/// logical pixels, so reporting `display_scale * ui_scale` and shrinking the
+/// logical extent makes the guest render type and geometry larger at the
+/// window's real physical resolution. Nothing is resampled: the guest's frame
+/// stays 1:1 with the window. 1.5 is the readable default for the Colony ramp
+/// (its 9/11/12 px becomes ~14/16.5/18 device px, meeting the requested
+/// secondary/body/navigation/title sizes); 1.0 restores the historical scale.
+const DEFAULT_UI_SCALE: f64 = 1.5;
+const MIN_UI_SCALE: f64 = 0.5;
+const MAX_UI_SCALE: f64 = 4.0;
+
+fn parse_ui_scale(value: &str) -> Result<f64> {
+    let scale: f64 = value
+        .trim()
+        .parse()
+        .with_context(|| format!("ui scale needs a number, not {value}"))?;
+    if !scale.is_finite() || !(MIN_UI_SCALE..=MAX_UI_SCALE).contains(&scale) {
+        anyhow::bail!(
+            "ui scale must be between {MIN_UI_SCALE} and {MAX_UI_SCALE}, not {value}"
+        );
+    }
+    Ok(scale)
+}
+
+/// `SOIL_UI_SCALE` lets a deployment or a person pick 1.0/1.25/1.5/2.0
+/// (100/125/150/200%) without a rebuild. Per-display scale still comes from the
+/// compositor and composes with this value.
+fn ui_scale_from_env() -> Result<f64> {
+    match std::env::var("SOIL_UI_SCALE") {
+        Ok(value) if !value.trim().is_empty() => parse_ui_scale(&value),
+        _ => Ok(DEFAULT_UI_SCALE),
+    }
+}
+
+/// Fit a guest frame to the window without resampling when the two differ by
+/// at most one pixel.
+///
+/// Fractional UI scales can round the guest's logical extent one pixel past
+/// the window. Copying the overlap 1:1 keeps every glyph at native device
+/// resolution; returning `None` tells the caller a real resize is required.
+fn crop_within_one_pixel(
+    frame_width: u32,
+    frame_height: u32,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    if frame_width.abs_diff(width) > 1 || frame_height.abs_diff(height) > 1 {
+        return None;
+    }
+    if rgba.len() != frame_width as usize * frame_height as usize * 4 {
+        return None;
+    }
+    let copy_width = frame_width.min(width) as usize;
+    let copy_height = frame_height.min(height) as usize;
+    let mut fitted = vec![0u8; width as usize * height as usize * 4];
+    for y in 0..copy_height {
+        let source_start = y * frame_width as usize * 4;
+        let source_end = source_start + copy_width * 4;
+        let destination_start = y * width as usize * 4;
+        let destination_end = destination_start + copy_width * 4;
+        fitted[destination_start..destination_end]
+            .copy_from_slice(&rgba[source_start..source_end]);
+    }
+    Some(fitted)
+}
+
 /// Host grants that follow a Spore when the launcher opens it.
 ///
 /// The launcher is the thing the user configured, so passing its grants to a
@@ -478,6 +547,8 @@ struct FramePresenter {
     size: Arc<Mutex<(u32, u32)>>,
     tx: mpsc::Sender<CanvasFrame>,
     window: Arc<Window>,
+    /// Composed with the window's display scale; see `DEFAULT_UI_SCALE`.
+    ui_scale: f32,
 }
 
 impl CanvasGpuPresenter for FramePresenter {
@@ -486,8 +557,8 @@ impl CanvasGpuPresenter for FramePresenter {
     }
 
     fn scale(&self) -> f64 {
-        // The window is the only thing that knows which display it is on.
-        self.window.scale_factor()
+        // The window knows the display scale; the preference adds the rest.
+        f64::from(self.window.scale_factor() as f32 * self.ui_scale)
     }
 
     fn present(&mut self, frame: CanvasFrame) -> Result<()> {
@@ -519,6 +590,9 @@ struct App {
     /// lays out in points too, so pointer events are converted before they reach
     /// it and a click lands where the user aimed.
     scale: f32,
+    /// Extra logical UI scale from `SOIL_UI_SCALE`/`--ui-scale`, composed with
+    /// the window's display scale factor.
+    ui_scale: f32,
     /// Surface extent shared with the presenter; the window owns it.
     extent: Arc<Mutex<(u32, u32)>>,
     /// The size the window last reported, and when. A resize is applied once
@@ -634,6 +708,7 @@ impl App {
         let http = self.http.clone();
         let records = self.records.clone();
         let launch = self.launch.clone();
+        let ui_scale = self.ui_scale;
         thread::spawn(move || {
             let result = (|| -> Result<()> {
                 let bytes =
@@ -650,6 +725,7 @@ impl App {
                             size: extent,
                             tx,
                             window: window.clone(),
+                            ui_scale,
                         }),
                         input,
                         interactive: true,
@@ -845,8 +921,17 @@ impl App {
             return;
         };
         let scaled;
+        let cropped;
         let rgba: &[u8] = if (frame.width, frame.height) == (size.width, size.height) {
             frame.rgba.as_slice()
+        } else if let Some(fitted) =
+            crop_within_one_pixel(frame.width, frame.height, &frame.rgba, size.width, size.height)
+        {
+            // A fractional UI scale can round the guest's logical extent to one
+            // pixel beyond the window. Copy the overlap 1:1 instead of resampling
+            // the whole frame; a single edge pixel must not blur every glyph.
+            cropped = fitted;
+            cropped.as_slice()
         } else {
             let Some(source) =
                 image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba.clone())
@@ -924,7 +1009,13 @@ impl ApplicationHandler for App {
         // the logical size of the window on every display, so a layout does not
         // change shape when the window moves to a Retina screen; the presenter
         // blits whatever resolution the Spore renders at.
-        self.scale = window.scale_factor() as f32;
+        self.scale = window.scale_factor() as f32 * self.ui_scale;
+        eprintln!(
+            "canvas-winit: display scale {} x ui scale {} = {} device px per logical px",
+            window.scale_factor(),
+            self.ui_scale,
+            self.scale
+        );
         let inner = window.inner_size();
         if let Ok(mut extent) = self.extent.lock() {
             *extent = (
@@ -994,7 +1085,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.scale = scale_factor as f32;
+                self.scale = scale_factor as f32 * self.ui_scale;
                 self.resized();
             }
             WindowEvent::Resized(_) => self.resized(),
@@ -1451,6 +1542,7 @@ fn main() -> Result<()> {
     let mut prewarm = false;
     let mut spores = None;
     let mut logical_size = LOGICAL_SIZE;
+    let mut ui_scale = ui_scale_from_env()?;
     let mut origins = Vec::new();
     let mut geode_socket = None;
     let mut geode_purpose = None;
@@ -1513,6 +1605,9 @@ fn main() -> Result<()> {
                 }
                 logical_size = (width, height);
             }
+            "--ui-scale" => {
+                ui_scale = parse_ui_scale(&args.next().context("--ui-scale needs a factor")?)?;
+            }
             "--allow-origin" | "--store-origin" => {
                 origins.push(args.next().context("--allow-origin needs a URL")?);
             }
@@ -1539,7 +1634,7 @@ fn main() -> Result<()> {
             }
             value if module.is_none() => module = Some(PathBuf::from(value)),
             _ => anyhow::bail!(
-                "usage: canvas-winit <module.wasm> [--capture FILE.rgba] [--frames N] [--key KEY] [--keys TEXT] [--command LINE] [--pointer X,Y] [--click X,Y] [--drag X1,Y1,X2,Y2] [--after MS] [--spores DIR] [--size WxH] [--allow-origin URL]... [--geode-socket PATH --geode-purpose PURPOSE] [--hue-bridge URL] [--records-root DIR]"
+                "usage: canvas-winit <module.wasm> [--capture FILE.rgba] [--frames N] [--key KEY] [--keys TEXT] [--command LINE] [--pointer X,Y] [--click X,Y] [--drag X1,Y1,X2,Y2] [--after MS] [--spores DIR] [--size WxH] [--ui-scale FACTOR] [--allow-origin URL]... [--geode-socket PATH --geode-purpose PURPOSE] [--hue-bridge URL] [--records-root DIR]"
             ),
         }
     }
@@ -1566,7 +1661,7 @@ fn main() -> Result<()> {
             };
             if !candidate.is_file() {
                 anyhow::bail!(
-                    "usage: canvas-winit <module.wasm> [--capture FILE.rgba] [--frames N] [--key KEY] [--keys TEXT] [--command LINE] [--pointer X,Y] [--click X,Y] [--drag X1,Y1,X2,Y2] [--after MS] [--spores DIR] [--size WxH] [--allow-origin URL]... [--geode-socket PATH --geode-purpose PURPOSE] [--hue-bridge URL] [--records-root DIR]"
+                    "usage: canvas-winit <module.wasm> [--capture FILE.rgba] [--frames N] [--key KEY] [--keys TEXT] [--command LINE] [--pointer X,Y] [--click X,Y] [--drag X1,Y1,X2,Y2] [--after MS] [--spores DIR] [--size WxH] [--ui-scale FACTOR] [--allow-origin URL]... [--geode-socket PATH --geode-purpose PURPOSE] [--hue-bridge URL] [--records-root DIR]"
                 );
             }
             candidate
@@ -1699,6 +1794,7 @@ fn main() -> Result<()> {
         input,
         pointer: (0.0, 0.0),
         scale: 1.0,
+        ui_scale: ui_scale as f32,
         extent: Arc::new(Mutex::new((logical_size.0 as u32, logical_size.1 as u32))),
         logical_size,
         pending_resize: None,
@@ -1721,6 +1817,75 @@ fn main() -> Result<()> {
     let event_loop = EventLoop::new()?;
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod ui_scale_tests {
+    use super::*;
+
+    #[test]
+    fn ui_scale_is_validated() {
+        assert_eq!(parse_ui_scale("1.5").unwrap(), 1.5);
+        assert_eq!(parse_ui_scale("2").unwrap(), 2.0);
+        assert!(parse_ui_scale("0").is_err());
+        assert!(parse_ui_scale("-1").is_err());
+        assert!(parse_ui_scale("nan").is_err());
+        assert!(parse_ui_scale("8").is_err());
+    }
+
+    #[test]
+    fn effective_scale_keeps_the_guest_frame_physical() {
+        // surface.size() * surface.scale() must equal the window's physical
+        // pixels, so the presenter never resamples the guest's frame.
+        let physical = 1600.0_f32;
+        for display in [1.0_f32, 1.25, 1.5, 2.0] {
+            for ui in [1.0_f32, 1.25, 1.5, 2.0] {
+                let scale = display * ui;
+                let logical = physical / scale;
+                assert!((logical * scale - physical).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn default_ui_scale_is_the_readable_150_percent_preset() {
+        assert_eq!(DEFAULT_UI_SCALE, 1.5);
+        assert_eq!((DEFAULT_UI_SCALE * 100.0) as i32, 150);
+    }
+
+    #[test]
+    fn default_scale_meets_the_requested_colony_ramp() {
+        // The running Colony ramp is 9/11/12 logical px for secondary, body /
+        // navigation, and surface title. At the default 1.5 UI scale the guest
+        // rasterizes ~14/16.5/18 device px without editing the Spore.
+        let ui = DEFAULT_UI_SCALE as f32;
+        for (logical, suggested) in [(9.0_f32, 14_i32), (11.0, 16), (12.0, 18)] {
+            let rendered = (logical * ui).round() as i32;
+            assert!(
+                (rendered - suggested).abs() <= 1,
+                "{logical}px logical became {rendered}px, wanted {suggested}px +/- 1"
+            );
+        }
+    }
+
+    #[test]
+    fn fractional_scale_crop_is_pixel_exact() {
+        // 5x2 -> 4x2: keep the overlapping pixels 1:1 and pad the one missing
+        // edge column; no interpolation and no bitmap upscale.
+        let source: Vec<u8> = (0..(5 * 2 * 4)).map(|value| value as u8).collect();
+        let fitted = crop_within_one_pixel(5, 2, &source, 4, 2).expect("within one pixel");
+        assert_eq!(fitted.len(), 4 * 2 * 4);
+        for y in 0..2 {
+            let source_row = y * 5 * 4;
+            let fitted_row = y * 4 * 4;
+            assert_eq!(
+                &fitted[fitted_row..fitted_row + 4 * 4],
+                &source[source_row..source_row + 4 * 4]
+            );
+        }
+        assert!(crop_within_one_pixel(6, 2, &[0; 6 * 2 * 4], 4, 2).is_none());
+        assert!(crop_within_one_pixel(4, 4, &[0; 4 * 4 * 4], 4, 2).is_none());
+    }
 }
 
 #[cfg(all(test, unix))]

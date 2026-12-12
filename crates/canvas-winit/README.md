@@ -9,6 +9,7 @@ canvas-winit <module.wasm>
 canvas-winit <module.wasm> --capture frame.rgba --frames 2 --key a --size 480x800
 canvas-winit <module.wasm> --hue-bridge http://192.168.10.15 \
   --geode-socket ~/.geode/geode.sock --geode-purpose hue.control
+canvas-winit <module.wasm> --ui-scale 1.25   # 125% UI preference
 ```
 
 `--capture` writes each `soil:present` frame as tightly packed RGBA; `--frames`
@@ -16,6 +17,23 @@ stops after N frames. `--key`, `--pointer`, `--click`, and `--drag` queue input
 before the component starts, so a capture can prove the input path without a
 human at the keyboard. `--size` sets the logical window extent, which is what
 lets one module be checked at phone, flip, and desktop layouts.
+
+## Typography and display scale
+
+The Spore lays out in logical pixels and renders at `size() * scale()`. The
+presenter reports `display_scale * ui_scale`, so raising the UI preference
+shrinks the logical extent and the guest rasterizes larger type and geometry at
+the window's native physical resolution. Nothing is bitmap-upscaled; a frame
+that rounds at most one pixel past the window is cropped 1:1, never resampled.
+
+`--ui-scale FACTOR` or `SOIL_UI_SCALE` selects the user preference in
+`0.5..=4.0`. The readable default is **1.5 (150%)**, which maps the Colony
+Spore's 9/11/12 px secondary/body/title ramp to roughly 14/16.5/18 device px,
+meeting the 16/14/16/18 logical-px guidance within rounding. The presets are
+**1.0 / 1.25 / 1.5 / 2.0 = 100/125/150/200%**. Per-display scaling still comes
+from the compositor and composes with the preference; a preference change is
+read at start-up.
+
 
 ## What it does
 
