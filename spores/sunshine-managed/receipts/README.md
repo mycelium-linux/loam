@@ -37,3 +37,12 @@ RetroArch test-content receipts (2026-12-12):
 - `retroarch-freedoom-qualification-20261212.json` records the live Sunshine
   launch resource and the 1080p60 HEVC video, Opus audio and controller round
   trip. Screenshots and safe log excerpts are beside it.
+
+Founder/Minecraft receipts (2026-12-12):
+
+- `founder-sunshine-endpoint-20261212.json` records the live overlay-only
+  founder endpoint (`100.80.85.86:49989`), scoped pairing state and the Neo
+  verification blocker.
+- `minecraft-prism-instances-20261212.json` records the isolated Prism
+  instances for 1.8.9, 1.12.2 and current release 26.4, plus the interactive
+  Microsoft-authentication blocker. No offline/cracked auth or mods are used.

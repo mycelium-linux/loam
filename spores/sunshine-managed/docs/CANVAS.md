@@ -59,7 +59,13 @@ The managed Sunshine app list includes:
 - `Desktop`
 - `RetroArch Freedoom (open source)`
 - `RetroArch 2048 (public domain)`
+- `Minecraft Prism Launcher (login)`
+- `Minecraft Java 1.8.9`
+- `Minecraft Java 1.12.2`
+- `Minecraft Java 26.4`
 
-Canvas may launch these through the normal Moonlight app list. RetroArch uses
+Canvas may launch these through the normal Moonlight app list. The Minecraft
+login resource must be used once for legitimate Microsoft authentication before
+the version-specific instances can launch. RetroArch uses
 the existing user config and save paths; the Spore does not replace save files
 or controller autoconfig.

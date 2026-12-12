@@ -20,6 +20,34 @@
         "/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so"
       ],
       "image-path": "desktop.png"
+    },
+    {
+      "name": "Minecraft Prism Launcher (login)",
+      "detached": [
+        "/usr/bin/prismlauncher -d /home/ajmwagar/.local/share/PrismLauncher"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Minecraft Java 1.8.9",
+      "detached": [
+        "/usr/bin/prismlauncher -d /home/ajmwagar/.local/share/PrismLauncher -l 1.8.9"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Minecraft Java 1.12.2",
+      "detached": [
+        "/usr/bin/prismlauncher -d /home/ajmwagar/.local/share/PrismLauncher -l 1.12.2"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Minecraft Java 26.4",
+      "detached": [
+        "/usr/bin/prismlauncher -d /home/ajmwagar/.local/share/PrismLauncher -l 26.4"
+      ],
+      "image-path": "desktop.png"
     }
   ]
 }
