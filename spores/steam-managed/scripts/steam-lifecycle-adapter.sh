@@ -40,6 +40,8 @@ Commands:
   policy-plan     pin metadata and write placement/durability policy records
   policy-status   read canonical policy records and cache pin state
   policy-test     exercise placement fixtures and VFS pin/evict
+  materialize-plan  dry-run materialization/eviction with verified-upstream gate
+  reclaim-test    disposable VFS pin/evict/gc physical reclamation proof
   install         adopt an existing install, or print the exact APT command
   update          print the exact manager-owned APT upgrade command
   uninstall       print the exact manager-owned APT removal command
@@ -63,6 +65,8 @@ case "$CMD" in
     exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_import.py" "${CMD#import-}" "$@" ;;
   policy-plan|policy-status|policy-test)
     exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_policy.py" "${CMD#policy-}" "$@" ;;
+  materialize-plan|reclaim-test)
+    exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_policy.py" "$CMD" "$@" ;;
   login-vnc)
     exec "$SCRIPT_DIR/steam-login-vnc.sh" "$@" ;;
 esac

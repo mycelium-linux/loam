@@ -60,3 +60,16 @@ Proton is installed. Metadata is pinned locally; user saves/mods and original
 Windows libraries are never automatically evicted or replicated. Rehydratable
 game bytes may be evicted only after upstream availability is verified; when
 upstream is offline or merely assumed, an existing copy is retained.
+
+## Live discovery and dry-run
+
+```sh
+steam-lifecycle-adapter.sh policy-test      # includes canonical discovery
+steam-lifecycle-adapter.sh policy-plan      # live node/resource evidence
+steam-lifecycle-adapter.sh materialize-plan # upstream-unverified => no eviction
+steam-lifecycle-adapter.sh reclaim-test     # disposable pin/evict/gc proof
+```
+
+Do not pass `--upstream verified` unless a real Steam login/entitlement/CDN
+availability check has completed. No game is downloaded by the dry run and no
+original Windows file is deleted.

@@ -95,3 +95,23 @@ original_windows_library never managed, evicted or replicated by this Spore
 pinned-content fixtures, plus a disposable `cache put`/`pin`/`evict` test.
 Policy decisions and provenance are written as ordinary records in
 `fpl/avery/library`. No HD/R2/cloud replication target is created.
+
+## Live capability discovery and dry-run
+
+`policy-plan` now discovers the local node from `mycelium doctor`, its
+OS/architecture from `mycelium peers`, and its GPU/storage resources from
+`mycelium resources`. It maps the canonical NVIDIA PCI resource to the
+nvidia-smi marketing name using sysfs/nvidia-smi evidence. A missing local node,
+GPU resource, storage resource, OS, or architecture fails closed.
+
+FireTV is probed read-only over the existing authorized ADB path. It is not a
+canonical Mycelium peer, so it is marked `canonical_mycelium_peer=false` and is
+never eligible to receive game assets. Missing ADB evidence is also fail-closed
+for FireTV placement.
+
+`materialize-plan` is a dry run over existing VFS cache entries. Eviction is
+blocked while upstream availability is unverified or offline; `--upstream
+verified` is an explicit claim that a real Steam login/entitlement/CDN check
+succeeded. Original Windows-library paths are outside VFS and are never in the
+plan. `reclaim-test` proves the disposable pinned-metadata/unpinned-game fixture
+with `cache evict` + `gc`.

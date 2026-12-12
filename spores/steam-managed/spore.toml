@@ -6,10 +6,10 @@ schema = 1
 [spore]
 id = "com.valvesoftware.steam.managed"
 name = "steam-managed"
-version = "0.3.0"
+version = "0.4.0"
 license = "MIT"
-summary = "Official Linux Steam, managed lifecycle, read-only library import, placement policy and Proton status"
-description = "A managed Spore for the official Ubuntu Steam package. APT owns the system package; the native adapter owns the per-user client start/stop/status state, a bounded read-only metadata import of the Windows Steam library into canonical Records and VFS CAS, and an explicit placement/durability policy over existing VFS cache, pin, eviction and replica primitives. Steam authentication stays in Valve's interactive client. Windows NTFS originals are never auto-evicted and game payloads are not replicated indiscriminately."
+summary = "Official Linux Steam, managed lifecycle, read-only library import, live placement discovery and Proton status"
+description = "A managed Spore for the official Ubuntu Steam package. APT owns the system package; the native adapter owns the per-user client start/stop/status state, a bounded read-only metadata import of the Windows Steam library into canonical Records and VFS CAS, and a placement/durability policy driven by canonical Mycelium node/resource discovery. It fails closed when required capability evidence is missing, uses existing VFS cache/pin/eviction/replica primitives, exposes a verified-upstream-gated dry-run materialization/eviction plan, and never wakes the TV or auto-evicts original Windows files."
 homepage = "https://store.steampowered.com/linux"
 
 [engine]
