@@ -176,3 +176,34 @@ The live 1080p60 HEVC stream and controller-event evidence is in
 `receipts/nvenc-controller-live-20261212.json`. The disposable Moonlight pairing
 was revoked after the test; the retained Sunshine log has no client certificate,
 pairing secret, PIN, or Debug pairing lines.
+
+
+## 11. RetroArch launch resources and authorized test content
+
+The managed app list is package-owned at
+`resources/sunshine-apps.json`. It adds two RetroArch entries to the existing
+Sunshine app schema:
+
+```text
+RetroArch Freedoom (open source)
+RetroArch 2048 (public domain)
+```
+
+Each `detached` entry is one command string, because Sunshine treats every
+array element as a separate command. RetroArch keeps the existing
+`~/.config/retroarch/retroarch.cfg`, so save files, save states, controller
+autoconfig and core options are not replaced by the Spore.
+
+`ajmwagar/arcade` was inspected metadata-only at commit
+`4d3d8addb0c635919aa2cdc4bfee7681220cee4f`: it contains 27 commercial ROM blobs
+and no licence or authorization statement. None of those ROMs were downloaded,
+copied, published or used. The selected authorized test content is **Freedoom
+Phase 1** (`freedoom 0.13.0-3`, BSD-3-Clause) using the public-source
+`libretro-prboom` core; the secondary 2048 core is public domain and embeds its
+content.
+
+Qualification evidence is in
+`receipts/retroarch-freedoom-qualification-20261212.json`: actual
+`hevc_nvenc` 1920x1080@60 at 14.988 Mbps, Opus 48 kHz stereo audio captured at
+both Sunshine and client sinks, and controller input that changed the Freedoom
+HUD state. The disposable pairing was revoked after the test.

@@ -1,0 +1,62 @@
+{
+  "schema": "fungos.retroarch.sunshine-qualification.v1",
+  "observed_at": "2026-12-12T09:12:48Z",
+  "host": "agora-one",
+  "content": {
+    "name": "Freedoom Phase 1",
+    "license": "BSD-3-Clause",
+    "package": "freedoom 0.13.0-3",
+    "path": "/usr/share/games/doom/freedoom1.wad",
+    "core": "libretro-prboom ab781e6",
+    "arcade_repo_used": false
+  },
+  "sunshine": {
+    "version": "2026.516.143833",
+    "app_resource": "RetroArch Freedoom (open source)",
+    "launch_command": "/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so /usr/share/games/doom/freedoom1.wad",
+    "bind": "overlay 100.80.85.86:48989",
+    "capture": "x11 :96 (isolated Xvfb 1920x1080)",
+    "upnp": "disabled",
+    "origin_web_ui_allowed": "lan",
+    "public_listener": false
+  },
+  "video": {
+    "client_reported_stream": "1920x1080x60",
+    "actual_codec": "hevc_nvenc",
+    "negotiated_bitrate_kbps": 14988,
+    "nvenc_latency_us_samples": [1536, 1572, 1518, 1550],
+    "nvenc_latency_us": {"min": 1518, "max": 1572, "average": 1544},
+    "nvenc_observed_fps": {"min": 59, "max": 60},
+    "screenshots": ["retroarch-freedoom-before-20261212.png", "retroarch-freedoom-after-20261212.png"],
+    "visible_result": "Freedoom gameplay frame; input changed ammo 42->65 and health 100->98"
+  },
+  "audio": {
+    "server_sink": "sink-sunshine-stereo.monitor",
+    "server_peak_s16": 32768,
+    "server_rms_s16": 23818.2,
+    "client_sink": "ra-client-test.monitor",
+    "client_peak_s16": 20846,
+    "client_rms_s16": 4168.4,
+    "client_samples": 786432,
+    "codec": "Opus 48 kHz, 2 channels, 512 kbps, LOWDELAY",
+    "note": "Moonlight audio was moved to the dedicated client sink for measurement; server audio was captured from Sunshine's virtual sink."
+  },
+  "controller": {
+    "client": "Xbox 360 Controller (VID/PID 0x045e/0x028e)",
+    "input_sent": ["D-pad left/right", "left stick", "A press/release"],
+    "sunshine_virtual_pad": "Gamepad 0 will be Xbox One controller",
+    "observed_effect": "Freedoom HUD state changed after input"
+  },
+  "pairing": {
+    "scope": "one pending Moonlight client, four-digit PIN, overlay only",
+    "clients_before_revoke": 1,
+    "clients_after_revoke": 0,
+    "revoked_after_test": true,
+    "pin_or_certificate_in_receipt": false
+  },
+  "evidence": {
+    "sunshine_log": "retroarch-freedoom-sunshine-20261212.log",
+    "client_log": "retroarch-freedoom-client-20261212.log",
+    "controller_log": "retroarch-freedoom-controller-20261212.log"
+  }
+}

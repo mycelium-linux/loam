@@ -286,7 +286,13 @@ cert = $STATE_DIR/sunshine.crt
 credentials_file = $CREDS_FILE
 CONFIG
   chmod 600 "$CONF"
-  if [ -f "$APPS_FILE" ]; then
+  if [ -f "$PACKAGE_DIR/resources/sunshine-apps.json" ]; then
+    # The managed resource list is package-owned: its launch entries are part
+    # of the reviewed Spore, not an operator's per-instance scratch file.
+    cp "$PACKAGE_DIR/resources/sunshine-apps.json" "$APPS_FILE.tmp"
+    chmod 644 "$APPS_FILE.tmp"
+    mv -f "$APPS_FILE.tmp" "$APPS_FILE"
+  elif [ -f "$APPS_FILE" ]; then
     :
   elif [ -f /usr/share/sunshine/apps.json ]; then
     cp /usr/share/sunshine/apps.json "$APPS_FILE"
@@ -905,7 +911,9 @@ except Exception: print("false")')
   fi
   write_contract running "$(log_active_codec || true)" "$(log_last_bitrate || true)" "$(client_count || echo 0)"
   say "approved one pending client as '$PAIR_NAME' on $bind:$port (scope: LAN/overlay, single PIN)"
-  [ "$JSON" = 1 ] && printf '{"approved":true,"name":"%s","bind":"%s","port":%s}\n' "$PAIR_NAME" "$bind" "$port"
+  if [ "$JSON" = 1 ]; then
+    printf '{"approved":true,"name":"%s","bind":"%s","port":%s}\n' "$PAIR_NAME" "$bind" "$port"
+  fi
 }
 
 pair_list_command() {

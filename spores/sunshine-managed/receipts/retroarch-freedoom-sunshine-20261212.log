@@ -1,0 +1,12 @@
+[2026-12-12 01:12:48.442]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 01:12:48.508]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 01:12:48.558]: Info: // Testing for available encoders, this may generate errors. You can safely ignore those errors. //
+[2026-12-12 01:12:48.558]: Info: // Ignore any errors mentioned above, they are not relevant. //
+[2026-12-12 01:12:48.559]: Info: Spawning [/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so /usr/share/games/doom/freedoom1.wad] in ["/usr/bin"]
+[2026-12-12 01:12:48.612]: Info: CLIENT CONNECTED
+[2026-12-12 01:12:48.638]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 01:12:48.638]: Info: Streaming bitrate is 14988000
+[2026-12-12 01:12:48.686]: Info: Minimum FPS target set to ~30fps (33.3333ms)
+[2026-12-12 01:12:48.828]: Info: Gamepad 0 will be Xbox One controller (auto-selected by client-reported type)
+[2026-12-12 01:12:49.172]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY
+[2026-12-12 01:12:49.172]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY

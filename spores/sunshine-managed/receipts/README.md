@@ -27,3 +27,13 @@ Additional 2026-12-12 host-qualification receipts:
 - `nvenc-controller-live-20261212.json` records a live 1080p60 HEVC NVENC stream
   plus end-to-end controller events on the Sunshine virtual pad. The disposable
   client pairing was revoked after the test; no PIN or certificate is retained.
+
+RetroArch test-content receipts (2026-12-12):
+
+- `arcade-metadata-audit-20261212.json` records the metadata-only audit of
+  `ajmwagar/arcade`: it contains commercial/unauthorized ROMs and no licence or
+  authorization statement, so none were used or retained. Freedoom Phase 1
+  (BSD-3-Clause) is the selected authorized test content.
+- `retroarch-freedoom-qualification-20261212.json` records the live Sunshine
+  launch resource and the 1080p60 HEVC video, Opus audio and controller round
+  trip. Screenshots and safe log excerpts are beside it.

@@ -50,3 +50,16 @@ running before the start remain running.
 The existing WayVNC desktop remains the low-bandwidth/fallback path at
 `127.0.0.1:5901` over SSH. It is not a public listener. Sunshine is the
 NVENC-capable path when the capture backend can provide a GPU-backed frame.
+
+
+## Launch resources
+
+The managed Sunshine app list includes:
+
+- `Desktop`
+- `RetroArch Freedoom (open source)`
+- `RetroArch 2048 (public domain)`
+
+Canvas may launch these through the normal Moonlight app list. RetroArch uses
+the existing user config and save paths; the Spore does not replace save files
+or controller autoconfig.

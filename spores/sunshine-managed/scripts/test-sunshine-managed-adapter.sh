@@ -101,7 +101,15 @@ grep -qx 'capture = x11' "$conf" || fail "capture backend was not written"
 grep -qx 'encoder = nvenc' "$conf" || fail "encoder was not written"
 grep -qx "port = $PORT" "$conf" || fail "port was not written"
 [ -f "$WORK/state/default/credentials.json" ] || fail "fixture credentials were not created"
-ok "starts an isolated instance with a non-public config"
+python3 - "$WORK/state/default/apps.json" <<'PY'
+import json, sys
+apps = json.load(open(sys.argv[1]))["apps"]
+retro = [a for a in apps if a["name"] == "RetroArch Freedoom (open source)"]
+assert retro, apps
+assert len(retro[0]["detached"]) == 1, retro
+assert "retroarch" in retro[0]["detached"][0], retro
+PY
+ok "starts an isolated instance with a non-public config and the reviewed RetroArch launch resource"
 
 "$ADAPTER" status --json > "$WORK/status.json"
 python3 - "$WORK/status.json" "$WORK/state/default/session.json" <<'PY'
