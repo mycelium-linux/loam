@@ -32,6 +32,8 @@ pub mod manual;
 pub mod publisher;
 pub mod soil;
 
+use soil::SoilManifest;
+
 pub const SCHEMA: u32 = 1;
 pub const LOCK_NAME: &str = "spore.lock";
 pub const SIGNATURE_DIR: &str = "signatures";
@@ -171,6 +173,10 @@ pub fn secret_shaped(name: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub schema: u32,
+    /// The manifest file this package actually carried. Not part of the
+    /// manifest syntax; the lock/package must cover the file that declared it.
+    #[serde(skip)]
+    pub manifest_file: Option<String>,
     pub spore: SporeMeta,
     pub engine: Engine,
     /// Absent for a Spore that is a composition rather than a program: chrome,
@@ -966,8 +972,9 @@ pub fn load_source(root: &Path) -> Result<Manifest> {
     if soil_path.is_file() {
         let source = fs::read_to_string(&soil_path)
             .map_err(|error| Error::Io(format!("{}: {error}", soil_path.display())))?;
-        let manifest = Manifest::from_soil(soil::SoilManifest::parse(&source)?)?;
+        let mut manifest = Manifest::from_soil(soil::SoilManifest::parse(&source)?)?;
         manifest.validate()?;
+        manifest.manifest_file = Some("spore.soil".to_owned());
         return Ok(manifest);
     }
     Manifest::load(root)
@@ -988,12 +995,12 @@ impl Manifest {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| format!("{name} Spore"));
-        let launch_default = soil
+        let derived_default = soil
             .surfaces
             .first()
             .map(|surface| surface.name.clone())
             .unwrap_or_else(|| "web".to_owned());
-        let launch_surfaces = if soil.surfaces.is_empty() {
+        let derived_surfaces = if soil.surfaces.is_empty() {
             vec!["web".to_owned()]
         } else {
             soil.surfaces
@@ -1001,8 +1008,48 @@ impl Manifest {
                 .map(|surface| surface.kind.as_str().to_owned())
                 .collect()
         };
+        let launch = match soil.launch {
+            Some(declared) => {
+                let mut default = declared.default;
+                let mut surfaces = declared.surfaces;
+                if soil.surfaces.is_empty() {
+                    // A source Spore with no declared surfaces states launch
+                    // as kinds. A lone default implies that kind; a lone kind
+                    // list implies its first kind as the default.
+                    if surfaces.is_empty() {
+                        surfaces = vec![default.clone().unwrap_or_else(|| "web".to_owned())];
+                    }
+                    if default.is_none() {
+                        default = surfaces.first().cloned();
+                    }
+                } else {
+                    // Declared surfaces are the authority; launch.surfaces is
+                    // only the outer kind bound. A missing default still names
+                    // a declared surface, never a kind.
+                    if default.is_none() {
+                        default = Some(derived_default);
+                    }
+                    if surfaces.is_empty() {
+                        surfaces = derived_surfaces;
+                    }
+                }
+                Launch {
+                    default: default.expect("a launch default is always resolved"),
+                    surfaces,
+                    canvas_module: declared.canvas_module,
+                    native: declared.native,
+                }
+            }
+            None => Launch {
+                default: derived_default,
+                surfaces: derived_surfaces,
+                canvas_module: None,
+                native: None,
+            },
+        };
         Ok(Self {
             schema: soil.schema,
+            manifest_file: Some("spore.soil".to_owned()),
             spore: SporeMeta {
                 id: soil.id,
                 name,
@@ -1026,12 +1073,7 @@ impl Manifest {
             },
             module: soil.module.map(|path| Module { path, sha256: None }),
             ui: None,
-            launch: Launch {
-                default: launch_default,
-                surfaces: launch_surfaces,
-                canvas_module: None,
-                native: None,
-            },
+            launch,
             deps: BTreeMap::new(),
             grants: soil.grants,
             records: None,
@@ -1052,7 +1094,7 @@ impl Manifest {
             surfaces: soil.surfaces,
             web: soil.web,
             commands: soil.commands,
-            plugin: None,
+            plugin: soil.plugin,
         })
     }
 
@@ -1067,7 +1109,8 @@ impl Manifest {
         let path = root.join("spore.toml");
         let source = fs::read_to_string(&path)
             .map_err(|error| Error::Io(format!("{}: {error}", path.display())))?;
-        let manifest = Self::parse(&source)?;
+        let mut manifest = Self::parse(&source)?;
+        manifest.manifest_file = Some("spore.toml".to_owned());
         manifest.check_skills(root)?;
         Ok(manifest)
     }
@@ -1338,6 +1381,28 @@ impl Manifest {
             }
         }
 
+        for surface in &self.launch.surfaces {
+            if !SURFACES.contains(&surface.as_str()) {
+                return Err(Error::Invalid(format!(
+                    "unknown launch surface {surface:?}: launch.surfaces is drawn from {SURFACES:?}"
+                )));
+            }
+        }
+        if let Some(native) = &self.launch.native {
+            if native.trim().is_empty() {
+                return Err(Error::Invalid("launch.native must not be empty".into()));
+            }
+            if !self
+                .launch
+                .surfaces
+                .iter()
+                .any(|surface| surface == "native")
+            {
+                return Err(Error::Invalid(
+                    "launch.native is set but launch.surfaces does not include \"native\"".into(),
+                ));
+            }
+        }
         if self.surfaces.is_empty() {
             // No declarations: the kind list is the whole statement of what
             // this package can be launched as, exactly as before.
@@ -1356,22 +1421,6 @@ impl Manifest {
                     "launch.default {:?} is not in launch.surfaces {:?}",
                     self.launch.default, self.launch.surfaces
                 )));
-            }
-            if let Some(native) = &self.launch.native {
-                if native.trim().is_empty() {
-                    return Err(Error::Invalid("launch.native must not be empty".into()));
-                }
-                if !self
-                    .launch
-                    .surfaces
-                    .iter()
-                    .any(|surface| surface == "native")
-                {
-                    return Err(Error::Invalid(
-                        "launch.native is set but launch.surfaces does not include \"native\""
-                            .into(),
-                    ));
-                }
             }
         } else {
             let mut seen = BTreeSet::new();
@@ -1882,7 +1931,9 @@ impl Manifest {
     /// benefit. `spore.lock` is added when packing.
     pub fn package_paths(&self) -> Vec<PathBuf> {
         let mut paths = self.declared_paths();
-        paths.push(PathBuf::from("spore.toml"));
+        paths.push(PathBuf::from(
+            self.manifest_file.as_deref().unwrap_or("spore.toml"),
+        ));
         paths.sort();
         paths.dedup();
         paths
@@ -2736,7 +2787,7 @@ pub fn publish_blockers(manifest: &Manifest) -> Vec<String> {
 
 /// Write a fresh lock.
 pub fn write_lock(root: &Path) -> Result<Lock> {
-    let manifest = Manifest::load(root)?;
+    let manifest = load_source(root)?;
     let lock = compute_lock(root, &manifest)?;
     let path = root.join(LOCK_NAME);
     fs::write(&path, lock.render())
@@ -2752,7 +2803,7 @@ pub fn write_lock(root: &Path) -> Result<Lock> {
 /// yields identical bytes, so an IPFS CID identifies the package and nothing
 /// else.
 pub fn pack(root: &Path) -> Result<Vec<u8>> {
-    let manifest = Manifest::load(root)?;
+    let manifest = load_source(root)?;
     // Validate before writing the lock: packing is the last chance to catch a
     // package that only fails on the machine that installs it.
     check_declared_grants(root, &manifest)?;
@@ -2777,7 +2828,7 @@ fn tarball(root: &Path, manifest: &Manifest, lock: &Lock) -> Result<Vec<u8>> {
         return Err(Error::Lock("lock does not match the manifest".into()));
     }
 
-    let mut files = collect(root)?;
+    let mut files = collect_package(root, manifest)?;
     files.push((LOCK_NAME.to_owned(), lock.render().into_bytes()));
 
     let total: u64 = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
@@ -2926,14 +2977,34 @@ pub fn read_package(bytes: &[u8]) -> Result<(Manifest, Lock, BTreeMap<String, Ve
         )));
     }
 
-    let manifest = Manifest::parse(
-        std::str::from_utf8(
-            files
-                .get("spore.toml")
-                .ok_or_else(|| Error::Invalid("package has no spore.toml".into()))?,
-        )
-        .map_err(|_| Error::Invalid("spore.toml is not UTF-8".into()))?,
-    )?;
+    let manifest = if let Some(source) = files.get("spore.soil") {
+        let source = std::str::from_utf8(source)
+            .map_err(|_| Error::Invalid("spore.soil is not UTF-8".into()))?;
+        let mut manifest = Manifest::from_soil(SoilManifest::parse(source)?)?;
+        manifest.validate()?;
+        manifest.manifest_file = Some("spore.soil".to_owned());
+        manifest
+    } else if let Some(source) = files.get("spore.toml") {
+        let source = std::str::from_utf8(source)
+            .map_err(|_| Error::Invalid("spore.toml is not UTF-8".into()))?;
+        let mut manifest = Manifest::parse(source)?;
+        manifest.manifest_file = Some("spore.toml".to_owned());
+        manifest
+    } else {
+        return Err(Error::Invalid(
+            "package has neither spore.toml nor spore.soil".into(),
+        ));
+    };
+    for path in manifest.package_paths() {
+        let name = path
+            .to_str()
+            .ok_or_else(|| Error::UnsafePath(path.display().to_string()))?;
+        if name != LOCK_NAME && !files.contains_key(name) {
+            return Err(Error::Invalid(format!(
+                "declared package file {name:?} is missing from the archive"
+            )));
+        }
+    }
     if manifest.spore.id != lock.id || manifest.spore.version != lock.version {
         return Err(Error::Lock(
             "manifest identity does not match the lock".into(),
