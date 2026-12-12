@@ -619,16 +619,16 @@ publish_lease() {
   local lease_bin=${MYCELIUM_LEASE_BIN:-mycelium-lease}
   have "$lease_bin" || return 1
   local lease_port; lease_port=$(base_port)
-  local endpoint="gamestream://$BIND_ADDR:$lease_port"
-  local lease_args=(publish --node-id "$node_id" --kind sunshine --endpoint "$endpoint"
+  local endpoint="tcp://$BIND_ADDR:$lease_port"
+  local lease_args=(publish --node-id "$node_id" --kind sunshine --endpoint "$endpoint" --endpoint "https://$BIND_ADDR:$WEB_PORT"
     --attribute "protocol=moonlight-gamestream,web-ui=https://$BIND_ADDR:$WEB_PORT"
     --attribute "pairing=scoped-pin,upnp=disabled,origin-web-ui=lan"
     --attribute "capture=$CAPTURE,encoder=nvenc,codec=hevc,resolution=$RESOLUTION,fps=$FPS"
     --attribute "node_name=$(hostname),instance=$INSTANCE,session_contract=fungos.sunshine.session.v1"
     --capability gamestream --capability pairing --capability contract
     --ttl 240 --every 120)
-  [ -n "$lan_addr" ] && lease_args+=(--endpoint "gamestream://$lan_addr:$lease_port")
-  [ -n "$overlay_addr" ] && lease_args+=(--endpoint "gamestream://$overlay_addr:$lease_port")
+  [ -n "$lan_addr" ] && lease_args+=(--endpoint "tcp://$lan_addr:$lease_port")
+  [ -n "$overlay_addr" ] && lease_args+=(--endpoint "tcp://$overlay_addr:$lease_port")
   : > "$STATE_DIR/lease.log"
   setsid "$lease_bin" "${lease_args[@]}" >> "$STATE_DIR/lease.log" 2>&1 &
   printf '%s\n' "$!" > "$LEASE_PID_FILE"

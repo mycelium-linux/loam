@@ -207,3 +207,54 @@ Qualification evidence is in
 `hevc_nvenc` 1920x1080@60 at 14.988 Mbps, Opus 48 kHz stereo audio captured at
 both Sunshine and client sinks, and controller input that changed the Freedoom
 HUD state. The disposable pairing was revoked after the test.
+
+
+## 12. Minecraft Java launch resources
+
+Prism Launcher is installed at `/usr/bin/prismlauncher` and owns the existing
+default root `~/.local/share/PrismLauncher`. Three isolated instances are
+pre-created, each with its own game directory and Java selection:
+
+| Instance | Minecraft | Java |
+|---|---|---|
+| `1.8.9` | 1.8.9 | `/usr/lib/jvm/java-8-openjdk-amd64/jre/bin/java` |
+| `1.12.2` | 1.12.2 | `/usr/lib/jvm/java-8-openjdk-amd64/jre/bin/java` |
+| `26.4` | current release, 26.4 | `/usr/lib/jvm/java-25-openjdk-amd64/bin/java` |
+
+The managed app list therefore exposes:
+
+```text
+Minecraft Prism Launcher (login)
+Minecraft Java 1.8.9
+Minecraft Java 1.12.2
+Minecraft Java 26.4
+```
+
+Launching an instance uses:
+
+```sh
+prismlauncher -d ~/.local/share/PrismLauncher -l <instance>
+```
+
+There is deliberately **no offline or cracked authentication**. The founder
+must complete the normal Microsoft account flow inside Prism's **Add Microsoft
+account** window, then choose the instance. `accounts.json` is absent until that
+interactive step.
+
+No Fabric mods are pre-installed. If private/singleplayer Fabric testing is
+wanted, add Fabric from Prism's instance Version page and install only a
+reviewed mod from Prism's Modrinth/CurseForge integration; do not drop unknown
+JARs into the instance. Existing saves, controller autoconfig and Java settings
+are preserved in the per-instance directories.
+
+The current release was read from Mojang's official
+`version_manifest_v2.json` on 2026-12-12 (`latest.release = 26.4`). Legacy
+instances use Java 8 because Mojang's 1.8.9 and 1.12.2 metadata requires
+`jre-legacy`/major version 8.
+
+Blockers:
+
+- Interactive Microsoft authentication is required before any Minecraft
+  instance can download or launch.
+- No authorized SSH or Tailscale SSH service is reachable on Neo, so endpoint
+  verification must be run from Neo by the founder/operator.
