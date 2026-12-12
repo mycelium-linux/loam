@@ -1,0 +1,43 @@
+{
+  "schema": "fungos.sunshine.neo-remote-stream.v1",
+  "observed_at": "2026-12-12T10:18:40Z",
+  "client": {
+    "host": "averys-macbook-neo",
+    "os": "macOS 26.5.1",
+    "moonlight": "6.2.0",
+    "decode": "Metal renderer with hardware decoding (VideoToolbox HEVC)",
+    "host_entry": "100.80.85.86:47989",
+    "host_state": "online"
+  },
+  "server": {
+    "endpoint": "100.80.85.86:47989",
+    "https_control": "100.80.85.86:47984",
+    "instance": "founder",
+    "state_persisted": true,
+    "paired_client": "neo-macos",
+    "client_uuid": "87508E6E-95B9-9B01-4A9A-B0B0A7F6FAC8",
+    "server_uniqueid": "DCFC9907-2253-7823-F816-B5BD955F8284"
+  },
+  "stream": {
+    "app": "RetroArch 2048 (public domain)",
+    "requested": "1920x1080@60",
+    "actual_codec": "hevc_nvenc",
+    "client_video": "1920x1080x60",
+    "negotiated_bitrate_kbps": 14988,
+    "nvenc_latency_us_samples": [1551, 1484],
+    "nvenc_observed_fps": [59, 60],
+    "audio": "Opus 48 kHz stereo, 512 kbps LOWDELAY",
+    "initial_recovery": "client requested IDR after startup; later stream continued",
+    "actual_protocol_verified": true
+  },
+  "root_cause_fixed": {
+    "stale_host_uuid": "Neo's cached host UUID was C448... while the live founder server UUID was DCFC...",
+    "state_loss": "Sunshine had been launched with -1; it did not retain pairings across restarts",
+    "competing_instance": "the sibling arcade instance on 48989/48984 was stopped by the client worker",
+    "fix": "removed stale Moonlight host state, re-added 100.80.85.86, paired through the authorized Neo identity/broker, and restarted Sunshine without -1 so pairing persists"
+  },
+  "evidence": {
+    "client_log": "neo-remote-stream-20261212.log",
+    "sunshine_log": "neo-remote-stream-sunshine-20261212.log"
+  }
+}
