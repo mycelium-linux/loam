@@ -32,6 +32,21 @@ pub trait ImageControl: Send + Sync {
         expected_lease_epoch: u64,
         deadline_ms: u64,
     ) -> Result<EvalResult, Error>;
+    fn load_handle(
+        &self,
+        handle: String,
+        path: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Result<String, Error>;
+    fn flush_handle(
+        &self,
+        handle: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Result<String, Error>;
     fn cancel_handle(&self, handle: String) -> Result<(), Error>;
     fn status(&self, id: String) -> Result<Image, Error>;
     fn capabilities(&self, id: String) -> Result<Vec<Capability>, Error>;
@@ -124,6 +139,44 @@ impl self::loam::image_control::control::Host for WasiHost {
             .eval_handle_guarded(
                 handle,
                 source,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            )
+    }
+
+    fn load_handle(
+        &mut self,
+        handle: String,
+        path: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> std::result::Result<String, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .load_handle(
+                handle,
+                path,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            )
+    }
+
+    fn flush_handle(
+        &mut self,
+        handle: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> std::result::Result<String, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .flush_handle(
+                handle,
                 expected_generation,
                 expected_lease_epoch,
                 deadline_ms,

@@ -142,6 +142,19 @@ pub enum Request {
         expected_lease_epoch: u64,
         deadline_ms: u64,
     },
+    ImageLoadHandle {
+        handle: String,
+        path: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    },
+    ImageFlushHandle {
+        handle: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    },
     ImageCancelHandle {
         handle: String,
     },
@@ -1717,6 +1730,59 @@ impl crate::image_control::ImageControl for DaemonImageControl {
         })
     }
 
+    fn load_handle(
+        &self,
+        handle: String,
+        path: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Result<String, crate::image_control::Error> {
+        const MAX_DEADLINE_MS: u64 = 30_000;
+        if deadline_ms == 0 || deadline_ms > MAX_DEADLINE_MS {
+            return Err(crate::image_control::Error::OverBudget);
+        }
+        let (record, view) = self.attachment(&handle)?;
+        if view.generation.unwrap_or_default() != expected_generation
+            || record.lease_epoch != expected_lease_epoch
+        {
+            return Err(crate::image_control::Error::Stale);
+        }
+        let daemon = self.daemon()?;
+        let response = daemon.image_load(&record.image, &path);
+        if response["ok"] != true {
+            return Err(control_error(&response));
+        }
+        serde_json::to_string(&response["data"])
+            .map_err(|_| crate::image_control::Error::Unavailable)
+    }
+
+    fn flush_handle(
+        &self,
+        handle: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Result<String, crate::image_control::Error> {
+        const MAX_DEADLINE_MS: u64 = 30_000;
+        if deadline_ms == 0 || deadline_ms > MAX_DEADLINE_MS {
+            return Err(crate::image_control::Error::OverBudget);
+        }
+        let (record, view) = self.attachment(&handle)?;
+        if view.generation.unwrap_or_default() != expected_generation
+            || record.lease_epoch != expected_lease_epoch
+        {
+            return Err(crate::image_control::Error::Stale);
+        }
+        let daemon = self.daemon()?;
+        let response = daemon.image_flush(&record.image);
+        if response["ok"] != true {
+            return Err(control_error(&response));
+        }
+        serde_json::to_string(&response["data"])
+            .map_err(|_| crate::image_control::Error::Unavailable)
+    }
+
     fn cancel_handle(&self, handle: String) -> Result<(), crate::image_control::Error> {
         let (record, _) = self.attachment(&handle)?;
         record.cancelled.store(true, Ordering::Relaxed);
@@ -2015,6 +2081,30 @@ impl Daemon {
             } => self.image_eval_handle(
                 &handle,
                 &source,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            ),
+            Request::ImageLoadHandle {
+                handle,
+                path,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            } => self.image_load_handle(
+                &handle,
+                &path,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            ),
+            Request::ImageFlushHandle {
+                handle,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            } => self.image_flush_handle(
+                &handle,
                 expected_generation,
                 expected_lease_epoch,
                 deadline_ms,
@@ -2785,6 +2875,52 @@ impl Daemon {
         }
     }
 
+    fn image_load_handle(
+        &self,
+        handle: &str,
+        path: &str,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Value {
+        let result = self.control_for_handle(handle).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::load_handle(
+                &control,
+                handle.to_string(),
+                path.to_string(),
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            )
+        });
+        match result {
+            Ok(value) => ok(json!({"value": value})),
+            Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
+    fn image_flush_handle(
+        &self,
+        handle: &str,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Value {
+        let result = self.control_for_handle(handle).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::flush_handle(
+                &control,
+                handle.to_string(),
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            )
+        });
+        match result {
+            Ok(value) => ok(json!({"value": value})),
+            Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
     fn image_cancel_handle(&self, handle: &str) -> Value {
         let result = self.control_for_handle(handle).and_then(|control| {
             <DaemonImageControl as crate::image_control::ImageControl>::cancel_handle(
@@ -2828,6 +2964,34 @@ impl Daemon {
                 "state": image.state,
             })),
             Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
+    fn image_load(&self, id: &str, path: &str) -> Value {
+        let mut images = self.images.lock().expect("image lock poisoned");
+        let Some(image) = images.get_mut(id) else {
+            return error(format!("unknown image {id:?}"));
+        };
+        if image.native.is_some() || image.http.is_some() {
+            return error("image load is only available for an external soil-image");
+        }
+        match image.request(json!({"op": "load", "name": id, "path": path})) {
+            Ok(response) => ok(response),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn image_flush(&self, id: &str) -> Value {
+        let mut images = self.images.lock().expect("image lock poisoned");
+        let Some(image) = images.get_mut(id) else {
+            return error(format!("unknown image {id:?}"));
+        };
+        if image.native.is_some() || image.http.is_some() {
+            return error("image flush is only available for an external soil-image");
+        }
+        match image.request(json!({"op": "flush", "name": id, "dry_run": false})) {
+            Ok(response) => ok(response),
+            Err(failure) => error(format!("{failure:#}")),
         }
     }
 

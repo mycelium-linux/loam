@@ -64,6 +64,10 @@ interface control {
   /// Guarded resident eval. The host checks the handle's image generation and
   /// attachment lease before evaluating, and applies a bounded wall deadline.
   eval-handle-guarded: func(handle: string, source: string, expected-generation: u64, expected-lease-epoch: u64, deadline-ms: u64) -> result<eval-result, error>;
+  /// Load an existing VFS source path through the same attachment lease.
+  load-handle: func(handle: string, path: string, expected-generation: u64, expected-lease-epoch: u64, deadline-ms: u64) -> result<string, error>;
+  /// Flush dirty definitions through the same attachment lease.
+  flush-handle: func(handle: string, expected-generation: u64, expected-lease-epoch: u64, deadline-ms: u64) -> result<string, error>;
   /// Cancel one attachment handle. The image keeps running and can be reattached.
   cancel-handle: func(handle: string) -> result<_, error>;
   status: func(id: string) -> result<image, error>;
