@@ -76,3 +76,10 @@ Founder GameStream diagnosis (2026-12-12):
   and overlay path, the Sunshine crash, and the state-loss root cause. The
   adapter now persists pairing state and a watchdog keeps the founder endpoint
   up.
+
+Verified Neo remote stream (2026-12-12):
+
+- `neo-remote-stream-20261212.json` records the actual native macOS Moonlight
+  stream from Neo: HEVC NVENC 1920x1080@60, 14.988 Mbps, VideoToolbox hardware
+  decode, and persistent `neo-macos` pairing. The stale host UUID and `-1`
+  state-loss cause are recorded.

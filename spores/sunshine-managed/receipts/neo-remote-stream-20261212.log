@@ -1,0 +1,29 @@
+00:00:03 - Qt Info: "Agora Canvas" is now online at "100.80.85.86:47989"
+00:00:09 - Qt Info: Server GFE version: "3.23.0.74"
+00:00:09 - SDL Info (0): Video bitrate: 20000 kbps
+00:00:10 - SDL Info (0): Using Metal renderer with hardware decoding
+00:00:10 - FFmpeg: [hevc @ 0x8a78b2d80] Decoding SPS
+00:00:10 - FFmpeg: [hevc @ 0x8a78b2d80] Decoded frame with POC 0/3.
+00:00:10 - SDL Info (0): FFmpeg-based video decoder chosen
+00:00:12 - FFmpeg: [hevc @ 0x8a78b2d80] Decoding SPS
+00:00:12 - FFmpeg: [hevc @ 0x8a78b2d80] Decoded frame with POC 0/3.
+00:00:12 - SDL Info (0): FFmpeg-based video decoder chosen
+00:00:18 - SDL Info (0): Video stream is 1920x1080x60 (format 0x100)
+00:00:18 - SDL Info (0): Received first video packet after 0 ms
+00:00:18 - SDL Info (0): IDR frame request sent
+00:00:18 - SDL Info (0): Received first audio packet after 0 ms
+00:00:18 - SDL Info (0): IDR frame request sent
+00:00:19 - SDL Info (0): IDR frame request sent
+00:00:19 - SDL Info (0): IDR frame request sent
+00:00:19 - FFmpeg: [hevc @ 0x8a78b3100] Decoding SPS
+00:00:19 - FFmpeg: [hevc @ 0x8a78b3100] Decoded frame with POC 0/3.
+00:00:19 - SDL Info (0): FFmpeg-based video decoder chosen
+00:00:19 - SDL Info (0): IDR frame request sent
+00:00:19 - FFmpeg: [hevc @ 0x8a78b3100] Decoding SPS
+00:00:19 - FFmpeg: [hevc @ 0x8a78b3100] Decoded frame with POC 0/0.
+00:00:19 - SDL Info (0): Network dropped 4 frames (frames 104 to 107)
+00:00:19 - SDL Info (0): IDR frame request sent
+00:00:20 - SDL Info (0): Network dropped audio data (expected 359, but received 372)
+00:00:39 - SDL Info (0): Network dropped 3 frames (frames 1302 to 1304)
+00:00:39 - SDL Info (0): Network dropped audio data (expected 4345, but received 4356)
+00:00:39 - SDL Info (0): IDR frame request sent
