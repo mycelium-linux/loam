@@ -83,3 +83,12 @@ Verified Neo remote stream (2026-12-12):
   stream from Neo: HEVC NVENC 1920x1080@60, 14.988 Mbps, VideoToolbox hardware
   decode, and persistent `neo-macos` pairing. The stale host UUID and `-1`
   state-loss cause are recorded.
+
+Neo interactive release + Studio readiness (2026-12-12):
+
+- `neo-interactive-release-20261212.json` records termination of Neo's
+  Moonlight/test processes, zero active Sunshine clients, and removal of the
+  Neo certificate while preserving its ACL entry.
+- `studio-readiness-background-20261212.json` records Studio's direct same-site
+  Tailscale path (1 ms), reachable Sunshine ports, stable server ID, and the
+  stale Studio host UUID that must be reset before coordinated pairing.

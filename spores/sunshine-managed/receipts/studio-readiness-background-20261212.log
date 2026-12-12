@@ -1,0 +1,10 @@
+Studio background readiness:
+- Studio LAN 192.168.2.3; overlay 100.108.9.93; macOS 15.0.1.
+- tailscale ping to Agora: pong via 192.168.2.67:41641 in 1ms (direct same-site, no DERP).
+- ICMP: LAN 0.449 ms avg; overlay 0.866 ms avg.
+- Ports 47989/47984/48010 reachable over overlay.
+- Pure LAN 192.168.2.67:47989 => connection refused (Sunshine bound overlay only).
+- serverinfo HTTP 200; hostname Agora Canvas; uniqueid DCFC9907-2253-7823-F816-B5BD955F8284; PairStatus 0; SUNSHINE_SERVER_FREE.
+- Studio Moonlight 6.1.0 installed; not running; cached stale host UUID CD6AF285-... (live is DCFC9907-...).
+- Studio remains authorized in ACL; no secrets recorded.
+- No foreground control or pairing was started.

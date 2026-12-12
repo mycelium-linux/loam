@@ -1,0 +1,34 @@
+{
+  "schema": "fungos.sunshine.neo-interactive-release.v1",
+  "observed_at": "2026-12-12T10:22:30Z",
+  "reason": "founder revoked interactive use of Neo; Neo battery low",
+  "neo": {
+    "host": "averys-macbook-neo",
+    "Moonlight_processes_terminated": true,
+    "Moonlight_processes_remaining": 0,
+    "remote_ui_processes_remaining": 0,
+    "foreground_stream_processes_remaining": 0,
+    "user_apps_left_alone": true
+  },
+  "sunshine": {
+    "instance": "founder",
+    "endpoint": "100.80.85.86:47989",
+    "active_clients": 0,
+    "active_codec": "hevc_nvenc",
+    "state": "running",
+    "paired_certificates": [],
+    "active_control_sessions": 0,
+    "last_session_disconnect": "2026-12-12T02:20:37-08:00"
+  },
+  "revocation": {
+    "interactive_use_revoked": true,
+    "unpair_command": "unpair --instance founder --all --yes",
+    "neo_certificate_removed": true,
+    "neo_acl_entry_preserved": true,
+    "stable_server_uniqueid": "DCFC9907-2253-7823-F816-B5BD955F8284"
+  },
+  "watchdog": {
+    "running": true,
+    "pid": 3295467
+  }
+}
