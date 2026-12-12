@@ -132,6 +132,25 @@ pub enum Request {
     ImageStatus {
         id: String,
     },
+    ImageAttachHandle {
+        id: String,
+    },
+    ImageEvalHandle {
+        handle: String,
+        source: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    },
+    ImageCancelHandle {
+        handle: String,
+    },
+    ImageDetachHandle {
+        handle: String,
+    },
+    ImageStatusHandle {
+        handle: String,
+    },
     ImageStop {
         id: String,
     },
@@ -1986,6 +2005,23 @@ impl Daemon {
                 expected_generation,
             ),
             Request::ImageStatus { id } => self.image_status(&id),
+            Request::ImageAttachHandle { id } => self.image_attach_handle(&id),
+            Request::ImageEvalHandle {
+                handle,
+                source,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            } => self.image_eval_handle(
+                &handle,
+                &source,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            ),
+            Request::ImageCancelHandle { handle } => self.image_cancel_handle(&handle),
+            Request::ImageDetachHandle { handle } => self.image_detach_handle(&handle),
+            Request::ImageStatusHandle { handle } => self.image_status_handle(&handle),
             Request::ImageStop { id } => self.image_stop(&id),
             Request::WindowList => self.window_list(),
             Request::WindowStart {
@@ -2638,6 +2674,160 @@ impl Daemon {
                 }))
             }
             Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn control_for_actor(
+        &self,
+        actor: String,
+        desktop: String,
+    ) -> std::result::Result<DaemonImageControl, crate::image_control::Error> {
+        let daemon = self
+            .self_ref
+            .get()
+            .cloned()
+            .ok_or(crate::image_control::Error::Unavailable)?;
+        Ok(DaemonImageControl {
+            daemon,
+            principal: actor,
+            desktop,
+        })
+    }
+
+    fn control_for_image(
+        &self,
+        id: &str,
+    ) -> std::result::Result<DaemonImageControl, crate::image_control::Error> {
+        let images = self
+            .images
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?;
+        let image = images
+            .get(id)
+            .ok_or(crate::image_control::Error::NotFound)?;
+        let actor = image
+            .principal_actor
+            .clone()
+            .ok_or(crate::image_control::Error::Denied)?;
+        let desktop = image
+            .desktop
+            .clone()
+            .ok_or(crate::image_control::Error::Denied)?;
+        drop(images);
+        self.control_for_actor(actor, desktop)
+    }
+
+    fn control_for_handle(
+        &self,
+        handle: &str,
+    ) -> std::result::Result<DaemonImageControl, crate::image_control::Error> {
+        let record = self
+            .attachments
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?
+            .get(handle)
+            .cloned()
+            .ok_or(crate::image_control::Error::NotFound)?;
+        self.control_for_actor(record.actor, record.desktop)
+    }
+
+    fn image_attach_handle(&self, id: &str) -> Value {
+        let result = self.control_for_image(id).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::attach_handle(
+                &control,
+                id.to_string(),
+            )
+        });
+        match result {
+            Ok(attachment) => ok(json!({
+                "handle": attachment.handle,
+                "image": attachment.image,
+                "generation": attachment.generation,
+                "lease_epoch": attachment.lease_epoch,
+                "actor": attachment.actor,
+                "desktop": attachment.desktop,
+                "state": attachment.state,
+                "started_ms": attachment.started_ms,
+            })),
+            Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
+    fn image_eval_handle(
+        &self,
+        handle: &str,
+        source: &str,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Value {
+        let result = self.control_for_handle(handle).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::eval_handle_guarded(
+                &control,
+                handle.to_string(),
+                source.to_string(),
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            )
+        });
+        match result {
+            Ok(value) => ok(json!({
+                "handle": value.handle,
+                "image": value.image,
+                "generation": value.generation,
+                "lease_epoch": value.lease_epoch,
+                "actor": value.actor,
+                "desktop": value.desktop,
+                "value": value.value,
+            })),
+            Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
+    fn image_cancel_handle(&self, handle: &str) -> Value {
+        let result = self.control_for_handle(handle).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::cancel_handle(
+                &control,
+                handle.to_string(),
+            )
+        });
+        match result {
+            Ok(()) => ok(json!({"cancelled": handle})),
+            Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
+    fn image_detach_handle(&self, handle: &str) -> Value {
+        let result = self.control_for_handle(handle).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::detach(
+                &control,
+                handle.to_string(),
+            )
+        });
+        match result {
+            Ok(()) => ok(json!({"detached": handle})),
+            Err(failure) => error(format!("{failure:?}")),
+        }
+    }
+
+    fn image_status_handle(&self, handle: &str) -> Value {
+        let result = self.control_for_handle(handle).and_then(|control| {
+            <DaemonImageControl as crate::image_control::ImageControl>::status_handle(
+                &control,
+                handle.to_string(),
+            )
+        });
+        match result {
+            Ok(image) => ok(json!({
+                "id": image.id,
+                "spore": image.spore,
+                "generation": image.generation,
+                "actor": image.actor,
+                "desktop": image.desktop,
+                "state": image.state,
+            })),
+            Err(failure) => error(format!("{failure:?}")),
         }
     }
 
