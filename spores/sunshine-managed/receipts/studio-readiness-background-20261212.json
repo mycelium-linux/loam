@@ -1,0 +1,50 @@
+{
+  "schema": "fungos.sunshine.studio-readiness-background.v1",
+  "observed_at": "2026-12-12T10:23:00Z",
+  "studio": {
+    "host": "Averys-Mac-Studio.local",
+    "os": "macOS 15.0.1",
+    "lan_ip": "192.168.2.3",
+    "overlay_ip": "100.108.9.93",
+    "stable_identity": "n2m9LB33A921CNTRL",
+    "moonlight_version": "6.1.0",
+    "moonlight_running": false,
+    "cached_host_uuid": "CD6AF285-2A35-9D2B-8D0F-2AB33C874663",
+    "cached_host_uuid_matches_live": false
+  },
+  "route": {
+    "type": "direct same-site Tailscale/WireGuard",
+    "tailscale_ping": "pong from agora-one (100.80.85.86) via 192.168.2.67:41641 in 1ms",
+    "derp_relay_used": false,
+    "lan_icmp_avg_ms": 0.449,
+    "overlay_icmp_avg_ms": 0.866,
+    "sunshine_ports_reachable": {
+      "47989": true,
+      "47984": true,
+      "48010": true
+    },
+    "pure_lan_port_47989_reachable": false,
+    "pure_lan_note": "Sunshine is currently bound to the overlay address only; direct same-site media is over Tailscale, not DERP."
+  },
+  "server_protocol_check": {
+    "serverinfo_http_status": 200,
+    "hostname": "Agora Canvas",
+    "uniqueid": "DCFC9907-2253-7823-F816-B5BD955F8284",
+    "https_port": 47984,
+    "external_port": 47989,
+    "pair_status": 0,
+    "state": "SUNSHINE_SERVER_FREE"
+  },
+  "acl": {
+    "studio_authorized": true,
+    "neo_entry_preserved": true,
+    "secrets_in_receipt": false
+  },
+  "qualification": {
+    "background_checks_complete": true,
+    "foreground_control_started": false,
+    "pairing_started": false,
+    "blocked_on": "clear Studio's stale cached host UUID, then coordinate Studio pairing/foreground stream",
+    "next_coordinated_action": "with founder approval, reset Studio Moonlight host cache, add 100.80.85.86, pair Studio via broker, then run the foreground stream test"
+  }
+}

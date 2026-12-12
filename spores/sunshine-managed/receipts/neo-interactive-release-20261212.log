@@ -1,0 +1,7 @@
+Neo release verification:
+- Moonlight stream process terminated.
+- pgrep -fl Moonlight => NO_MOONLIGHT.
+- Sunshine pair-list => {"named_certs":[],"status":true}
+- Sunshine status => running, active_clients=0.
+- Sunshine log: CLIENT DISCONNECTED at 02:20:37.
+- User applications (Mattermost, Beeper, etc.) were not terminated.
