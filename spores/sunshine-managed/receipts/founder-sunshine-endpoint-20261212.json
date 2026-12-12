@@ -1,43 +1,47 @@
 {
-  "schema": "fungos.sunshine.founder-endpoint.v1",
-  "observed_at": "2026-12-12T09:30:00Z",
-  "host": "agora-one",
-  "instance": "founder",
-  "state": "running",
   "authorized_overlay": {
-    "kind": "Tailscale/Mycelium overlay",
-    "address": "100.80.85.86"
-  },
-  "endpoints": {
-    "moonlight_gamestream": "100.80.85.86:49989",
-    "web_ui": "https://100.80.85.86:49990",
-    "control_derived_port": "100.80.85.86:49984"
+    "address": "100.80.85.86",
+    "kind": "Tailscale/Mycelium overlay"
   },
   "bind": {
     "address": "100.80.85.86",
-    "port": 49989,
-    "upnp": "disabled",
     "origin_web_ui_allowed": "lan",
-    "public_listener": false
+    "port": 47989,
+    "public_listener": false,
+    "upnp": "disabled"
   },
+  "endpoints": {
+    "control_derived_port": "100.80.85.86:47984",
+    "moonlight_gamestream": "100.80.85.86:47989",
+    "web_ui": "https://100.80.85.86:47990"
+  },
+  "host": "agora-one",
+  "instance": "founder",
   "lease": {
-    "mycelium_service_kind": "sunshine",
-    "endpoints": ["tcp://100.80.85.86:49989", "https://100.80.85.86:49990"]
+    "endpoints": [
+      "tcp://100.80.85.86:47989",
+      "https://100.80.85.86:47990"
+    ],
+    "mycelium_service_kind": "sunshine"
   },
-  "reachability": {
-    "from_agora_to_neo": "tailscale ping pong via direct 192.168.10.82:41641, 7-34 ms",
-    "from_agora_to_studio": "tailscale ping pong via direct 192.168.2.3:41641, 1 ms",
-    "from_neo_verified": false,
-    "neo_blocker": "Neo advertises only Tailscale peerapi; no authorized SSH or Tailscale SSH service is reachable, and direct SSH returns publickey/password denied"
-  },
+  "observed_at": "2026-12-12T09:30:00Z",
   "pairing": {
-    "mode": "one pending Moonlight client per four-digit PIN",
+    "approval_command": "SUNSHINE_MANAGED_STATE_ROOT=~/.local/state/mycelium/sunshine-managed-spore sunshine-managed-adapter.sh pair --instance founder --pin <PIN> --name neo-macos",
     "clients_before_first_pair": 0,
-    "approval_command": "SUNSHINE_MANAGED_STATE_ROOT=~/.local/state/mycelium/sunshine-managed-spore sunshine-managed-adapter.sh pair --instance founder --pin <PIN> --name neo-macos"
+    "mode": "one pending Moonlight client per four-digit PIN"
   },
   "preservation": {
     "existing_sway_wayvnc_jupyter_gst_servoshell": "untouched",
     "isolated_founder_display": ":95 (1920x1080 Xvfb + openbox)",
     "managed_sunshine_only": true
-  }
+  },
+  "reachability": {
+    "from_agora_to_neo": "tailscale ping pong via direct 192.168.10.82:41641, 7-34 ms",
+    "from_agora_to_studio": "tailscale ping pong via direct 192.168.2.3:41641, 1 ms",
+    "from_neo_verified": true,
+    "neo_blocker": "No authorized SSH/Tailscale SSH server on Neo; the founder executed the serverinfo check directly.",
+    "neo_observation": "HTTP /serverinfo returned 200 XML on 48989 sibling instance; founder standard endpoint moved to 47989 so stock Moonlight default discovery is used."
+  },
+  "schema": "fungos.sunshine.founder-endpoint.v1",
+  "state": "running"
 }
