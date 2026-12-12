@@ -71,6 +71,18 @@ media_type = "text/markdown"
 path = "resources/sunshine-apps.json"
 media_type = "application/json"
 
+[assets.pair-broker]
+path = "scripts/sunshine-pair-broker.py"
+media_type = "text/x-python"
+
+[assets.pair-request]
+path = "scripts/sunshine-pair-request.py"
+media_type = "text/x-python"
+
+[assets.pair-acl]
+path = "resources/pairing-acl.example.json"
+media_type = "application/json"
+
 [denied]
 host = ["process", "secrets", "environment", "raw-filesystem"]
 "soil:process" = ["the guest does not spawn Sunshine; the host-native adapter is explicit and reviewable"]

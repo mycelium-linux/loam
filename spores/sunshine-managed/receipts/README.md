@@ -46,3 +46,10 @@ Founder/Minecraft receipts (2026-12-12):
 - `minecraft-prism-instances-20261212.json` records the isolated Prism
   instances for 1.8.9, 1.12.2 and current release 26.4, plus the interactive
   Microsoft-authentication blocker. No offline/cracked auth or mods are used.
+
+Authorized automatic pairing receipt (2026-12-12):
+
+- `sunshine-pair-broker-20261212.json` records the Geode-backed overlay pairing
+  broker, one authorized approval, authenticated app-list access, a replay
+  denial (409), and an unauthorized-identity denial (403). The qualification
+  identity was removed and the disposable pairing was revoked.

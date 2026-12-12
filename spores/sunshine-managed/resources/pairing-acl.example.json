@@ -1,0 +1,19 @@
+{
+  "schema": "fungos.sunshine.pairing-acl.v1",
+  "note": "Replace placeholders with explicitly enrolled device identities. Never add wildcards.",
+  "allowed": [
+    {
+      "name": "neo",
+      "stable_id": "REPLACE_WITH_NEO_TAILSCALE_STABLE_ID",
+      "mycelium_node_ids": ["REPLACE_WITH_NEO_MYCELIUM_NODE_ID"],
+      "max_ttl_seconds": 45
+    },
+    {
+      "name": "studio",
+      "stable_id": "REPLACE_WITH_STUDIO_TAILSCALE_STABLE_ID",
+      "mycelium_node_ids": ["REPLACE_WITH_STUDIO_MYCELIUM_NODE_ID"],
+      "max_ttl_seconds": 45
+    }
+  ],
+  "qualification": []
+}

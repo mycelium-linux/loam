@@ -258,3 +258,54 @@ Blockers:
   instance can download or launch.
 - No authorized SSH or Tailscale SSH service is reachable on Neo, so endpoint
   verification must be run from Neo by the founder/operator.
+
+
+## 13. Authorized automatic pairing broker (Mycelium + Geode)
+
+The founder requested host-mediated PIN approval without blanket auto-approval.
+The broker is a bounded host shim at `scripts/sunshine-pair-broker.py`; it binds
+only the overlay address and accepts requests only from an explicit ACL.
+
+```text
+Broker: http://100.80.85.86:50991/v1/pair
+Health: http://100.80.85.86:50991/health
+```
+
+The Sunshine web-admin secret is stored in Geode under
+`geode://fungos/sunshine/web-admin`, purpose `sunshine.web.admin`, profile
+`sunshine-web-admin` with environment `SUNSHINE_ADMIN_PASSWORD`. The broker is
+started as:
+
+```sh
+geode exec --profile sunshine-web-admin -- \
+  python3 scripts/sunshine-pair-broker.py
+```
+
+It never receives a device private key and never copies one between devices.
+
+The ACL is `~/.local/state/mycelium/sunshine-managed-spore/pairing-acl.json`.
+Only the explicitly listed Tailscale stable IDs for Neo and Studio are allowed.
+The ACL has no wildcard and no blanket mode. A request must also have:
+
+- a four-digit Sunshine PIN;
+- a client name and optional Moonlight uniqueid/UUID;
+- a 16–128 character one-time nonce;
+- an expiry no more than 60 seconds in the future;
+- a recent pending Sunshine connection from the same overlay source IP.
+
+Every nonce is stored once; a replay returns HTTP 409. Unauthorized overlay
+identities return HTTP 403. Decisions are written to the local SQLite audit
+table without storing the PIN, certificate, or private key.
+
+Client worker on Neo/Studio:
+
+```sh
+python3 scripts/sunshine-pair-request.py \
+  --broker http://100.80.85.86:50991/v1/pair \
+  --pin <PIN> --client-name neo-macos
+```
+
+Qualification on 2026-12-12 used a temporary local qualification identity,
+observed an authorized approval, a duplicate-nonce `409 replay` denial, and a
+`403 identity-not-authorized` denial from `pris`. The qualification identity was
+removed afterwards, leaving only Neo and Studio in the ACL.
