@@ -373,10 +373,9 @@ port=int(read("PORT") or "0")
 bind=read("BIND")
 lan=read("LAN"); overlay=read("OVERLAY")
 endpoints=[]
-if lan: endpoints.append({"class":"lan","host":lan,"port":port,"transport":"tcp"})
-if overlay: endpoints.append({"class":"overlay","host":overlay,"port":port,"transport":"tcp"})
-if bind and bind not in (lan,overlay):
-    endpoints.append({"class":"bound","host":bind,"port":port,"transport":"tcp"})
+if bind:
+    cls = "overlay" if bind==overlay else "lan" if bind==lan else "bound"
+    endpoints.append({"class":cls,"host":bind,"port":port,"transport":"tcp"})
 codec=read("CODEC") or None
 contract={
   "schema":"fungos.sunshine.session.v1",
@@ -611,11 +610,9 @@ client_count() {
 }
 
 publish_lease() {
-  local node_id lan_addr overlay_addr
+  local node_id
   node_id=$(find_node_id || true)
   [ -n "$node_id" ] || return 1
-  lan_addr=$(lan_ipv4 || true)
-  overlay_addr=$(overlay_ipv4 || true)
   local lease_bin=${MYCELIUM_LEASE_BIN:-mycelium-lease}
   have "$lease_bin" || return 1
   local lease_port; lease_port=$(base_port)
@@ -627,8 +624,7 @@ publish_lease() {
     --attribute "node_name=$(hostname),instance=$INSTANCE,session_contract=fungos.sunshine.session.v1"
     --capability gamestream --capability pairing --capability contract
     --ttl 240 --every 120)
-  [ -n "$lan_addr" ] && lease_args+=(--endpoint "tcp://$lan_addr:$lease_port")
-  [ -n "$overlay_addr" ] && lease_args+=(--endpoint "tcp://$overlay_addr:$lease_port")
+  # Only the address this instance actually binds is a reachable endpoint.
   : > "$STATE_DIR/lease.log"
   setsid "$lease_bin" "${lease_args[@]}" >> "$STATE_DIR/lease.log" 2>&1 &
   printf '%s\n' "$!" > "$LEASE_PID_FILE"
