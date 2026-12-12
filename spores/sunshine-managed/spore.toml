@@ -9,7 +9,7 @@ id = "dev.fungos.sunshine.managed"
 name = "sunshine-managed"
 version = "0.1.0"
 license = "MIT"
-summary = "Managed Sunshine host with direct LAN/overlay binding, scoped pairing, an explicit Canvas session contract, and reviewed RetroArch/Minecraft launch resources"
+summary = "Managed Sunshine host with direct LAN/overlay binding, scoped pairing, an explicit Canvas session contract, and reviewed RetroArch/Minecraft/Cemu/Xenia launch resources"
 description = "A managed host Spore for the official Sunshine package. APT owns the system package; the native adapter owns one isolated per-instance lifecycle, never restarts the existing desktop or inference processes, binds only a selected LAN or overlay address, disables UPnP and WAN web origins, approves one pending Moonlight client per short-lived PIN, publishes a Mycelium service lease, and writes a versioned session contract for Canvas. Qualification reports the encoder actually negotiated by NVENC instead of assuming NVENC from the package name."
 homepage = "https://github.com/LizardByte/Sunshine"
 
@@ -36,6 +36,9 @@ usage = [
   "sunshine-managed-adapter.sh contract --json",
   "sunshine-managed-adapter.sh qualify --json",
   "sunshine-managed-adapter.sh stop",
+  "canvas-cemu [-g /path/to/game-or-homebrew]",
+  "canvas-xenia [path-to-user-owned-xex]",
+  "canvas-input-test",
 ]
 man = "docs/man.md"
 
@@ -86,6 +89,31 @@ media_type = "text/x-python"
 [assets.pair-acl]
 path = "resources/pairing-acl.example.json"
 media_type = "application/json"
+
+[assets.cemu-launch]
+path = "scripts/canvas-cemu-launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.xenia-launch]
+path = "scripts/canvas-xenia-launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.input-test]
+path = "resources/input-test.c"
+media_type = "text/x-c"
+
+[assets.emulators]
+path = "docs/EMULATORS.md"
+media_type = "text/markdown"
+
+[assets.virtual-pad]
+path = "resources/virtual-pad.c"
+media_type = "text/x-c"
+
+[assets.xorg-nvidia-headless]
+path = "resources/xorg-nvidia-headless.conf"
+media_type = "text/plain"
+
 
 [denied]
 host = ["process", "secrets", "environment", "raw-filesystem"]

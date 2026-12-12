@@ -1,0 +1,488 @@
+i> 00000024 Build: canary_experimental@47c5fe5dc on Dec  6 2026
+i> 00000024 Storage root: Z:\home\ajmwagar\Downloads\emu-test\xenia-windows
+i> 00000024 ----------- CONFIG DUMP -----------
+
+[APU]
+apu = "any"                                       	
+enable_xmp = true                                 	
+ffmpeg_verbose = false                            	
+mute = false                                      	
+use_dedicated_xma_thread = true                   	
+xma_decoder = "new"                               	
+
+[CPU]
+break_condition_gpr = -1                          	
+break_condition_op = "eq"                         	
+break_condition_truncate = true                   	
+break_condition_value = 0                         	
+break_on_debugbreak = true                        	
+break_on_instruction = 0                          	
+break_on_start = false                            	
+break_on_unimplemented_instructions = true        	
+clock_no_scaling = false                          	
+clock_source_raw = false                          	
+cpu = "any"                                       	
+debug_symbol_loader = false                       	
+debugprint_trap_log = false                       	
+disable_context_promotion = false                 	
+disable_instruction_infocache = false             	
+disable_prefetch_and_cachecontrol = true          	
+disassemble_functions = false                     	
+dump_translated_hir_functions = false             	
+elide_e0_check = false                            	
+emit_inline_mmio_checks = false                   	
+emit_mmio_aware_stores_for_recorded_exception_addresses = true	
+emit_source_annotations = false                   	
+enable_early_precompilation = false               	
+full_optimization_even_with_debug = false         	
+ignore_trap_instructions = true                   	
+ignore_undefined_externs = true                   	
+inline_loadclock = false                          	
+inline_mmio_access = true                         	
+load_module_map = ""                              	
+no_reserved_ops = false                           	
+no_round_to_single = false                        	
+permit_float_constant_evaluation = false          	
+pvr = 7407360                                     	
+record_mmio_access_exceptions = true              	
+store_all_context_values = false                  	
+trace_function_coverage = false                   	
+trace_function_data = false                       	
+trace_function_data_path = ""                     	
+trace_function_references = false                 	
+trace_functions = false                           	
+use_fast_dot_product = true                       	
+validate_hir = false                              	
+writable_code_segments = false                    	
+
+[Config]
+defaults_date = 2026111212                        	
+
+[Content]
+license_mask = 0                                  	
+
+[D3D12]
+d3d12_adapter = -1                                	
+d3d12_allow_variable_refresh_rate_and_tearing = true	
+d3d12_bindless = true                             	
+d3d12_break_on_error = false                      	
+d3d12_break_on_warning = false                    	
+d3d12_debug = false                               	
+d3d12_dxbc_disasm = false                         	
+d3d12_dxbc_disasm_dxilconv = false                	
+d3d12_pipeline_creation_threads = -1              	
+d3d12_queue_priority = 1                          	
+d3d12_submit_on_primary_buffer_end = true         	
+d3d12_tessellation_wireframe = false              	
+
+[Display]
+fps_overlay = false                               	
+fullscreen = false                                	
+host_present_from_non_ui_thread = true            	
+postprocess_antialiasing = ""                     	
+postprocess_dither = true                         	
+postprocess_ffx_cas_additional_sharpness = 0      	
+postprocess_ffx_fsr_max_upsampling_passes = 4     	
+postprocess_ffx_fsr_sharpness_reduction = 0.20000000298023224	
+postprocess_scaling_and_sharpening = ""           	
+present_letterbox = true                          	
+present_render_pass_clear = true                  	
+present_safe_area_x = 100                         	
+present_safe_area_y = 100                         	
+
+[GPU]
+anisotropic_override = -1                         	
+async_shader_compilation = true                   	
+clear_memory_page_state = false                   	
+depth_bias_shader_offset = false                  	
+depth_float24_convert_in_pixel_shader = false     	
+depth_float24_round = false                       	
+draw_resolution_scale_threshold = 0               	
+draw_resolution_scale_x = 1                       	
+draw_resolution_scale_y = 1                       	
+draw_resolution_scaled_texture_offsets = true     	
+edram_tile_count = "standard"                     	
+force_depth_clamp = false                         	
+framerate_limit = 0                               	
+gpu = "vulkan"                                       	
+gpu_3d_to_2d_texture = true                       	
+gpu_allow_invalid_fetch_constants = true          	
+gpu_allow_invalid_upload_range = false            	
+mulsc_round_toward_zero = false                   	
+native_stencil_value_output = true                	
+occlusion_query = "fast"                          	
+occlusion_query_fake_lower_threshold = 80         	
+occlusion_query_fake_upper_threshold = 100        	
+occlusion_query_full_counters = false             	
+occlusion_query_viz = false                       	
+readback_memexport = false                        	
+readback_resolve = "none"                         	
+readback_resolve_half_pixel_offset = false        	
+readback_resolve_watch_fallback = 64              	
+render_target_path_d3d12 = ""                     	
+render_target_path_vulkan = ""                    	
+resolve_resolution_scale_fill_half_pixel_offset = true	
+spirv_disable_rounding_mode_rte = false           	
+texture_point_snap = false                        	
+use_fuzzy_alpha_epsilon = false                   	
+vsync = true                                      	
+window_offset_in_edram = true                     	
+xenos_sample_positions = false                    	
+
+[GPU.Debug]
+aliased_depth_read_only = true                    	
+debug_msaa_2x_as_4x = false                       	
+depth_transfer_not_equal_test = true              	
+dump_shaders = ""                                 	
+dxbc_source_map = false                           	
+dxbc_switch = true                                	
+execute_unclipped_draw_vs_on_cpu = true           	
+execute_unclipped_draw_vs_on_cpu_for_psi_render_backend = true	
+execute_unclipped_draw_vs_on_cpu_with_scissor = false	
+force_convert_line_loops_to_strips = false        	
+force_convert_quad_lists_to_triangle_lists = false	
+force_convert_triangle_fans_to_lists = false      	
+gamma_render_target_as_unorm16 = true             	
+half_pixel_offset = true                          	
+ignore_32bit_vertex_index_support = false         	
+mrt_edram_used_range_clamp_to_min = true          	
+native_stencil_value_output_d3d12_intel = false   	
+no_discard_stencil_in_transfer_pipelines = false  	
+non_seamless_cube_map = true                      	
+primitive_processor_cache_min_indices = 4096      	
+snorm16_render_target_full_range = true           	
+store_shaders = true                              	
+target_trace_file = ""                            	
+texture_cache_memory_limit_hard = 768             	
+texture_cache_memory_limit_render_to_texture = 24 	
+texture_cache_memory_limit_soft = 384             	
+texture_cache_memory_limit_soft_lifetime = 30     	
+tiled_shared_memory = true                        	
+trace_dump_path = ""                              	
+trace_gpu_frames = ""                             	
+trace_gpu_prefix = "scratch/gpu/"                 	
+trace_gpu_stream = false                          	
+
+[General]
+allow_game_relative_writes = false                	
+allow_plugins = false                             	
+apply_patches = true                              	
+controller_hotkeys = false                        	
+debug = false                                     	
+disable_doubleclick_fullscreen = false            	
+discord = true                                    	
+launch_module = ""                                	
+notification_sound_path = ""                      	
+priority_class = 0                                	
+recent_titles_entry_amount = 10                   	
+time_scalar = 1                                   	
+
+[HID]
+controller_subtypes = ""                          	
+guide_button = true                               	
+guitar_whammy_on_stick = ""                       	
+hid = "any"                                       	
+keyboard_mode = 0                                 	
+keyboard_user_index = 0                           	
+left_stick_deadzone_percentage = 0                	
+right_stick_deadzone_percentage = 0               	
+vibration = true                                  	
+
+[HID.Key]
+keybind_a = "0xBA"                                	
+keybind_b = "0xDE"                                	
+keybind_back = "Z"                                	
+keybind_dpad_down = "^S"                          	
+keybind_dpad_left = "^A"                          	
+keybind_dpad_right = "^D"                         	
+keybind_dpad_up = "^W"                            	
+keybind_guide = "0x08"                            	
+keybind_left_shoulder = "1"                       	
+keybind_left_thumb = "F"                          	
+keybind_left_thumb_down = "_S"                    	
+keybind_left_thumb_left = "_A"                    	
+keybind_left_thumb_right = "_D"                   	
+keybind_left_thumb_up = "_W"                      	
+keybind_left_trigger = "Q I"                      	
+keybind_right_shoulder = "3"                      	
+keybind_right_thumb = "K"                         	
+keybind_right_thumb_down = "0x28"                 	
+keybind_right_thumb_left = "0x25"                 	
+keybind_right_thumb_right = "0x27"                	
+keybind_right_thumb_up = "0x26"                   	
+keybind_right_trigger = "E O"                     	
+keybind_start = "X"                               	
+keybind_x = "L"                                   	
+keybind_y = "P"                                   	
+
+[Kernel]
+allow_avatar_initialization = false               	
+allow_incompatible_title_update = false           	
+allow_mic_initialization = false                  	
+apply_title_update = true                         	
+cl = ""                                           	
+console_type = -1                                 	
+default_achievements_backend = "GPD"              	
+ignore_thread_affinities = true                   	
+ignore_thread_priorities = false                  	
+kernel_build_version = 1888                       	
+kernel_cert_monitor = false                       	
+kernel_debug_monitor = false                      	
+kernel_display_gamma_power = 2.22222233           	
+kernel_display_gamma_type = 2                     	
+kernel_pix = false                                	
+staging_mode = false                              	
+
+[Logging]
+disassemble_pm4 = false                           	
+enable_console = false                            	
+flush_log = true                                  	
+log_file = ""                                     	
+log_guest_driven_gpu_register_written_values = false	
+log_high_frequency_kernel_calls = false           	
+log_level = 2                                     	
+log_mask = 0                                      	
+log_ringbuffer_kickoff_initiator_bts = false      	
+log_string_format_kernel_calls = false            	
+log_to_debugprint = false                         	
+log_to_stdout = true                              	
+
+[Memory]
+ignore_offset_for_ranged_allocations = false      	
+protect_on_release = false                        	
+protect_zero = true                               	
+scribble_heap = false                             	
+scribble_heap_value = 0                           	
+writable_executable_memory = true                 	
+
+[Profiles]
+logged_profile_slot_0_xuid = ""                   	
+logged_profile_slot_1_xuid = ""                   	
+logged_profile_slot_2_xuid = ""                   	
+logged_profile_slot_3_xuid = ""                   	
+
+[SDL]
+mappings_file = "gamecontrollerdb.txt"            	
+
+[Storage]
+cache_root = ""                                   	
+content_root = ""                                 	
+force_mount_devkit = false                        	
+mount_cache = true                                	
+mount_memory_unit = false                         	
+mount_scratch = false                             	
+storage_root = ""                                 	
+
+[UI]
+custom_font_path = ""                             	
+font_size = 14                                    	
+headless = false                                  	
+imgui_debug = false                               	
+profiler_dpi_scaling = false                      	
+show_achievement_notification = false             	
+show_profiler = false                             	
+storage_selection_dialog = false                  	
+window_size_x = 1280                              	
+window_size_y = 720                               	
+
+[Video]
+avpack = 8                                        	
+custom_internal_display_resolution_x = 0          	
+custom_internal_display_resolution_y = 0          	
+enable_3d_mode = false                            	
+interlaced = false                                	
+
+[Vulkan]
+vulkan_allow_present_mode_fifo_relaxed = true     	
+vulkan_allow_present_mode_immediate = true        	
+vulkan_allow_present_mode_mailbox = true          	
+vulkan_depth_bias_force_unorm = true              	
+vulkan_device = -1                                	
+vulkan_log_debug_messages = false                  	
+vulkan_pipeline_creation_threads = -1             	
+vulkan_semaphore_reuse_workaround = false         	
+vulkan_sparse_shared_memory = true                	
+vulkan_validation = false                         	
+
+[Win32]
+win32_high_resolution_timer = true                	
+win32_mmcss = true                                	
+
+[x64]
+align_all_basic_blocks = 0                        	
+delay_via_maybeyield = false                      	
+enable_host_guest_stack_synchronization = true    	
+enable_incorrect_roundingmode_behavior = false    	
+enable_rmw_context_merging = false                	
+instrument_call_times = false                     	
+max_stackpoints = 65536                           	
+x64_extension_mask = -1                           	
+xop_arithmetic_right_shifts = false               	
+xop_compares = true                               	
+xop_left_shifts = false                           	
+xop_right_shifts = false                          	
+xop_rotates = false                               	
+----------- END OF CONFIG DUMP ----
+i> 00000024 Loaded config: Z:\home\ajmwagar\Downloads\emu-test\xenia-windows\xenia-canary.config.toml
+i> 00000024 Content root: Z:\home\ajmwagar\Downloads\emu-test\xenia-windows\content
+i> 00000024 Host cache root: Z:\home\ajmwagar\Downloads\emu-test\xenia-windows\cache_host
+i> 00000024 Timer resolution throttling opt-out not needed before Windows 11
+i> 00000024 Host timer resolution set to 10000 x 100 ns
+w> 00000024 Unable to load Japanese font; JP characters will be boxes
+i> 00000154 Setup: Initializing Memory...
+i> 00000154 Setup: Initializing Exports...
+i> 00000154 Setup: Initializing Processor...
+i> 00000154 Setup: Initializing Audio...
+i> 00000154 Setup: Initializing Graphics...
+i> 00000154 Setup: Initializing HID...
+i> 00000154 keyboard: "0x08" binds key 0x8 to controller input GUIDE.
+i> 00000154 keyboard: "^A" binds key 0x41 to controller input DPAD_LEFT.
+i> 00000154 keyboard: "^D" binds key 0x44 to controller input DPAD_RIGHT.
+i> 00000154 keyboard: "^S" binds key 0x53 to controller input DPAD_DOWN.
+i> 00000154 keyboard: "^W" binds key 0x57 to controller input DPAD_UP.
+i> 00000154 keyboard: "_A" binds key 0x41 to controller input LEFT_THUMB_LEFT.
+i> 00000154 keyboard: "_D" binds key 0x44 to controller input LEFT_THUMB_RIGHT.
+i> 00000154 keyboard: "_S" binds key 0x53 to controller input LEFT_THUMB_DOWN.
+i> 00000154 keyboard: "_W" binds key 0x57 to controller input LEFT_THUMB_UP.
+i> 00000154 keyboard: "F" binds key 0x46 to controller input LEFT_THUMB_PRESSED.
+i> 00000154 keyboard: "0x26" binds key 0x26 to controller input RIGHT_THUMB_UP.
+i> 00000154 keyboard: "0x28" binds key 0x28 to controller input RIGHT_THUMB_DOWN.
+i> 00000154 keyboard: "0x27" binds key 0x27 to controller input RIGHT_THUMB_RIGHT.
+i> 00000154 keyboard: "0x25" binds key 0x25 to controller input RIGHT_THUMB_LEFT.
+i> 00000154 keyboard: "K" binds key 0x4B to controller input RIGHT_THUMB_PRESSED.
+i> 00000154 keyboard: "L" binds key 0x4C to controller input X.
+i> 00000154 keyboard: "0xDE" binds key 0xDE to controller input B.
+i> 00000154 keyboard: "0xBA" binds key 0xBA to controller input A.
+i> 00000154 keyboard: "P" binds key 0x50 to controller input Y.
+i> 00000154 keyboard: "Q" binds key 0x51 to controller input LEFT_TRIGGER.
+i> 00000154 keyboard: "I" binds key 0x49 to controller input LEFT_TRIGGER.
+i> 00000154 keyboard: "E" binds key 0x45 to controller input RIGHT_TRIGGER.
+i> 00000154 keyboard: "O" binds key 0x4F to controller input RIGHT_TRIGGER.
+i> 00000154 keyboard: "Z" binds key 0x5A to controller input BACK.
+i> 00000154 keyboard: "X" binds key 0x58 to controller input START.
+i> 00000154 keyboard: "1" binds key 0x31 to controller input LEFT_SHOULDER.
+i> 00000154 keyboard: "3" binds key 0x33 to controller input RIGHT_SHOULDER.
+i> 00000024 SDL Version 3.4.20 initialized.
+i> 00000024 SDL: App name: Xenia
+i> 00000024 SDL: App version: <unspecified>
+i> 00000024 SDL: App ID: <unspecified>
+i> 00000024 SDL: SDL revision: SDL-3.4.20-f00dc91
+w> 00000024 SDL GameControllerDB: file 'gamecontrollerdb.txt' does not exist.
+i> 00000154 Setup: Initializing VFS...
+i> 00000154 PatchDB: Loaded patches for 0 titles
+i> 00000154 Setup: Initializing Kernel...
+i> 00000154 ProfileManager: Found 0 Profiles
+w> 00000154 BaseHeap::AllocFixed attempting commit on unreserved page
+w> 00000154 BaseHeap::AllocFixed attempting commit on unreserved page
+w> 00000154 BaseHeap::AllocFixed attempting commit on unreserved page
+w> 00000154 BaseHeap::AllocFixed attempting commit on unreserved page
+i> 00000154 Setup: Starting graphics_system...
+i> 00000154 Vulkan instance API version 1.4.0. Enabled layers and extensions:
+i> 00000154 * VK_KHR_surface
+i> 00000154 * VK_KHR_win32_surface
+i> 00000154 * VK_EXT_debug_utils
+i> 00000154 * VK_KHR_portability_enumeration
+w> 00000154 Available Vulkan physical devices (use the 'vulkan_device' configuration variable to force a specific device):
+w> 00000154 * 0: NVIDIA GeForce RTX 3060
+i> 00000154 Vulkan device 'NVIDIA GeForce RTX 3060': API 1.4.329 (1.3 used), vendor 0x10DE, device 0x2487, driver version 0x94D8C080
+i> 00000154 Enabled Vulkan device extensions:
+i> 00000154 * VK_KHR_swapchain
+i> 00000154 * VK_EXT_conditional_rendering
+i> 00000154 * VK_EXT_custom_border_color
+i> 00000154 * VK_EXT_depth_bias_control
+i> 00000154 * VK_EXT_fragment_shader_interlock
+i> 00000154 * VK_EXT_memory_budget
+i> 00000154 * VK_EXT_non_seamless_cube_map
+i> 00000154 * VK_EXT_sample_locations
+i> 00000154 Vulkan device properties and enabled features:
+i> 00000154 * driverID: NvidiaProprietary
+i> 00000154 * driverName: NVIDIA
+i> 00000154 * driverInfo: 595.99.02
+i> 00000154 * conformanceVersion: 1.4.3.3
+i> 00000154 * maxImageDimension2D: 32768
+i> 00000154 * maxImageDimension3D: 16384
+i> 00000154 * maxImageDimensionCube: 32768
+i> 00000154 * maxImageArrayLayers: 2048
+i> 00000154 * maxStorageBufferRange: 4294967295
+i> 00000154 * maxSamplerAllocationCount: 4000
+i> 00000154 * maxPerStageDescriptorSamplers: 1048576
+i> 00000154 * maxPerStageDescriptorStorageBuffers: 1048576
+i> 00000154 * maxPerStageDescriptorSampledImages: 1048576
+i> 00000154 * maxPerStageResources: 4294967295
+i> 00000154 * maxVertexOutputComponents: 128
+i> 00000154 * maxTessellationEvaluationOutputComponents: 128
+i> 00000154 * maxGeometryInputComponents: 128
+i> 00000154 * maxGeometryOutputComponents: 128
+i> 00000154 * maxFragmentInputComponents: 128
+i> 00000154 * maxFragmentCombinedOutputResources: 4294967295
+i> 00000154 * maxSamplerAnisotropy: 16
+i> 00000154 * maxViewportDimensions[0]: 32768
+i> 00000154 * maxViewportDimensions[1]: 32768
+i> 00000154 * minUniformBufferOffsetAlignment: 64
+i> 00000154 * minStorageBufferOffsetAlignment: 16
+i> 00000154 * maxFramebufferWidth: 32768
+i> 00000154 * maxFramebufferHeight: 32768
+i> 00000154 * framebufferColorSampleCounts: { 1 | 2 | 4 | 8 }
+i> 00000154 * framebufferDepthSampleCounts: { 1 | 2 | 4 | 8 }
+i> 00000154 * framebufferStencilSampleCounts: { 1 | 2 | 4 | 8 | 16 }
+i> 00000154 * framebufferNoAttachmentsSampleCounts: { 1 | 2 | 4 | 8 | 16 }
+i> 00000154 * sampledImageColorSampleCounts: { 1 | 2 | 4 | 8 }
+i> 00000154 * sampledImageIntegerSampleCounts: { 1 | 2 | 4 | 8 }
+i> 00000154 * sampledImageDepthSampleCounts: { 1 | 2 | 4 | 8 }
+i> 00000154 * sampledImageStencilSampleCounts: { 1 | 2 | 4 | 8 | 16 }
+i> 00000154 * standardSampleLocations: 1
+i> 00000154 * optimalBufferCopyOffsetAlignment: 1
+i> 00000154 * optimalBufferCopyRowPitchAlignment: 1
+i> 00000154 * nonCoherentAtomSize: 64
+i> 00000154 * robustBufferAccess
+i> 00000154 * fullDrawIndexUint32
+i> 00000154 * independentBlend
+i> 00000154 * geometryShader
+i> 00000154 * tessellationShader
+i> 00000154 * sampleRateShading
+i> 00000154 * depthClamp
+i> 00000154 * fillModeNonSolid
+i> 00000154 * samplerAnisotropy
+i> 00000154 * occlusionQueryPrecise
+i> 00000154 * vertexPipelineStoresAndAtomics
+i> 00000154 * fragmentStoresAndAtomics
+i> 00000154 * shaderClipDistance
+i> 00000154 * shaderCullDistance
+i> 00000154 * sparseBinding
+i> 00000154 * sparseResidencyBuffer
+i> 00000154 * samplerMirrorClampToEdge
+i> 00000154 * uniformBufferStandardLayout
+i> 00000154 * scalarBlockLayout
+i> 00000154 * hostQueryReset
+i> 00000154 * shaderDemoteToHelperInvocation
+i> 00000154 * constantAlphaColorBlendFactors
+i> 00000154 * imageViewFormatReinterpretation
+i> 00000154 * imageViewFormatSwizzle
+i> 00000154 * pointPolygons
+i> 00000154 * separateStencilMaskRef
+i> 00000154 * shaderSampleRateInterpolationFunctions
+i> 00000154 * triangleFans
+i> 00000154 * shaderSignedZeroInfNanPreserveFloat32: 1
+i> 00000154 * shaderDenormFlushToZeroFloat32: 0
+i> 00000154 * shaderRoundingModeRTEFloat32: 1
+i> 00000154 * fragmentShaderSampleInterlock
+i> 00000154 * fragmentShaderPixelInterlock
+i> 00000154 * sampleLocationSampleCounts: 31
+i> 00000154 * variableSampleLocations: 1
+i> 00000154 * nonSeamlessCubeMap
+i> 00000154 * customBorderColors
+i> 00000154 * customBorderColorWithoutFormat
+i> 00000154 * conditionalRendering
+i> 00000154 * depthBiasControl
+i> 00000154 * leastRepresentableValueForceUnormRepresentation
+i> 00000154 * depthBiasExact
+i> 00000154 XThread0100000C (1) Stack: 70010000-70030000
+i> 00000154 XThread01000010 (2) Stack: 70050000-70070000
+i> 00000154 Setup: Starting audio_system...
+K> 01000010 XThread::Execute thid 2 (handle=01000010, 'GPU Frame limiter (01000010)', native=00000178, <host>)
+K> 0100000C XThread::Execute thid 1 (handle=0100000C, 'GPU Commands (0100000C)', native=00000174, <host>)
+i> 00000154 XThread01000014 (3) Stack: 70090000-700B0000
+i> 00000154 XThread01000018 (4) Stack: 700D0000-700F0000
+K> 01000014 XThread::Execute thid 3 (handle=01000014, 'XMA Decoder (01000014)', native=0000017C, <host>)
+K> 01000018 XThread::Execute thid 4 (handle=01000018, 'Audio Worker (01000018)', native=00000180, <host>)
+!> 00000024 VulkanPresenter: Failed to create a swapchain

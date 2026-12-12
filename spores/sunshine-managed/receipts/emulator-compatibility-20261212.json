@@ -1,0 +1,95 @@
+{
+  "schema": "fungos.canvas.emulator-compatibility.v1",
+  "host": "agora-one",
+  "captured_at": "2026-12-12T05:30:00Z",
+  "cpu": {
+    "model": "AMD Ryzen 5 3600 6-Core Processor",
+    "threads": 12,
+    "required_extensions": [
+      "SSE4.1",
+      "AVX",
+      "AVX2",
+      "BMI2"
+    ]
+  },
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 3060",
+    "vram_mib": 12288,
+    "driver": "595.99.02",
+    "vulkan_api": "1.4.329",
+    "icd": "/usr/share/vulkan/icd.d/nvidia_icd.json"
+  },
+  "software_vulkan": {
+    "name": "Mesa lavapipe",
+    "version": "26.2.4",
+    "vulkan_api": "1.4.354",
+    "icd": "/usr/share/vulkan/icd.d/lvp_icd.json"
+  },
+  "displays": {
+    "default_sunshine": "Xvfb/Xwayland",
+    "hardware_backed_x11_isolated": ":94 NVIDIA Xorg",
+    "normal_sunshine_displays": [
+      ":95",
+      ":98",
+      ":99"
+    ]
+  },
+  "cemu": {
+    "version": "2.6",
+    "backend": "vulkan",
+    "selected_device": "NVIDIA GeForce RTX 3060",
+    "driver": "595.99.02",
+    "result": "rendered open-source Space Game homebrew on hardware Vulkan with isolated test shader cache",
+    "test_cache": "~/.local/share/mycelium/emulators/cemu-hw-cache-test",
+    "user_cache_touched": false,
+    "audio": {
+      "backend": "Cubeb",
+      "sink": "auto_null (PipeWire/Pulse)",
+      "duration_s": 11.95,
+      "mean_db": -17.4,
+      "max_db": -6.0,
+      "non_silent": true
+    },
+    "gpu_samples": "0% utilization at static title; 398 MiB VRAM",
+    "saves": "~/.local/share/Cemu/mlc01"
+  },
+  "xenia": {
+    "native_linux": {
+      "version": "canary_experimental@47c5fe5dc",
+      "backend": "vulkan",
+      "device": "NVIDIA GeForce RTX 3060",
+      "swapchain": "1280x720 format 44 present mode 0",
+      "window": "Vulkan - FBO - SDL",
+      "sync_error": false
+    },
+    "wine_windows": {
+      "version": "canary_experimental@47c5fe5dc",
+      "wine": "wine-10.0",
+      "backend": "vulkan",
+      "device": "NVIDIA GeForce RTX 3060",
+      "swapchain": "1278x678 format 44 present mode 0",
+      "window": "Vulkan - FBO - XAudio2",
+      "sync_error": "one benign RtlReleaseSRWLockExclusive diagnostic; process continues and renders"
+    }
+  },
+  "input": {
+    "sdl_test": "canvas-input-test",
+    "virtual_pad": "canvas-virtual-pad",
+    "observed": "Xbox 360 Controller, pad 0 button 0 down, left stick axes and triggers visible"
+  },
+  "content_policy": {
+    "downloaded_roms": false,
+    "downloaded_keys": false,
+    "used": [
+      "Freedoom",
+      "2048",
+      "Cemu benchmark homebrew",
+      "Space Game homebrew (MIT)"
+    ]
+  },
+  "active_sessions": {
+    "sunshine_founder": "not restarted or signalled",
+    "neo": "not touched",
+    "gpu_passthrough": "unchanged"
+  }
+}

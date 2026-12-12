@@ -1,0 +1,16 @@
+Xenia Windows build under Wine: sync trace excerpt
+Command: WINEDEBUG=+sync wine xenia_canary.exe
+Result: VulkanPresenter created 1278x678 swapchain; UI rendered.
+Wine sync diagnostic:
+0120:trace:sync:RtlWakeAddressAll 00007FFFFF4CBFA0
+0120:trace:sync:RtlWakeAddressAll 00007FFFFF4CC030
+0120:trace:sync:RtlWakeAddressAll 00007FFFFF4CBFA0
+0120:trace:sync:RtlWakeAddressAll 00007FFFFF4CC030
+0124:err:sync:RtlReleaseSRWLockExclusive Lock 00007FFFFE41CB28 is not owned exclusive!
+0124:trace:sync:RtlWakeAddressAll 00007FFFFE41CB28
+0124:trace:sync:RtlWaitOnAddress addr 00007FFFFE41CB70 cmp 00007FFFFFD9FD9C size 0x4 timeout ffffffffffb3b4c0
+0124:trace:sync:NtWaitForAlertByThreadId (nil) ffffffffffb3b4c0
+0024:fixme:system:EnableNonClientDpiScaling (0000000000020078): stub
+
+Analysis: the error occurs once at startup on Wine thread 0x124 after a wake-all sequence.
+The process continues, creates the Vulkan swapchain, and renders the UI; native Linux build has no such error.

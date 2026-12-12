@@ -48,6 +48,34 @@
         "/usr/bin/prismlauncher -d /home/ajmwagar/.local/share/PrismLauncher -l 26.4"
       ],
       "image-path": "desktop.png"
+    },
+    {
+      "name": "Cemu 2.6 (native Linux, Vulkan)",
+      "detached": [
+        "/home/ajmwagar/.local/bin/canvas-cemu"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Cemu Space Game (open-source homebrew)",
+      "detached": [
+        "/home/ajmwagar/.local/bin/canvas-cemu -g /home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Xenia Canary (native Vulkan)",
+      "detached": [
+        "/home/ajmwagar/.local/bin/canvas-xenia"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Controller & Keyboard Test (SDL2)",
+      "detached": [
+        "/home/ajmwagar/.local/bin/canvas-input-test"
+      ],
+      "image-path": "desktop.png"
     }
   ]
 }
