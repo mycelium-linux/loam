@@ -309,3 +309,20 @@ Qualification on 2026-12-12 used a temporary local qualification identity,
 observed an authorized approval, a duplicate-nonce `409 replay` denial, and a
 `403 identity-not-authorized` denial from `pris`. The qualification identity was
 removed afterwards, leaving only Neo and Studio in the ACL.
+
+
+### Browser approval surface
+
+Authorized Neo/Studio users can open:
+
+```text
+http://100.80.85.86:50991/
+```
+
+This page is bound to the overlay only. It authenticates the source through the
+existing Tailscale/Mycelium device identity and explicit ACL, then shows a
+Moonlight PIN form. It never asks for the Sunshine administrator password and
+does not expose the web UI Basic Auth surface. The form token is one-time,
+expires in 60 seconds, requires a pending Sunshine handshake from the same
+device, and writes an audit row. Unauthorized devices get HTTP 403; a form
+without a pending handshake gets HTTP 409.

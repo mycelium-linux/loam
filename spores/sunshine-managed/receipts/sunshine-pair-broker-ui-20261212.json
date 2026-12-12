@@ -1,0 +1,33 @@
+{
+  "schema": "fungos.sunshine.pairing-ui-qualification.v1",
+  "observed_at": "2026-12-12T09:51:20Z",
+  "url": "http://100.80.85.86:50991/",
+  "instance": "founder",
+  "game_endpoint": "100.80.85.86:47989",
+  "https_control": "100.80.85.86:47984",
+  "authentication": {
+    "method": "existing Tailscale/Mycelium device identity plus explicit ACL",
+    "sunshine_basic_auth_requested": false,
+    "admin_password_exposed": false,
+    "geode_profile": "sunshine-web-admin",
+    "geode_secret_present": true,
+    "public_listener": false
+  },
+  "surface": {
+    "authorized_page": "HTTP 200 HTML with Moonlight PIN form",
+    "pin_field": true,
+    "csrf_token": true,
+    "expiry_seconds": 60,
+    "pending_connection_required_for_approval": true,
+    "form_post_without_pending": {"http_status": 409, "error": "no-pending-client"},
+    "unauthorized_device": {"http_status": 403, "device": "pris"}
+  },
+  "acl_after_test": ["neo", "studio"],
+  "qualification_identity_removed": true,
+  "audit": {
+    "path": "~/.local/state/mycelium/sunshine-managed-spore/pairing-broker.sqlite3",
+    "pin_stored": false,
+    "certificate_stored": false,
+    "private_key_stored": false
+  }
+}

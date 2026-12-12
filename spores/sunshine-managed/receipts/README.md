@@ -53,3 +53,11 @@ Authorized automatic pairing receipt (2026-12-12):
   broker, one authorized approval, authenticated app-list access, a replay
   denial (409), and an unauthorized-identity denial (403). The qualification
   identity was removed and the disposable pairing was revoked.
+
+Authenticated pairing UI receipt (2026-12-12):
+
+- `sunshine-pair-broker-ui-20261212.json` records the private browser surface at
+  `http://100.80.85.86:50991/`. It uses the existing Tailscale/Mycelium device
+  identity and explicit ACL, not Sunshine Basic Auth. Authorized page returned
+  200; unauthorized device returned 403; a form POST without a pending handshake
+  returned 409. The qualification identity was removed, leaving Neo/Studio only.
