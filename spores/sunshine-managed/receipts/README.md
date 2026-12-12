@@ -61,3 +61,10 @@ Authenticated pairing UI receipt (2026-12-12):
   identity and explicit ACL, not Sunshine Basic Auth. Authorized page returned
   200; unauthorized device returned 403; a form POST without a pending handshake
   returned 409. The qualification identity was removed, leaving Neo/Studio only.
+
+Browser media capture audit (2026-12-12):
+
+- `browser-media-capture-audit-20261212.json` audits the existing Surf Servo
+  capture path, its NVENC H.264 Unibus media plane, the Sway/wayvnc remote
+  desktop, and the missing WebTransport/WebCodecs seam. It records the shared
+  adapter recommendation and the founder endpoint/pairing surface.
