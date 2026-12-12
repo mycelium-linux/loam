@@ -5,6 +5,7 @@
 # It never reads, writes or logs Steam passwords, Steam Guard codes or tokens.
 set -Eeuo pipefail
 
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 STATE_ROOT=${STEAM_MANAGED_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/mycelium/steam-managed-spore}
 PID_FILE="$STATE_ROOT/steam.pid"
 RUN_ID_FILE="$STATE_ROOT/run-id"
@@ -32,6 +33,10 @@ Commands:
   restart         stop then start
   proton-status   report Proton runtime directories without installing anything
   login-step      print the official interactive login/Steam Guard step
+  login-vnc       start Steam on the authorized Canvas/Sway VNC display
+  import-plan     read-only Steam-library inventory and bounded import plan
+  import-status   import state, canonical Records count and CAS summary
+  import-resume   run one bounded, idempotent import batch
   install         adopt an existing install, or print the exact APT command
   update          print the exact manager-owned APT upgrade command
   uninstall       print the exact manager-owned APT removal command
@@ -50,6 +55,12 @@ USAGE
 
 [ $# -gt 0 ] || { usage >&2; exit 2; }
 CMD=$1; shift
+case "$CMD" in
+  import-plan|import-status|import-resume)
+    exec python3 "$SCRIPT_DIR/steam_library_import.py" "${CMD#import-}" "$@" ;;
+  login-vnc)
+    exec "$SCRIPT_DIR/steam-login-vnc.sh" "$@" ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in
     --json) JSON=1; shift ;;

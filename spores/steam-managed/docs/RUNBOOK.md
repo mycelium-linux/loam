@@ -19,3 +19,29 @@ Do not put passwords, Steam Guard codes, tokens or session files in receipts,
 Geode, shell history, or logs. Do not adopt or write to the Windows NTFS
 library. Installation of a game or Proton runtime is a separate explicit action;
 this runbook does not purchase or download games.
+
+## Back-import a Windows Steam library (metadata-first)
+
+```sh
+# Source must already be mounted read-only. The script refuses a rw mount.
+steam-lifecycle-adapter.sh import-plan
+steam-lifecycle-adapter.sh import-status
+# Run bounded batches until status=complete; rerunning is idempotent.
+steam-lifecycle-adapter.sh import-resume --batch-size 8
+```
+
+Default book: `fpl/avery/library`. The plan stores only manifest/fixture bytes
+in VFS CAS and records the full installed-byte total as deliberately skipped.
+The Windows volume is never mounted read-write; Linux game/prefix/shader storage
+remains under Linux Steam's own per-user tree.
+
+## Authorized VNC login path
+
+```sh
+steam-lifecycle-adapter.sh login-vnc
+# then follow the printed SSH + TigerVNC X509Plain instructions.
+steam-lifecycle-adapter.sh stop
+```
+
+The VNC password is read by the operator's viewer from the existing 0600 file;
+no credential is copied into this package, Records, receipts or logs.

@@ -13,6 +13,10 @@ steam-lifecycle-adapter.sh stop
 steam-lifecycle-adapter.sh restart
 steam-lifecycle-adapter.sh proton-status [--json]
 steam-lifecycle-adapter.sh login-step
+steam-lifecycle-adapter.sh login-vnc
+steam-lifecycle-adapter.sh import-plan
+steam-lifecycle-adapter.sh import-status
+steam-lifecycle-adapter.sh import-resume
 steam-lifecycle-adapter.sh install
 steam-lifecycle-adapter.sh update
 steam-lifecycle-adapter.sh uninstall
@@ -44,3 +48,30 @@ The Linux client uses its own per-user data and writable library under
 `~/.steam/debian-installation`. Proton runtimes, when installed from Valve's own
 client, live under that Linux tree. No game content is downloaded by this
 package.
+
+## Read-only Windows-library import
+
+`import-plan` inventories the mounted Windows Steam libraries through Steam's
+own `libraryfolders.vdf` and `appmanifest_*.acf` files. It refuses a source that
+is not mounted read-only. It records installed bytes, depot/build metadata,
+provenance, local entitlement truth (`not_local` unless a login/license query
+actually happened) and a bounded Linux-compatibility observation.
+
+`import-resume` copies only tiny manifests and the named fixture files into the
+existing VFS content-addressed cache. It never copies full game payloads. The
+plan records the full installed-byte total and the bytes deliberately skipped.
+State is resumable and idempotent; repeat a failed batch safely with
+`import-status` followed by `import-resume`.
+
+Canonical records are written under book `fpl/avery/library`, with schemas
+`mycelium.library/steam_library@1`, `steam_app@1`, `steam_fixture_file@1` and
+`steam_import@1`. This is the same canonical Records store, not a second
+registry. The source NTFS volumes stay read-only.
+
+## Authorized VNC login
+
+`login-vnc` starts Steam on the existing authorized Canvas/Sway Xwayland
+display (`:0`) and prints the loopback-only TigerVNC/VeNCrypt instructions. It
+never reads or prints the VNC password, Steam password, Steam Guard code or
+Steam session files, and it does not wake the TV. The operator authenticates
+inside Valve's own client.
