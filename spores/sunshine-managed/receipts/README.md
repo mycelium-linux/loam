@@ -92,3 +92,27 @@ Neo interactive release + Studio readiness (2026-12-12):
 - `studio-readiness-background-20261212.json` records Studio's direct same-site
   Tailscale path (1 ms), reachable Sunshine ports, stable server ID, and the
   stale Studio host UUID that must be reset before coordinated pairing.
+
+Emulator hardware-Vulkan re-verification (2026-12-12, gameplay):
+
+- `emulator-hw-vulkan-verify-20261212.json` is the consolidated fresh receipt.
+  It records preserved Sunshine/stream/save/cert state, the isolated `:94`
+  display, Cemu 2.6 RTX 3060 Vulkan title+gameplay, isolated shader-cache
+  regeneration, Cubeb/PipeWire audio, controller-driven menu transition, and
+  native/Wine Xenia swapchain results.
+- `cemu-gameplay-verify-20261212.png`, `cemu-title-verify-20261212.png`, and
+  `cemu-gameplay-log-verify-20261212.txt` prove the legal Space Game homebrew
+  was rendered on the RTX 3060 and advanced from the title to the in-game board.
+- `cemu-cache-inventory-verify-20261212.tsv`, `cemu-gameplay-audio-*.{wav,txt}`
+  and `cemu-gameplay-gpu-samples-verify-20261212.txt` cover cache, audio and GPU
+  sampling. The user cache `~/.cache/Cemu` was not touched.
+- `input-test-pad-verify-20261212.{png,log}` and
+  `virtual-pad-gameplay-verify-20261212.log` cover the SDL controller path.
+- `xenia-native-vulkan-verify-20261212.*`, `xenia-wine-vulkan-verify-20261212.*`
+  and `xenia-wine-sync-excerpt-verify-20261212.log` cover both Xenia backends and
+  the one benign Wine `RtlReleaseSRWLockExclusive` diagnostic (swapchain 5/5).
+- `emulator-preservation-before-20261212.txt` and
+  `emulator-preservation-after-20261212.txt` show the Sunshine PID and stream
+  client count were unchanged across the run; `:94` was stopped afterwards.
+- Xenia gameplay remains untested because no legal homebrew XEX title is
+  installed; commercial ROMs/keys were not used.

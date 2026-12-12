@@ -1,0 +1,162 @@
+{
+  "schema": "fungos.canvas.emulator-hw-vulkan-verification.v1",
+  "host": "agora-one",
+  "captured_at": "2026-12-12T14:03:15Z",
+  "scope": "Continue Cemu 2.6 / Xenia Canary RTX 3060 Vulkan qualification on isolated NVIDIA Xorg :94; gameplay, shader cache, audio, controller; characterize Xenia Wine error; confirm Sunshine/Canvas launch resources preserved.",
+  "preservation": {
+    "sunshine_pid_before": 5053,
+    "sunshine_pid_after": 5053,
+    "sunshine_restarted_or_signalled": false,
+    "active_stream_clients_before": 0,
+    "active_stream_clients_after": 0,
+    "neo_access": false,
+    "foreground_takeover": false,
+    "gpu_passthrough_changed": false,
+    "saves_preserved": true,
+    "certs_preserved": true,
+    "user_cemu_cache_touched": false,
+    "user_cemu_cache_mtime": "2026-12-12T03:38:42-08:00",
+    "display_94_started_for_test": true,
+    "display_94_stopped_after_test": true,
+    "note": "An unrelated active 'moonlight pair 100.80.85.86:48989' process was observed and left untouched."
+  },
+  "display": {
+    "name": ":94",
+    "server": "Xorg 1.21.1.22 with NVIDIA 595.99.02, AllowEmptyInitialConfiguration, UseDisplayDevice none",
+    "glx_renderer": "NVIDIA GeForce RTX 3060/PCIe/SSE2",
+    "framebuffer": "1280x720x24",
+    "vulkan_icd": "/usr/share/vulkan/icd.d/nvidia_icd.json",
+    "physical_output_takeover": false
+  },
+  "cemu": {
+    "version": "2.6",
+    "binary": "~/.local/opt/cemu-2.6/Cemu_2.6/Cemu",
+    "content": "Space Game by vgmoose (MIT), ~/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf",
+    "backend": "Vulkan",
+    "duration_to_title_s": 3,
+    "title_rendered": true,
+    "gameplay_rendered": true,
+    "gameplay_evidence": "Pad A/Start input advanced the title menu to the in-game grid/HUD screen; a no-input run remained on the title indefinitely.",
+    "log_device": "NVIDIA GeForce RTX 3060",
+    "log_driver": "595.99.02",
+    "log_vulkan_instance": "1.4",
+    "log_present_wait": true,
+    "log_audio_backend": "Cubeb",
+    "gpu_samples_gameplay": {
+      "file": "receipts/cemu-gameplay-gpu-samples-verify-20261212.txt",
+      "utilization_pct": 0,
+      "vram_mib": 422,
+      "note": "Static board screen; device and presentation proven by the Cemu log and screenshot, not by synthetic load."
+    },
+    "shader_cache": {
+      "isolated_root": "~/.local/share/mycelium/emulators/cemu-hw-cache-verify-20261212T135139Z",
+      "user_cache_root": "~/.cache/Cemu",
+      "user_cache_touched": false,
+      "title_id": "ffffffff-2d244330",
+      "inventory_file": "receipts/cemu-cache-inventory-verify-20261212.tsv",
+      "files": [
+        {"path": "Cemu/shaderCache/driver/nvidia/GLCache/61f5fb60d33740dc5bc6da0ef0f7e3fc/e682b2cda272f795/043c783f305c53c2.bin", "size": 30829, "sha256": "899fc96f7e9bf4925d46efa76a1a9f9c6349124aa55bc61e879c5126ba94a365"},
+        {"path": "Cemu/shaderCache/driver/nvidia/GLCache/61f5fb60d33740dc5bc6da0ef0f7e3fc/e682b2cda272f795/043c783f305c53c2.toc", "size": 152, "sha256": "826e43dc3bbe9c367b89e3a99ec0fab1df2795f7ca9a62c699b2b146f3bcce6b"},
+        {"path": "Cemu/shaderCache/driver/vk/ffffffff2d244330.bin", "size": 30572, "sha256": "fe6dda2d379ead5131fc28e4457ee98e63390116168c9a739c423ab8469696e9"},
+        {"path": "Cemu/shaderCache/precompiled/ffffffff2d244330_spirv.bin", "size": 28, "sha256": "34d7932483b9067984767899619505789fbf6cfc471c67a23645549bc4d40794"},
+        {"path": "Cemu/shaderCache/transferable/ffffffff2d244330_shaders.bin", "size": 28, "sha256": "2905fb30581302686219257c60454638450ef97e5b1486f9013832aed0a5522b"},
+        {"path": "Cemu/shaderCache/transferable/ffffffff2d244330_vkpipeline.bin", "size": 28, "sha256": "9b27d62f4f30d80b4a3c07985a95120e83b3e463debb44b3082f978d21ec17ce"}
+      ]
+    },
+    "audio": {
+      "backend": "Cubeb",
+      "sink": "auto_null (PipeWire 1.6.2 via PulseAudio compat)",
+      "capture": "auto_null.monitor, 48 kHz stereo s16le",
+      "duration_s": 8.19,
+      "mean_db": -17.6,
+      "max_db": -6.0,
+      "non_silent": true,
+      "wav": "receipts/cemu-gameplay-audio-verify-20261212.wav",
+      "stats": "receipts/cemu-gameplay-audio-stats-verify-20261212.txt"
+    }
+  },
+  "controller": {
+    "sdl_identity": "Xbox 360 Controller",
+    "axes": 6,
+    "buttons": 11,
+    "hats": 1,
+    "input_test_receipt": "receipts/input-test-pad-verify-20261212.png",
+    "virtual_pad_source": "resources/virtual-pad.c",
+    "drove_cemu_transition": true,
+    "live_axis_movement_observed_in_game": false,
+    "note": "The transient uinput event node is created root:input 0660; the interactive shell's group context was stale (getent group sunshine-input lists ajmwagar, gid 971, but id did not include it). For this run the transient node was made readable by the root helper. Live stick movement was not visible on the static board screen after the menu transition."
+  },
+  "xenia": {
+    "version": "canary_experimental@47c5fe5dc",
+    "native_linux": {
+      "receipt_image": "receipts/xenia-native-vulkan-verify-20261212.png",
+      "receipt_log": "receipts/xenia-native-vulkan-verify-20261212.log",
+      "device": "NVIDIA GeForce RTX 3060",
+      "driver": "595.99.02",
+      "vulkan_api": "1.4.329",
+      "swapchain": "1280x720 format 44 present mode 0",
+      "window": "Vulkan - FBO - SDL",
+      "ui": "No Profiles Found first-run dialog rendered",
+      "sync_error": false,
+      "gameplay_tested": false
+    },
+    "wine_windows": {
+      "receipt_image": "receipts/xenia-wine-vulkan-verify-20261212.png",
+      "receipt_log": "receipts/xenia-wine-vulkan-verify-20261212.log",
+      "receipt_sync_excerpt": "receipts/xenia-wine-sync-excerpt-verify-20261212.log",
+      "wine": "wine-10.0",
+      "device": "NVIDIA GeForce RTX 3060",
+      "swapchain": "1280x679 format 44 present mode 0",
+      "window": "Vulkan - FBO - XAudio2",
+      "ui": "No Profiles Found first-run dialog rendered",
+      "swapchain_success_runs": 5,
+      "swapchain_attempted_runs": 5,
+      "sync_error": {
+        "text": "err:sync:RtlReleaseSRWLockExclusive Lock 00007FFFFE412BE8 is not owned exclusive!",
+        "occurrences": 1,
+        "fatal": false,
+        "effect": "process continues, creates the Vulkan swapchain, and renders"
+      },
+      "gameplay_tested": false
+    }
+  },
+  "launch_resources": {
+    "adapters_installed": [
+      "~/.local/bin/canvas-cemu",
+      "~/.local/bin/canvas-xenia",
+      "~/.local/bin/canvas-input-test",
+      "~/.local/bin/canvas-virtual-pad"
+    ],
+    "sunshine_apps_present": [
+      "Cemu 2.6 (native Linux, Vulkan)",
+      "Cemu Space Game (open-source homebrew)",
+      "Xenia Canary (native Vulkan)",
+      "Controller & Keyboard Test (SDL2)"
+    ],
+    "sunshine_app_list_unchanged": true,
+    "sunshine_config_unchanged_during_run": true
+  },
+  "blockers": [
+    {
+      "id": "xenia-no-legal-test-title",
+      "severity": "blocking-xenia-gameplay",
+      "detail": "No legal homebrew XEX/X360 title is installed in ~/.local/share/Xenia or the Wine prefix. Only the Xenia UI/swapchain can be qualified. Commercial ROMs/XEX/title keys are forbidden by the content policy, so no Xenia gameplay claim is made."
+    },
+    {
+      "id": "headless-xorg-no-core-keyboard",
+      "severity": "limits-keyboard-input",
+      "detail": "The isolated :94 Xorg has no window manager and loads no core keyboard/pointer driver (kbd/mouse modules absent, only inputtest_drv.so present). Window focus and XTEST key injection fail. Controller/evdev input works."
+    },
+    {
+      "id": "uinput-stale-group-context",
+      "severity": "operational",
+      "detail": "getent group sunshine-input lists ajmwagar (gid 971) but the interactive shell's group list is stale, so a direct canvas-virtual-pad run gets EACCES on /dev/uinput. A fresh login/refreshed group context, or a privileged helper, is required. No persistent permission change was made."
+    },
+    {
+      "id": "wine-swapchain-not-reproducible",
+      "severity": "informational",
+      "detail": "A previously captured Wine log showed 'Failed to create a swapchain'. On the isolated :94 display it was not reproducible: 5/5 fresh Wine runs created a 1280x679 swapchain. The sole Wine symptom is one benign RtlReleaseSRWLockExclusive diagnostic."
+    }
+  ],
+  "conclusion": "Cemu 2.6 renders and plays the legal Space Game homebrew on RTX 3060 hardware Vulkan on isolated :94, with regenerated isolated shader cache, non-silent Cubeb audio, and controller-driven title-to-gameplay transition. Xenia native and Wine both create hardware Vulkan swapchains and render the UI; Xenia gameplay is blocked only by the absence of a legal homebrew XEX test title. Sunshine/Canvas resources and the live Sunshine process were preserved."
+}

@@ -195,6 +195,13 @@ backend. Receipts: `receipts/xenia-native-linux-vulkan-20261212.log`,
 `receipts/xenia-wine-vulkan-hw-20261212.log`, and
 `receipts/xenia-wine-sync-excerpt-20261212.log`.
 
+A fresh re-verification on the isolated `:94` display created a hardware
+Vulkan swapchain in **5 of 5** Wine runs. One previously captured log showed
+`Failed to create a swapchain`; that failure is **not reproducible** here and
+is treated as a stale/one-off observation, not a current blocker. The only
+repeatable Wine symptom is the single benign `RtlReleaseSRWLockExclusive`
+diagnostic, after which the process renders normally.
+
 If both native and Wine paths are ever blocked, the documented fallback is a
 Windows VM with GPU passthrough. That fallback was **not** applied; no GPU
 passthrough configuration was changed.
@@ -205,6 +212,70 @@ passthrough configuration was changed.
 - Wine Xenia: `~/.local/opt/xenia-canary-windows/` and `~/.local/share/xenia-wine/`
 - Profiles/cache/logs remain in those roots; the launch adapter does not replace
   them. Create a profile on first launch if Xenia asks.
+
+## Re-verification: gameplay on hardware Vulkan (2026-12-12)
+
+A fresh session re-ran the qualification on the isolated NVIDIA Xorg `:94`
+(`1280x720x24`, GLX renderer `NVIDIA GeForce RTX 3060`). The host was left as
+found: the display was stopped afterwards, the live Sunshine process was not
+touched, and no GPU passthrough setting changed.
+
+### Cemu gameplay
+
+For the first time the legal homebrew title was advanced past the title screen
+into actual gameplay:
+
+- `START GAME` menu -> in-game grid/HUD screen, rendered on the RTX 3060.
+- A control run with no input stayed on the title indefinitely, so the
+transition was caused by controller input, not an attract loop.
+- Cemu log: `Using GPU: NVIDIA GeForce RTX 3060`, driver `595.99.02`, Vulkan
+  instance `1.4`, `present_wait` supported, Cubeb audio available.
+- The isolated test cache was regenerated from scratch; the user cache
+  (`~/.cache/Cemu`) was not used (mtime unchanged).
+- Gameplay audio captured from `auto_null.monitor`: 8.19 s, mean `-17.6 dB`,
+  max `-6.0 dB`.
+
+Receipts:
+
+```text
+receipts/cemu-gameplay-verify-20261212.png
+receipts/cemu-title-verify-20261212.png
+receipts/cemu-gameplay-log-verify-20261212.txt
+receipts/cemu-cache-inventory-verify-20261212.tsv
+receipts/cemu-gameplay-audio-verify-20261212.wav
+receipts/cemu-gameplay-audio-stats-verify-20261212.txt
+receipts/emulator-hw-vulkan-verify-20261212.json
+```
+
+### Controller
+
+`canvas-input-test` identified the transient uinput device as
+`Xbox 360 Controller` (6 axes, 11 buttons, 1 hat). The same pad drove the Cemu
+title -> gameplay transition. The transient event node is created
+`root:input 0660`; the interactive shell's group context was stale even though
+`getent group sunshine-input` lists `ajmwagar` (gid 971). A fresh login / refreshed
+`sunshine-input` context (or a privileged helper) is needed for an unprivileged
+`canvas-virtual-pad` run. No persistent permission change was made.
+
+### Xenia
+
+Native and Wine backends both created hardware Vulkan swapchains and rendered
+the `No Profiles Found` dialog; see `receipts/xenia-native-vulkan-verify-20261212.png`
+and `receipts/xenia-wine-vulkan-verify-20261212.png`.
+
+### Exact blockers
+
+1. **Xenia gameplay is untested for lack of legal content.** No legal homebrew
+   XEX/X360 title is installed, and the content policy forbids commercial
+   ROMs/XEX/title keys. Only the Xenia UI and swapchain can be qualified.
+2. **The isolated headless Xorg has no core keyboard.** There is no window
+   manager and no `kbd`/`mouse`/`libinput` input driver, so window focus and
+   XTEST key injection fail. Controller/evdev input works.
+3. **Stale group context for `/dev/uinput`.** See the Controller note above.
+4. **Wine Xenia error (informational, not blocking).** A single
+   `RtlReleaseSRWLockExclusive ... is not owned exclusive!` diagnostic appears
+   at startup; the process continues and renders. The older swapchain failure
+   did not reproduce (5/5 success).
 
 ## Input diagnostic
 

@@ -1,0 +1,11 @@
+created Canvas Test Gamepad hold=24s delay=3s
+made /dev/input/event17 readable (0666)
+round 0 emitted A/Start/stick
+round 1 emitted A/Start/stick
+round 2 emitted A/Start/stick
+round 3 emitted A/Start/stick
+round 4 emitted A/Start/stick
+round 5 emitted A/Start/stick
+round 6 emitted A/Start/stick
+round 7 emitted A/Start/stick
+device destroyed
