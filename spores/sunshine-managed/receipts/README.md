@@ -68,3 +68,11 @@ Browser media capture audit (2026-12-12):
   capture path, its NVENC H.264 Unibus media plane, the Sway/wayvnc remote
   desktop, and the missing WebTransport/WebCodecs seam. It records the shared
   adapter recommendation and the founder endpoint/pairing surface.
+
+Founder GameStream diagnosis (2026-12-12):
+
+- `founder-game-stream-diagnosis-20261212.json` records the HTTP serverinfo,
+  HTTPS client-certificate requirement, sibling 48989/48984 instance, firewall
+  and overlay path, the Sunshine crash, and the state-loss root cause. The
+  adapter now persists pairing state and a watchdog keeps the founder endpoint
+  up.

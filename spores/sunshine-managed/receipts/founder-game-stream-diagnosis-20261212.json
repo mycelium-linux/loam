@@ -1,0 +1,36 @@
+{
+  "schema": "fungos.sunshine.founder-diagnosis.v1",
+  "observed_at": "2026-12-12T10:13:00Z",
+  "endpoint": {
+    "http_serverinfo": "100.80.85.86:47989",
+    "https_control": "100.80.85.86:47984",
+    "web_ui": "100.80.85.86:47990",
+    "advertised": {"HttpsPort": 47984, "ExternalPort": 47989, "LocalIP": "100.80.85.86"},
+    "second_instance": {"http": 48989, "https": 48984, "name": "arcade sibling; not founder"}
+  },
+  "protocol": {
+    "http_serverinfo_from_other_overlay_nodes": "HTTP 200 with Agora Canvas / PairStatus 0 / SUNSHINE_SERVER_FREE",
+    "https_serverinfo": "TLS 1.3 requires a client certificate (alert certificate required); this is expected before pairing",
+    "tls_client_certificate_handshake_from_batty": "succeeds; server cert CN=Sunshine Gamestream Host, self-signed",
+    "firewall": "ufw inactive; nft/iptables have no rule blocking overlay 47989/47984; Tailscale direct path to Neo 7-34ms"
+  },
+  "root_cause": {
+    "sunshine_crash": "Founder pairing attempt at 01:55 logged 'SSL Verification error :: self-signed certificate' followed by 'malloc(): unaligned tcache chunk detected' and the process aborted.",
+    "state_loss": "Adapter launched Sunshine with -1, so the isolated process did not load or retain pairing state. Founder's neo-macos approval was recorded, but after restart sunshine_state.json had named_devices empty and clients 0.",
+    "moonlight_symptom": "Neo Moonlight can show the host offline because the server restarted and lost the paired client state while the client retained a stale host entry."
+  },
+  "fix": {
+    "adapter_change": "Managed Sunshine now starts without -1 and uses its isolated file_state path, so pairings survive restart.",
+    "process_command": "/usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf",
+    "watchdog": "/tmp/founder-sunshine-watchdog.sh restarts only the founder instance if overlay 47989 disappears; state persists",
+    "client_action": "Remove the stale Agora host in Moonlight, add 100.80.85.86 (default port), pair, and enter the PIN at http://100.80.85.86:50991/."
+  },
+  "current_state": {
+    "founder_running": true,
+    "paired_clients": 0,
+    "state_file_uniqueid": "DCFC9907-2253-7823-F816-B5BD955F8284",
+    "state_persisted": true,
+    "public_listener": false,
+    "authentication_enabled": true
+  }
+}

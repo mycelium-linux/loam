@@ -326,3 +326,12 @@ does not expose the web UI Basic Auth surface. The form token is one-time,
 expires in 60 seconds, requires a pending Sunshine handshake from the same
 device, and writes an audit row. Unauthorized devices get HTTP 403; a form
 without a pending handshake gets HTTP 409.
+
+
+### Founder lifecycle
+
+The managed Sunshine process starts without `-1`, so its isolated `file_state`
+survives a restart. Do not use `-1` for the founder instance: it was the cause of
+pairings disappearing after a crash. A stale Moonlight host must be removed and
+re-added after the server restarts; the server uniqueid and pairing state are then
+stable at `100.80.85.86:47989`.
