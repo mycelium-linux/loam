@@ -134,6 +134,8 @@ pub enum Request {
     },
     ImageAttachHandle {
         id: String,
+        #[serde(default)]
+        role: Option<String>,
     },
     ImageEvalHandle {
         handle: String,
@@ -933,6 +935,9 @@ struct AttachmentRecord {
     lease_epoch: u64,
     actor: String,
     desktop: String,
+    image_role: Option<String>,
+    config_path: Option<String>,
+    runtime_path: Option<String>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -1061,6 +1066,10 @@ struct ImageRecord {
     principal_kind: Option<String>,
     /// Authenticated Desktop context, when the host owns one.
     desktop: Option<String>,
+    /// Configuration role and source paths for a config/runtime image.
+    image_role: Option<String>,
+    config_path: Option<String>,
+    runtime_path: Option<String>,
     /** Generic HTTP service surface, when this image exports wasi:http. */
     http: Option<ImageHttp>,
 }
@@ -1089,6 +1098,12 @@ struct ExecutionContextConfig {
     desktop: Option<String>,
     #[serde(default)]
     projection_target: Option<String>,
+    #[serde(default)]
+    image_role: Option<String>,
+    #[serde(default)]
+    config_path: Option<String>,
+    #[serde(default)]
+    runtime_path: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1102,6 +1117,9 @@ struct ExecutionContext {
     principal_kind: Option<String>,
     desktop: Option<String>,
     projection_target: Option<String>,
+    image_role: Option<String>,
+    config_path: Option<String>,
+    runtime_path: Option<String>,
 }
 
 impl ExecutionContext {
@@ -1186,6 +1204,9 @@ fn read_execution_context_from(dir: &Path, id: &str) -> Result<ExecutionContext>
         projection_target: config
             .projection_target
             .filter(|value| !value.trim().is_empty()),
+        image_role: config.image_role.filter(|value| !value.trim().is_empty()),
+        config_path: config.config_path.filter(|value| !value.trim().is_empty()),
+        runtime_path: config.runtime_path.filter(|value| !value.trim().is_empty()),
     })
 }
 
@@ -1374,6 +1395,9 @@ struct DaemonImageControl {
     daemon: Weak<Daemon>,
     principal: String,
     desktop: String,
+    image_role: Option<String>,
+    config_path: Option<String>,
+    runtime_path: Option<String>,
 }
 
 impl DaemonImageControl {
@@ -1622,6 +1646,9 @@ impl crate::image_control::ImageControl for DaemonImageControl {
                     lease_epoch: started_ms,
                     actor: self.principal.clone(),
                     desktop: self.desktop.clone(),
+                    image_role: self.image_role.clone(),
+                    config_path: self.config_path.clone(),
+                    runtime_path: self.runtime_path.clone(),
                     cancelled: Arc::new(AtomicBool::new(false)),
                 },
             );
@@ -1747,6 +1774,16 @@ impl crate::image_control::ImageControl for DaemonImageControl {
             || record.lease_epoch != expected_lease_epoch
         {
             return Err(crate::image_control::Error::Stale);
+        }
+        if let Some(config_path) = self.config_path.as_deref() {
+            if path == config_path && self.image_role.as_deref() != Some("supervisor") {
+                return Err(crate::image_control::Error::Denied);
+            }
+            if self.image_role.as_deref() == Some("runtime")
+                && self.runtime_path.as_deref() != Some(path.as_str())
+            {
+                return Err(crate::image_control::Error::Denied);
+            }
         }
         let daemon = self.daemon()?;
         let response = daemon.image_load(&record.image, &path);
@@ -2071,7 +2108,9 @@ impl Daemon {
                 expected_generation,
             ),
             Request::ImageStatus { id } => self.image_status(&id),
-            Request::ImageAttachHandle { id } => self.image_attach_handle(&id),
+            Request::ImageAttachHandle { id, role } => {
+                self.image_attach_handle(&id, role.as_deref())
+            }
             Request::ImageEvalHandle {
                 handle,
                 source,
@@ -2409,6 +2448,15 @@ impl Daemon {
                     daemon: weak,
                     principal: principal.to_string(),
                     desktop: desktop.to_string(),
+                    image_role: execution
+                        .as_ref()
+                        .and_then(|execution| execution.image_role.clone()),
+                    config_path: execution
+                        .as_ref()
+                        .and_then(|execution| execution.config_path.clone()),
+                    runtime_path: execution
+                        .as_ref()
+                        .and_then(|execution| execution.runtime_path.clone()),
                 }));
             }
             let (address, http) =
@@ -2443,6 +2491,15 @@ impl Daemon {
                 desktop: execution
                     .as_ref()
                     .and_then(|execution| execution.desktop.clone()),
+                image_role: execution
+                    .as_ref()
+                    .and_then(|execution| execution.image_role.clone()),
+                config_path: execution
+                    .as_ref()
+                    .and_then(|execution| execution.config_path.clone()),
+                runtime_path: execution
+                    .as_ref()
+                    .and_then(|execution| execution.runtime_path.clone()),
                 http: Some(http),
             };
             images.insert(id.clone(), record);
@@ -2541,6 +2598,15 @@ impl Daemon {
                 desktop: execution
                     .as_ref()
                     .and_then(|execution| execution.desktop.clone()),
+                image_role: execution
+                    .as_ref()
+                    .and_then(|execution| execution.image_role.clone()),
+                config_path: execution
+                    .as_ref()
+                    .and_then(|execution| execution.config_path.clone()),
+                runtime_path: execution
+                    .as_ref()
+                    .and_then(|execution| execution.runtime_path.clone()),
             };
             images.insert(id.clone(), record);
             return ok(json!({"id": id, "view": images[&id].view()}));
@@ -2618,6 +2684,15 @@ impl Daemon {
             desktop: execution
                 .as_ref()
                 .and_then(|execution| execution.desktop.clone()),
+            image_role: execution
+                .as_ref()
+                .and_then(|execution| execution.image_role.clone()),
+            config_path: execution
+                .as_ref()
+                .and_then(|execution| execution.config_path.clone()),
+            runtime_path: execution
+                .as_ref()
+                .and_then(|execution| execution.runtime_path.clone()),
         };
         let workspace = record
             .vfs_root
@@ -2781,12 +2856,16 @@ impl Daemon {
             daemon,
             principal: actor,
             desktop,
+            image_role: None,
+            config_path: None,
+            runtime_path: None,
         })
     }
 
     fn control_for_image(
         &self,
         id: &str,
+        role: Option<&str>,
     ) -> std::result::Result<DaemonImageControl, crate::image_control::Error> {
         let images = self
             .images
@@ -2803,8 +2882,14 @@ impl Daemon {
             .desktop
             .clone()
             .ok_or(crate::image_control::Error::Denied)?;
+        let config_path = image.config_path.clone();
+        let runtime_path = image.runtime_path.clone();
         drop(images);
-        self.control_for_actor(actor, desktop)
+        let mut control = self.control_for_actor(actor, desktop)?;
+        control.image_role = role.map(str::to_string).or_else(|| Some("runtime".into()));
+        control.config_path = config_path;
+        control.runtime_path = runtime_path;
+        Ok(control)
     }
 
     fn control_for_handle(
@@ -2818,11 +2903,15 @@ impl Daemon {
             .get(handle)
             .cloned()
             .ok_or(crate::image_control::Error::NotFound)?;
-        self.control_for_actor(record.actor, record.desktop)
+        let mut control = self.control_for_actor(record.actor, record.desktop)?;
+        control.image_role = record.image_role;
+        control.config_path = record.config_path;
+        control.runtime_path = record.runtime_path;
+        Ok(control)
     }
 
-    fn image_attach_handle(&self, id: &str) -> Value {
-        let result = self.control_for_image(id).and_then(|control| {
+    fn image_attach_handle(&self, id: &str, role: Option<&str>) -> Value {
+        let result = self.control_for_image(id, role).and_then(|control| {
             <DaemonImageControl as crate::image_control::ImageControl>::attach_handle(
                 &control,
                 id.to_string(),
@@ -3996,11 +4085,17 @@ path = "module.wasm"
             daemon: Arc::downgrade(&daemon),
             principal: "avery@fpl.dev".into(),
             desktop: "fpl".into(),
+            image_role: None,
+            config_path: None,
+            runtime_path: None,
         };
         let foreign = DaemonImageControl {
             daemon: Arc::downgrade(&daemon),
             principal: "other@example.test".into(),
             desktop: "fpl".into(),
+            image_role: None,
+            config_path: None,
+            runtime_path: None,
         };
         let a = control.attach_handle("a".into()).unwrap();
         let b = control.attach_handle("b".into()).unwrap();
