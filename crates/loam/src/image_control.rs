@@ -14,7 +14,7 @@ wasmtime::component::bindgen!({
     world: "control-host",
 });
 
-pub use self::loam::image_control::control::{Attachment, Capability, Error, Image};
+pub use self::loam::image_control::control::{Attachment, Capability, Error, EvalResult, Image};
 
 pub trait ImageControl: Send + Sync {
     fn create(&self, id: String, spore: String, context: String) -> Result<Image, Error>;
@@ -24,6 +24,15 @@ pub trait ImageControl: Send + Sync {
     fn status_handle(&self, handle: String) -> Result<Image, Error>;
     fn capabilities_handle(&self, handle: String) -> Result<Vec<Capability>, Error>;
     fn eval_handle(&self, handle: String, source: String) -> Result<String, Error>;
+    fn eval_handle_guarded(
+        &self,
+        handle: String,
+        source: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Result<EvalResult, Error>;
+    fn cancel_handle(&self, handle: String) -> Result<(), Error>;
     fn status(&self, id: String) -> Result<Image, Error>;
     fn capabilities(&self, id: String) -> Result<Vec<Capability>, Error>;
     fn eval(&self, id: String, source: String) -> Result<String, Error>;
@@ -99,6 +108,33 @@ impl self::loam::image_control::control::Host for WasiHost {
             .as_ref()
             .ok_or(Error::Unavailable)?
             .eval_handle(handle, source)
+    }
+
+    fn eval_handle_guarded(
+        &mut self,
+        handle: String,
+        source: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> std::result::Result<EvalResult, Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .eval_handle_guarded(
+                handle,
+                source,
+                expected_generation,
+                expected_lease_epoch,
+                deadline_ms,
+            )
+    }
+
+    fn cancel_handle(&mut self, handle: String) -> std::result::Result<(), Error> {
+        self.image_control
+            .as_ref()
+            .ok_or(Error::Unavailable)?
+            .cancel_handle(handle)
     }
 
     fn status(&mut self, id: String) -> std::result::Result<Image, Error> {

@@ -11,6 +11,8 @@ interface control {
     over-budget,
     unavailable,
     busy,
+    stale,
+    cancelled,
   }
 
   record image {
@@ -30,6 +32,18 @@ interface control {
     desktop: string,
     state: string,
     started-ms: u64,
+    /// Monotonic lease for this attachment. A handle from an older lease is stale.
+    lease-epoch: u64,
+  }
+
+  record eval-result {
+    handle: string,
+    image: string,
+    generation: u64,
+    lease-epoch: u64,
+    actor: string,
+    desktop: string,
+    value: string,
   }
 
   record capability {
@@ -47,6 +61,11 @@ interface control {
   status-handle: func(handle: string) -> result<image, error>;
   capabilities-handle: func(handle: string) -> result<list<capability>, error>;
   eval-handle: func(handle: string, source: string) -> result<string, error>;
+  /// Guarded resident eval. The host checks the handle's image generation and
+  /// attachment lease before evaluating, and applies a bounded wall deadline.
+  eval-handle-guarded: func(handle: string, source: string, expected-generation: u64, expected-lease-epoch: u64, deadline-ms: u64) -> result<eval-result, error>;
+  /// Cancel one attachment handle. The image keeps running and can be reattached.
+  cancel-handle: func(handle: string) -> result<_, error>;
   status: func(id: string) -> result<image, error>;
   capabilities: func(id: string) -> result<list<capability>, error>;
   eval: func(id: string, source: string) -> result<string, error>;

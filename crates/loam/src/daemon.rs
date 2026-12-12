@@ -23,6 +23,7 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock, RwLock, Weak,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -895,8 +896,12 @@ struct AttachmentRecord {
     handle: String,
     image: String,
     started_ms: u64,
+    /// The image instance is the lease. A restarted/reattached image has a new
+    /// started_ms, so an old handle cannot address it.
+    lease_epoch: u64,
     actor: String,
     desktop: String,
+    cancelled: Arc<AtomicBool>,
 }
 
 struct Daemon {
@@ -1582,8 +1587,10 @@ impl crate::image_control::ImageControl for DaemonImageControl {
                     handle: handle.clone(),
                     image: id,
                     started_ms,
+                    lease_epoch: started_ms,
                     actor: self.principal.clone(),
                     desktop: self.desktop.clone(),
+                    cancelled: Arc::new(AtomicBool::new(false)),
                 },
             );
         Ok(crate::image_control::Attachment {
@@ -1594,6 +1601,7 @@ impl crate::image_control::ImageControl for DaemonImageControl {
             desktop: view.desktop.unwrap_or_default(),
             state: view.mode,
             started_ms,
+            lease_epoch: started_ms,
         })
     }
 
@@ -1631,6 +1639,75 @@ impl crate::image_control::ImageControl for DaemonImageControl {
     ) -> Result<String, crate::image_control::Error> {
         let (record, _) = self.attachment(&handle)?;
         self.eval(record.image, source)
+    }
+
+    fn eval_handle_guarded(
+        &self,
+        handle: String,
+        source: String,
+        expected_generation: u64,
+        expected_lease_epoch: u64,
+        deadline_ms: u64,
+    ) -> Result<crate::image_control::EvalResult, crate::image_control::Error> {
+        const MAX_DEADLINE_MS: u64 = 30_000;
+        if deadline_ms == 0 || deadline_ms > MAX_DEADLINE_MS {
+            return Err(crate::image_control::Error::OverBudget);
+        }
+        let (record, view) = self.attachment(&handle)?;
+        if view.generation.unwrap_or_default() != expected_generation
+            || record.lease_epoch != expected_lease_epoch
+        {
+            return Err(crate::image_control::Error::Stale);
+        }
+        if record.cancelled.load(Ordering::Relaxed) {
+            return Err(crate::image_control::Error::Cancelled);
+        }
+        let daemon = self.daemon()?;
+        let image = record.image.clone();
+        let cancel = Arc::clone(&record.cancelled);
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let response = daemon.image_eval(&image, &source, None, None);
+            let _ = sender.send(response);
+        });
+        let response = match receiver.recv_timeout(Duration::from_millis(deadline_ms)) {
+            Ok(response) => response,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                cancel.store(true, Ordering::Relaxed);
+                return Err(crate::image_control::Error::OverBudget);
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(crate::image_control::Error::Unavailable);
+            }
+        };
+        if record.cancelled.load(Ordering::Relaxed) {
+            return Err(crate::image_control::Error::Cancelled);
+        }
+        if response["ok"] != true {
+            return Err(control_error(&response));
+        }
+        Ok(crate::image_control::EvalResult {
+            handle: record.handle,
+            image: record.image,
+            generation: view.generation.unwrap_or_default(),
+            lease_epoch: record.lease_epoch,
+            actor: record.actor,
+            desktop: record.desktop,
+            value: serde_json::to_string(&response["data"])
+                .map_err(|_| crate::image_control::Error::Unavailable)?,
+        })
+    }
+
+    fn cancel_handle(&self, handle: String) -> Result<(), crate::image_control::Error> {
+        let (record, _) = self.attachment(&handle)?;
+        record.cancelled.store(true, Ordering::Relaxed);
+        let daemon = self.daemon()?;
+        daemon
+            .attachments
+            .lock()
+            .map_err(|_| crate::image_control::Error::Unavailable)?
+            .remove(&record.handle);
+        Ok(())
     }
 
     fn stop(&self, id: String) -> Result<(), crate::image_control::Error> {
@@ -3089,6 +3166,7 @@ fn error(message: impl Into<String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image_control::ImageControl;
 
     #[test]
     fn default_socket_is_per_user() {
@@ -3414,5 +3492,286 @@ kind = "web"
         assert!(context.records_binding().is_some());
         assert!(read_execution_context_from(&contexts, "../alpha").is_err());
         assert!(read_execution_context_from(&contexts, "missing").is_err());
+    }
+    fn test_daemon(options: Options) -> Arc<Daemon> {
+        let logs = LogStore::new(
+            options
+                .log_root
+                .clone()
+                .unwrap_or_else(crate::log::default_root),
+            options.log_max_bytes,
+            options.log_keep,
+        )
+        .unwrap();
+        let registry = Arc::new(CommandRegistry::scan_roots(&options.roots).unwrap());
+        let plugins = PluginRegistry::scan_roots(&options.roots).unwrap();
+        let daemon = Arc::new(Daemon {
+            roots: options.roots,
+            registry: RwLock::new(registry),
+            plugins: RwLock::new(plugins),
+            records: options.records,
+            bus: options.bus,
+            max_instances: options.max_instances,
+            streams: crate::stream::StreamHub::new(),
+            image_runtime: options.image_runtime,
+            window_runtime: options.window_runtime,
+            web: RwLock::new(None),
+            launches: Mutex::new(BTreeMap::new()),
+            logs,
+            instances: Mutex::new(BTreeMap::new()),
+            images: Mutex::new(BTreeMap::new()),
+            windows: Mutex::new(BTreeMap::new()),
+            self_ref: OnceLock::new(),
+            attachments: Mutex::new(BTreeMap::new()),
+            projection_target: options.projection_target,
+            shutdown: AtomicBool::new(false),
+        });
+        let _ = daemon.self_ref.set(Arc::downgrade(&daemon));
+        daemon
+    }
+
+    fn test_image_package(dir: &Path) -> PathBuf {
+        let package = dir.join("image");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            r#"schema = 1
+[spore]
+id = "test.attach-eval"
+name = "attach-eval"
+version = "0.1.0"
+license = "MIT"
+summary = "isolated attach/eval regression"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip1"
+[launch]
+default = "native"
+surfaces = ["native"]
+[module]
+path = "module.wasm"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            package.join("module.wasm"),
+            wat::parse_str("(component)").unwrap(),
+        )
+        .unwrap();
+        package
+    }
+
+    #[test]
+    fn attached_image_eval_is_fenced_persistent_and_detach_does_not_stop() {
+        let soil_image = std::env::var_os("LOAM_TEST_SOIL_IMAGE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from("/home/ajmwagar/src/singularity/soil/target/debug/soil-image")
+            });
+        let prelude = std::env::var_os("LOAM_TEST_SOIL_PRELUDE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(
+                    "/home/ajmwagar/src/singularity/soil/crates/soil-lang/stdlib/prelude.soil",
+                )
+            });
+        if !soil_image.is_file() || !prelude.is_file() {
+            eprintln!(
+                "skip: set LOAM_TEST_SOIL_IMAGE and LOAM_TEST_SOIL_PRELUDE to run the external image regression"
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let wrapper = dir.path().join("soil-image-wrapper");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\nexport SOIL_PRELUDE='{}'\nexec '{}' \"$@\"\n",
+                prelude.display(),
+                soil_image.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        for name in ["vfs-a", "vfs-b", "records-a", "records-b"] {
+            fs::create_dir_all(dir.path().join(name)).unwrap();
+        }
+        let contexts = dir.path().join("contexts");
+        fs::create_dir_all(&contexts).unwrap();
+        for (id, vfs, records) in [("a", "vfs-a", "records-a"), ("b", "vfs-b", "records-b")] {
+            fs::write(
+                contexts.join(format!("{id}.toml")),
+                format!(
+                    "id = \"{id}\"\nvfs_root = \"{}\"\nrecords_root = \"{}\"\nprincipal_actor = \"avery@fpl.dev\"\nprincipal_kind = \"human\"\ndesktop = \"fpl\"\n",
+                    dir.path().join(vfs).display(),
+                    dir.path().join(records).display()
+                ),
+            )
+            .unwrap();
+        }
+        // SAFETY: this targeted regression owns the process environment for its
+        // context directory; no other test depends on LOAM_CONTEXTS_DIR.
+        unsafe { std::env::set_var("LOAM_CONTEXTS_DIR", &contexts) };
+        let package = test_image_package(dir.path());
+
+        let mut options = Options::new(
+            dir.path().join("loamd.sock"),
+            vec![dir.path().to_path_buf()],
+        );
+        options.image_runtime = Some(wrapper);
+        options.log_root = Some(dir.path().join("logs"));
+        options.publish_leases = false;
+        let daemon = test_daemon(options);
+        let started = daemon.image_start(
+            "a".into(),
+            package.display().to_string(),
+            Some("a".into()),
+            None,
+        );
+        assert_eq!(started["ok"], true, "{started}");
+        let started_b = daemon.image_start(
+            "b".into(),
+            package.display().to_string(),
+            Some("b".into()),
+            None,
+        );
+        assert_eq!(started_b["ok"], true, "{started_b}");
+
+        let control = DaemonImageControl {
+            daemon: Arc::downgrade(&daemon),
+            principal: "avery@fpl.dev".into(),
+            desktop: "fpl".into(),
+        };
+        let foreign = DaemonImageControl {
+            daemon: Arc::downgrade(&daemon),
+            principal: "other@example.test".into(),
+            desktop: "fpl".into(),
+        };
+        let a = control.attach_handle("a".into()).unwrap();
+        let b = control.attach_handle("b".into()).unwrap();
+        assert!(a.lease_epoch > 0);
+
+        let defined = control
+            .eval_handle_guarded(
+                a.handle.clone(),
+                "(defun f () 1)".into(),
+                a.generation,
+                a.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        assert_eq!(defined.image, "a");
+        assert_eq!(defined.generation, a.generation);
+        assert_eq!(defined.lease_epoch, a.lease_epoch);
+
+        let first = control
+            .eval_handle_guarded(
+                a.handle.clone(),
+                "(f)".into(),
+                a.generation,
+                a.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        assert!(first.value.contains('1'), "{}", first.value);
+
+        control
+            .eval_handle_guarded(
+                a.handle.clone(),
+                "(defun f () 2)".into(),
+                a.generation,
+                a.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        let persistent = control
+            .eval_handle_guarded(
+                a.handle.clone(),
+                "(f)".into(),
+                a.generation,
+                a.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        assert!(persistent.value.contains('2'), "{}", persistent.value);
+
+        let stale = control.eval_handle_guarded(
+            a.handle.clone(),
+            "(f)".into(),
+            a.generation + 1,
+            a.lease_epoch,
+            5_000,
+        );
+        assert_eq!(stale.unwrap_err(), crate::image_control::Error::Stale);
+        let stale_lease = control.eval_handle_guarded(
+            a.handle.clone(),
+            "(f)".into(),
+            a.generation,
+            a.lease_epoch + 1,
+            5_000,
+        );
+        assert_eq!(stale_lease.unwrap_err(), crate::image_control::Error::Stale);
+        assert_eq!(
+            foreign
+                .eval_handle_guarded(
+                    a.handle.clone(),
+                    "(f)".into(),
+                    a.generation,
+                    a.lease_epoch,
+                    5_000
+                )
+                .unwrap_err(),
+            crate::image_control::Error::Denied
+        );
+
+        control
+            .eval_handle_guarded(
+                b.handle.clone(),
+                "(defun f () 9)".into(),
+                b.generation,
+                b.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        let b_value = control
+            .eval_handle_guarded(
+                b.handle.clone(),
+                "(f)".into(),
+                b.generation,
+                b.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        assert!(b_value.value.contains('9'), "{}", b_value.value);
+
+        control.detach(a.handle.clone()).unwrap();
+        assert_eq!(
+            control.status_handle(a.handle.clone()).unwrap_err(),
+            crate::image_control::Error::NotFound
+        );
+        assert_eq!(daemon.image_status("a")["ok"], true);
+        let after_detach = control
+            .eval_handle_guarded(
+                b.handle.clone(),
+                "(f)".into(),
+                b.generation,
+                b.lease_epoch,
+                5_000,
+            )
+            .unwrap();
+        assert!(after_detach.value.contains('9'), "{}", after_detach.value);
+
+        control.cancel_handle(b.handle.clone()).unwrap();
+        assert_eq!(
+            control
+                .eval_handle_guarded(b.handle, "(f)".into(), b.generation, b.lease_epoch, 5_000)
+                .unwrap_err(),
+            crate::image_control::Error::NotFound
+        );
+        assert_eq!(daemon.image_status("b")["ok"], true);
+        daemon.image_stop("a");
+        daemon.image_stop("b");
+        unsafe { std::env::remove_var("LOAM_CONTEXTS_DIR") };
     }
 }
