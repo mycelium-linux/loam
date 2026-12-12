@@ -239,6 +239,8 @@ pub fn serve(options: Options) -> Result<()> {
         streams,
         image_runtime: options.image_runtime,
         window_runtime: options.window_runtime,
+        live_engine: crate::live_image::shared_engine()
+            .context("create shared live image engine")?,
         web: RwLock::new(None),
         launches: Mutex::new(BTreeMap::new()),
         logs: logs.clone(),
@@ -871,6 +873,8 @@ struct Daemon {
     max_instances: usize,
     image_runtime: Option<PathBuf>,
     window_runtime: Option<PathBuf>,
+    /// One Wasmtime engine shared by all native images in this daemon.
+    live_engine: Engine,
     web: RwLock<Option<Arc<WebHost>>>,
     launches: Mutex<BTreeMap<String, SporeLaunch>>,
     logs: LogStore,
@@ -1673,13 +1677,14 @@ impl Daemon {
                 Ok(policy) => policy,
                 Err(failure) => return error(format!("image policy: {failure:#}")),
             };
-            let native = match crate::live_image::LiveImage::start(
+            let native = match crate::live_image::LiveImage::start_with_engine(
                 &typed_plan,
                 records,
                 self.bus.clone(),
                 principal,
                 vfs_root.as_deref(),
                 &policy,
+                self.live_engine.clone(),
             ) {
                 Ok(native) => native,
                 Err(failure) => return error(format!("start native image: {failure:#}")),

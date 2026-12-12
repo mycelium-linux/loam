@@ -228,6 +228,17 @@ cannot silently replace each other.
 This is durable safe-point activation, not code replacement. It still cannot
 replace `module.wasm`, change WIT, widen a grant, or edit the signed package.
 
+## Multi-image runtime boundary
+
+`loamd` creates one Wasmtime engine for all native images and passes it to each
+`LiveImage`. That is the shared runtime: one engine configuration and compilation
+cache, while every image keeps its own Store, instance, linker, grant set,
+principal and handler generation. Sharing the engine does not share guest memory,
+authority or a capability session.
+
+`soil:unibus` remains the host-owned bus binding passed into each image; a daemon
+should hold one bus per authority boundary, not one bus per adapter.
+
 ## Unibus subscription boundary
 
 `ImageHostPlan` already treats `soil:unibus` as a host capability. The native
