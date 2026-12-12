@@ -59,6 +59,10 @@ media_type = "text/markdown"
 path = "docs/session-contract.md"
 media_type = "text/markdown"
 
+[assets.client]
+path = "scripts/sunshine-managed-client.py"
+media_type = "text/x-python"
+
 [assets.recipe]
 path = "recipe/sunshine-apt.toml"
 media_type = "application/toml"

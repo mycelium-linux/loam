@@ -114,8 +114,30 @@ def pending_connection(remote_ip: str, ports: set[int]) -> bool:
 def sunshine_session() -> tuple[str, int, str]:
     path = STATE_ROOT / INSTANCE / "session.json"
     d = json.loads(path.read_text())
-    bind = d["bind"]
-    return bind["address"], int(bind["port"]), bind["web_ui"]
+    bind = d.get("bind") or {}
+    address = str(bind.get("address") or "")
+    port = int(bind.get("port") or 0)
+    web_ui = str(bind.get("web_ui") or "")
+    # A lifecycle start without an explicit bind can leave the derived contract
+    # address empty while the actual Sunshine config remains correct. Fall back
+    # to the isolated instance's own config; never use a public wildcard.
+    if not address or not port or "://:" in web_ui:
+        conf = STATE_ROOT / INSTANCE / "sunshine.conf"
+        values = {}
+        try:
+            for line in conf.read_text().splitlines():
+                if "=" in line and not line.lstrip().startswith("#"):
+                    key, value = line.split("=", 1)
+                    values[key.strip()] = value.strip()
+        except OSError:
+            pass
+        address = address or values.get("bind_address", "")
+        port = port or int(values.get("port", "47989"))
+        if not web_ui or "://:" in web_ui:
+            web_ui = f"https://{address}:{port + 1}"
+    if not address or address in ("0.0.0.0", "::") or not port:
+        raise RuntimeError("managed Sunshine has no bounded bind address")
+    return address, port, web_ui
 
 def approve(pin: str, client_name: str) -> tuple[bool, str]:
     if not PASSWORD:

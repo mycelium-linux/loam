@@ -311,6 +311,15 @@ observed an authorized approval, a duplicate-nonce `409 replay` denial, and a
 removed afterwards, leaving only Neo and Studio in the ACL.
 
 
+### Managed client UX
+
+`scripts/sunshine-managed-client.py` automates discovery, the official
+Moonlight CLI handshake, scoped broker approval, local identity retention, and
+launch. If the client already has a valid paired host entry, it skips the PIN.
+First-time stock Moonlight 6.1.0 may still need its own local confirmation dialog;
+the script reports `stage=verify` instead of bypassing that step. See
+`docs/managed-client-pairing.md`.
+
 ### Browser approval surface
 
 Authorized Neo/Studio users can open:
