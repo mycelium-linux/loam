@@ -1,0 +1,77 @@
+{
+  "schema": "fungos.sunshine.controller-qualification.v1",
+  "observed_at": "2026-12-12T08:53:17Z",
+  "host": "agora-one",
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 3060",
+    "driver": "595.99.02",
+    "av1_nvenc": "unsupported by this GPU/driver"
+  },
+  "sunshine": {
+    "version": "2026.516.143833",
+    "instance": "qualification",
+    "capture": "x11 :97 (disposable Xvfb, 1920x1080)",
+    "bind": "overlay 100.80.85.86:48989",
+    "web_ui": "https://100.80.85.86:48990",
+    "upnp": "disabled",
+    "origin_web_ui_allowed": "lan",
+    "public_listener": false,
+    "log_level": "info; no clientcert, pairingsecret or Debug lines in the retained Sunshine log"
+  },
+  "client": {
+    "name": "Moonlight 6.2.0 qualification client",
+    "controller": "Xbox 360 Controller (VID/PID 0x045e/0x028e)",
+    "decode": "software on the Xvfb qualification host; no client decode latency is claimed"
+  },
+  "stream": {
+    "requested_resolution": "1920x1080",
+    "requested_fps": 60,
+    "actual_codec": "hevc_nvenc",
+    "negotiated_bitrate_kbps": 14988,
+    "minimum_fps_target": 30,
+    "nvenc_latency_us_samples": [1586, 1509, 1560, 1550],
+    "nvenc_latency_us": {
+      "min": 1509,
+      "max": 1586,
+      "average": 1551.25
+    },
+    "nvenc_observed_fps": {
+      "min": 59,
+      "max": 60
+    }
+  },
+  "controller_path": {
+    "client_to_sunshine": "Moonlight reported Gamepad 0 as Xbox 360 Controller and sent controller input",
+    "sunshine_virtual_device": "/dev/input/js2 Sunshine X-Box One (virtual) pad",
+    "events_observed": [
+      {"kind": "button", "number": 0, "values": [0, 1]},
+      {"kind": "axis", "number": 0, "values": [11965, -11966]}
+    ],
+    "event_count": 20,
+    "group_read": "a refreshed sunshine-input context opened /dev/input/js2 and read a live event after the per-device ACL was removed"
+  },
+  "pairing": {
+    "scope": "one pending Moonlight client, four-digit PIN, LAN/overlay only",
+    "clients_before_revoke": 1,
+    "clients_after_revoke": 0,
+    "revoked_after_test": true,
+    "pin_or_certificate_in_receipt": false
+  },
+  "preservation": {
+    "existing_services_after_stop": [
+      "sway (dock desktop)",
+      "wayvnc 127.0.0.1:5901",
+      "jupyter-lab",
+      "ipykernel",
+      "gst-launch-1.0",
+      "servoshell"
+    ],
+    "managed_sunshine_stopped_after_test": true,
+    "managed_listener_after_stop": false
+  },
+  "evidence": {
+    "sunshine_log_excerpt": "nvenc-controller-live-20261212.log",
+    "controller_events": "controller-events-20261212.log",
+    "client_facts": "stream-client-facts-20261212.log"
+  }
+}

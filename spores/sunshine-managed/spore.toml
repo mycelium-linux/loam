@@ -1,0 +1,82 @@
+# Sunshine managed Spore: a Soil manifest and a native lifecycle/pairing adapter.
+# Sunshine and Moonlight remain upstream software. This package owns only the
+# local manifest, the bounded host adapter, the pairing policy, and the shared
+# Canvas session contract.
+schema = 1
+
+[spore]
+id = "dev.fungos.sunshine.managed"
+name = "sunshine-managed"
+version = "0.1.0"
+license = "MIT"
+summary = "Managed Sunshine host with direct LAN/overlay binding, scoped pairing, an explicit Canvas session contract, and reviewed RetroArch launch resources"
+description = "A managed host Spore for the official Sunshine package. APT owns the system package; the native adapter owns one isolated per-instance lifecycle, never restarts the existing desktop or inference processes, binds only a selected LAN or overlay address, disables UPnP and WAN web origins, approves one pending Moonlight client per short-lived PIN, publishes a Mycelium service lease, and writes a versioned session contract for Canvas. Qualification reports the encoder actually negotiated by NVENC instead of assuming NVENC from the package name."
+homepage = "https://github.com/LizardByte/Sunshine"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+abi = { canvas = "1.0.0" }
+
+[ui]
+entry = "ui/status.lua"
+jit = true
+hot_reload = false
+
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+
+[docs]
+usage = [
+  "sunshine-managed-adapter.sh audit --json",
+  "sunshine-managed-adapter.sh start --bind overlay",
+  "sunshine-managed-adapter.sh status --json",
+  "sunshine-managed-adapter.sh pair --pin 1234 --name canvas-firetv",
+  "sunshine-managed-adapter.sh contract --json",
+  "sunshine-managed-adapter.sh qualify --json",
+  "sunshine-managed-adapter.sh stop",
+]
+man = "docs/man.md"
+
+[catalog]
+categories = ["system", "network", "games"]
+keywords = ["sunshine", "moonlight", "nvenc", "remote-desktop", "streaming", "managed", "canvas"]
+
+[assets.adapter]
+path = "scripts/sunshine-managed-adapter.sh"
+media_type = "text/x-shellscript"
+
+[assets.qualify]
+path = "scripts/sunshine_qualify.py"
+media_type = "text/x-python"
+
+[assets.runbook]
+path = "docs/RUNBOOK.md"
+media_type = "text/markdown"
+
+[assets.contract]
+path = "docs/session-contract.md"
+media_type = "text/markdown"
+
+[assets.recipe]
+path = "recipe/sunshine-apt.toml"
+media_type = "application/toml"
+
+[assets.canvas]
+path = "docs/CANVAS.md"
+media_type = "text/markdown"
+
+[assets.apps]
+path = "resources/sunshine-apps.json"
+media_type = "application/json"
+
+[denied]
+host = ["process", "secrets", "environment", "raw-filesystem"]
+"soil:process" = ["the guest does not spawn Sunshine; the host-native adapter is explicit and reviewable"]
+transport = ["socket", "quic", "iroh", "wan"]
+
+[presentation]
+badge = "S"
+color = "#f5b642"
+mark = "assets/icon.svg"

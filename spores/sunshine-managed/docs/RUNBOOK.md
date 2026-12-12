@@ -1,0 +1,209 @@
+# Sunshine managed Spore runbook
+
+## 1. Audit before changing anything
+
+```sh
+sunshine-managed-adapter.sh audit --json
+```
+
+Read the fresh/expired GPU observations, the existing WayVNC listener, the
+existing compositor and inference processes, and the default Sunshine config
+before starting anything. The shipped Agora One audit found:
+
+- one fresh RTX 3060 GPU observation (`gpu/a0985aa3…`) and one expired duplicate
+  (`gpu/bc97cd6b…`) from an earlier observer identity;
+- the existing remote desktop is Sway `HEADLESS-1/2` with WayVNC on
+  `127.0.0.1:5901`, not a public listener;
+- the default `~/.config/sunshine/sunshine.conf` bound the overlay address but
+  allowed WAN web UI origins; it was corrected to `origin_web_ui_allowed = lan`
+  and `min_log_level = 2` on 2026-12-12 (backup retained beside it). The adapter
+  still uses its own isolated state directory and a LAN-only web origin;
+- the installed Sunshine user service is inactive;
+- Jupyter and GPU decode work are running and must not be restarted.
+
+## 2. Choose the capture backend honestly
+
+`wlr` captures a Wayland output. A software Sway output does not give Sunshine
+a hardware NVENC path; it can fall back to software encoders. `kms` needs a
+connected DRM output. `x11` can use an X server such as Xvfb for a disposable
+test and does negotiate NVENC on the Agora RTX 3060.
+
+Examples:
+
+```sh
+# Existing Sway output (no compositor restart)
+WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000/dock-desktop \
+  sunshine-managed-adapter.sh start --bind overlay --capture wlr --output HEADLESS-1
+
+# Disposable NVENC qualification (Xvfb, loopback only during the test)
+sunshine-managed-adapter.sh start --bind loopback --allow-loopback \
+  --capture x11 --display :99 --output 0
+```
+
+Never use `--bind 0.0.0.0` or `::`. The adapter refuses them.
+
+## 3. Pair one client
+
+Moonlight initiates pairing and chooses the PIN. While that request is pending:
+
+```sh
+sunshine-managed-adapter.sh pair --pin 1234 --name canvas-firetv
+```
+
+The adapter approves only that pending request. It records the event without
+the PIN. If no request is pending, the API returns `status: false`; run the
+pairing again rather than leaving an open approval.
+
+## 4. Hand Canvas the contract
+
+```sh
+sunshine-managed-adapter.sh contract --json
+```
+
+The contract is also at
+`~/.local/state/mycelium/sunshine-managed-spore/<instance>/session.json`.
+Canvas should read `endpoints`, `video`, `pairing`, and `observability`. It must
+treat `video.actual_codec` as unknown until a client has connected.
+
+## 5. Publish discovery and health
+
+`start` publishes a bounded Mycelium application lease when `mycelium-lease` is
+installed. The lease is withdrawn by `stop`; it is not a public DNS record.
+
+The Pulse watchdog is opt-in:
+
+```sh
+sunshine-managed-adapter.sh pulse-plan
+sunshine-managed-adapter.sh pulse-install --write
+```
+
+The watchdog calls `status --json`; it never restarts a session.
+
+## 6. Credentials
+
+The first start needs a Sunshine web admin credential. Prefer Geode:
+
+```sh
+geode exec --profile sunshine-web-admin -- \
+  sunshine-managed-adapter.sh start --bind overlay
+```
+
+with a profile that names `geode://sunshine/agora/web-admin`, purpose
+`sunshine.web.admin`, and `env = "SUNSHINE_ADMIN_PASSWORD"`. Otherwise the
+adapter generates a random secret in its private state directory. The secret is
+used once to create Sunshine's salted credential file and is never written to a
+log, receipt, session contract, or package.
+
+## 7. Stop
+
+```sh
+sunshine-managed-adapter.sh stop
+```
+
+Only the process group carrying this instance's `SUNSHINE_MANAGED_RUN_ID` is
+stopped. Sway, WayVNC, Jupyter kernels, and inference processes are not
+signalled.
+
+## 8. Qualification
+
+```sh
+sunshine-managed-adapter.sh qualify --json
+```
+
+This runs a bounded 1080p60 NVENC encode and samples
+`nvidia-smi encodersessions`. It reports encoder latency, not client decode or
+network RTT. For an active stream it also reads the codec Sunshine actually
+created after `CLIENT CONNECTED`. See `receipts/nvenc-1080p60-agora-one.json`.
+
+## 9. Rollback
+
+The adapter owns no package install. Use the manager for package changes:
+
+```sh
+sudo apt-get remove -y sunshine
+```
+
+State under `~/.local/state/mycelium/sunshine-managed-spore` is intentionally
+left in place for inspection and can be removed separately.
+
+## 10. Host input access (Agora One, 2026-12-12)
+
+The distro package grants `/dev/uinput` and `/dev/uhid` to the broad `input`
+group and adds `TAG+="uaccess"`. Agora One instead uses a dedicated
+`sunshine-input` group and a higher-priority local rule:
+
+```text
+/etc/udev/rules.d/70-sunshine-input-access.rules
+```
+
+It sets only `uinput`, `uhid`, and Sunshine-created virtual pads to
+`root:sunshine-input 0660`; it grants no physical `/dev/input` read access and
+does not use mode `0666`. The package rule remains for upgrades but is
+overridden for these nodes.
+
+```sh
+sudo -n modprobe uinput
+sudo -n modprobe uhid
+sudo -n groupadd --system sunshine-input
+sudo -n usermod -aG sunshine-input ajmwagar
+sudo -n udevadm control --reload-rules
+sudo -n udevadm trigger --action=add --name-match=uinput
+sudo -n udevadm trigger --action=add --name-match=uhid
+```
+
+A stale user manager keeps its old supplementary groups until the next login.
+For the current run, start the adapter in a refreshed target identity instead of
+restarting the desktop or inference services:
+
+```sh
+sudo -n -u ajmwagar env HOME=/home/ajmwagar XDG_RUNTIME_DIR=/run/user/1000   DISPLAY=:97 SUNSHINE_MANAGED_STATE_ROOT=...   sunshine-managed-adapter.sh start --bind overlay --capture x11 --display :97 --output 0
+```
+
+Do not run Sunshine as root. Rollback:
+
+```sh
+sudo -n rm -f /etc/udev/rules.d/70-sunshine-input-access.rules
+sudo -n udevadm control --reload-rules
+sudo -n udevadm trigger --action=add --name-match=uinput
+sudo -n udevadm trigger --action=add --name-match=uhid
+sudo -n gpasswd -d ajmwagar sunshine-input
+sudo -n groupdel sunshine-input
+cp ~/.config/sunshine/sunshine.conf.bak-20261212T085504Z-sunshine-access \
+  ~/.config/sunshine/sunshine.conf
+```
+
+The live 1080p60 HEVC stream and controller-event evidence is in
+`receipts/nvenc-controller-live-20261212.json`. The disposable Moonlight pairing
+was revoked after the test; the retained Sunshine log has no client certificate,
+pairing secret, PIN, or Debug pairing lines.
+
+
+## 11. RetroArch launch resources and authorized test content
+
+The managed app list is package-owned at
+`resources/sunshine-apps.json`. It adds two RetroArch entries to the existing
+Sunshine app schema:
+
+```text
+RetroArch Freedoom (open source)
+RetroArch 2048 (public domain)
+```
+
+Each `detached` entry is one command string, because Sunshine treats every
+array element as a separate command. RetroArch keeps the existing
+`~/.config/retroarch/retroarch.cfg`, so save files, save states, controller
+autoconfig and core options are not replaced by the Spore.
+
+`ajmwagar/arcade` was inspected metadata-only at commit
+`4d3d8addb0c635919aa2cdc4bfee7681220cee4f`: it contains 27 commercial ROM blobs
+and no licence or authorization statement. None of those ROMs were downloaded,
+copied, published or used. The selected authorized test content is **Freedoom
+Phase 1** (`freedoom 0.13.0-3`, BSD-3-Clause) using the public-source
+`libretro-prboom` core; the secondary 2048 core is public domain and embeds its
+content.
+
+Qualification evidence is in
+`receipts/retroarch-freedoom-qualification-20261212.json`: actual
+`hevc_nvenc` 1920x1080@60 at 14.988 Mbps, Opus 48 kHz stereo audio captured at
+both Sunshine and client sinks, and controller input that changed the Freedoom
+HUD state. The disposable pairing was revoked after the test.

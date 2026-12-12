@@ -1,0 +1,21 @@
+[2026-12-12 00:22:29.531]: Info: Screencasting with X11
+[2026-12-12 00:22:29.534]: Info: Creating encoder [h264_nvenc]
+[2026-12-12 00:22:29.556]: Info: Streaming bitrate is 1000000
+[2026-12-12 00:22:29.667]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 00:22:29.667]: Info: Streaming bitrate is 1000000
+[2026-12-12 00:22:29.711]: Info: Creating encoder [av1_nvenc]
+[2026-12-12 00:22:29.711]: Info: Streaming bitrate is 1000000
+[2026-12-12 00:22:29.720]: Info: Screencasting with X11
+[2026-12-12 00:22:29.721]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 00:22:29.721]: Info: Streaming bitrate is 1000000
+[2026-12-12 00:22:29.761]: Info: Found H.264 encoder: h264_nvenc [nvenc]
+[2026-12-12 00:22:29.761]: Info: Found HEVC encoder: hevc_nvenc [nvenc]
+[2026-12-12 00:22:29.765]: Debug: Found Host: 127.0.0.1
+[2026-12-12 00:22:29.765]: Info: Video encryption enabled
+[2026-12-12 00:22:29.765]: Info: New streaming session started [active sessions: 1]
+[2026-12-12 00:22:29.843]: Info: CLIENT CONNECTED
+[2026-12-12 00:22:29.844]: Info: Screencasting with X11
+[2026-12-12 00:22:29.849]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 00:22:29.849]: Info: Streaming bitrate is 14988000
+[2026-12-12 00:22:29.886]: Info: Minimum FPS target set to ~30fps (33.3333ms)
+[2026-12-12 00:22:49.992]: Info: CLIENT DISCONNECTED

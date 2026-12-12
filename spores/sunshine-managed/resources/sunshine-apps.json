@@ -1,0 +1,25 @@
+{
+  "env": {
+    "PATH": "$(PATH):$(HOME)/.local/bin"
+  },
+  "apps": [
+    {
+      "name": "Desktop",
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "RetroArch Freedoom (open source)",
+      "detached": [
+        "/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so /usr/share/games/doom/freedoom1.wad"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "RetroArch 2048 (public domain)",
+      "detached": [
+        "/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so"
+      ],
+      "image-path": "desktop.png"
+    }
+  ]
+}
