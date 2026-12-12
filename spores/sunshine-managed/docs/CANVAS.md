@@ -69,3 +69,13 @@ login resource must be used once for legitimate Microsoft authentication before
 the version-specific instances can launch. RetroArch uses
 the existing user config and save paths; the Spore does not replace save files
 or controller autoconfig.
+
+
+## Automatic pairing
+
+Authorized Neo/Studio clients can use the host-mediated broker at
+`http://100.80.85.86:50991/v1/pair` after Moonlight displays a PIN. The broker
+uses Geode's opaque `sunshine-web-admin` lease, checks the explicit ACL, binds
+the request to the pending overlay connection, enforces a short expiry and
+one-time nonce, and records an audit row. A replay is refused; unauthorized
+identities are refused. There is no blanket auto-approval.
