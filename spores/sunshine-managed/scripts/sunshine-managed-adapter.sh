@@ -541,10 +541,10 @@ start_instance() {
   active=$(client_count || echo 0)
   bitrate=$(log_last_bitrate || true)
   codec=$(log_active_codec || true)
-  write_contract running "$codec" "$bitrate" "$active"
   if [ "$NO_LEASE" != 1 ] && have mycelium-lease; then
     publish_lease || warn "Mycelium lease was not published; the session contract is still valid"
   fi
+  write_contract running "$codec" "$bitrate" "$active"
   say "started instance $INSTANCE pid $pid on $BIND_ADDR:$port (web $web_port, capture $CAPTURE)"
   [ "$JSON" = 1 ] && status_json || status_human
 }
