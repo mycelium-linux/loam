@@ -6,10 +6,10 @@ schema = 1
 [spore]
 id = "com.valvesoftware.steam.managed"
 name = "steam-managed"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT"
-summary = "Official Linux Steam, managed lifecycle, read-only Windows-library import and Proton status"
-description = "A managed Spore for the official Ubuntu Steam package. APT owns the system package; the native adapter owns the per-user client start/stop/status state and a bounded, read-only metadata import of the Windows Steam library into canonical Records and VFS CAS. Steam authentication stays in Valve's interactive client. The Windows NTFS library is not adopted or modified, and game payloads are not duplicated."
+summary = "Official Linux Steam, managed lifecycle, read-only library import, placement policy and Proton status"
+description = "A managed Spore for the official Ubuntu Steam package. APT owns the system package; the native adapter owns the per-user client start/stop/status state, a bounded read-only metadata import of the Windows Steam library into canonical Records and VFS CAS, and an explicit placement/durability policy over existing VFS cache, pin, eviction and replica primitives. Steam authentication stays in Valve's interactive client. Windows NTFS originals are never auto-evicted and game payloads are not replicated indiscriminately."
 homepage = "https://store.steampowered.com/linux"
 
 [engine]
@@ -54,6 +54,10 @@ media_type = "text/x-python"
 [assets.login-vnc]
 path = "scripts/steam-login-vnc.sh"
 media_type = "text/x-shellscript"
+
+[assets.policy]
+path = "scripts/steam_library_policy.py"
+media_type = "text/x-python"
 
 [assets.recipe]
 path = "recipe/steam-linux.toml"

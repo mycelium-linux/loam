@@ -45,3 +45,18 @@ steam-lifecycle-adapter.sh stop
 
 The VNC password is read by the operator's viewer from the existing 0600 file;
 no credential is copied into this package, Records, receipts or logs.
+
+## Placement/durability review
+
+```sh
+steam-lifecycle-adapter.sh policy-test
+steam-lifecycle-adapter.sh policy-plan
+steam-lifecycle-adapter.sh policy-status
+```
+
+Eligible nodes must pass OS/architecture/runtime/storage checks. FireTV is
+display-only and receives no game assets. Agora is not game-asset eligible until
+Proton is installed. Metadata is pinned locally; user saves/mods and original
+Windows libraries are never automatically evicted or replicated. Rehydratable
+game bytes may be evicted only after upstream availability is verified; when
+upstream is offline or merely assumed, an existing copy is retained.

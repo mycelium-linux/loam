@@ -37,6 +37,9 @@ Commands:
   import-plan     read-only Steam-library inventory and bounded import plan
   import-status   import state, canonical Records count and CAS summary
   import-resume   run one bounded, idempotent import batch
+  policy-plan     pin metadata and write placement/durability policy records
+  policy-status   read canonical policy records and cache pin state
+  policy-test     exercise placement fixtures and VFS pin/evict
   install         adopt an existing install, or print the exact APT command
   update          print the exact manager-owned APT upgrade command
   uninstall       print the exact manager-owned APT removal command
@@ -57,7 +60,9 @@ USAGE
 CMD=$1; shift
 case "$CMD" in
   import-plan|import-status|import-resume)
-    exec python3 "$SCRIPT_DIR/steam_library_import.py" "${CMD#import-}" "$@" ;;
+    exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_import.py" "${CMD#import-}" "$@" ;;
+  policy-plan|policy-status|policy-test)
+    exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_policy.py" "${CMD#policy-}" "$@" ;;
   login-vnc)
     exec "$SCRIPT_DIR/steam-login-vnc.sh" "$@" ;;
 esac

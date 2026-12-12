@@ -75,3 +75,23 @@ display (`:0`) and prints the loopback-only TigerVNC/VeNCrypt instructions. It
 never reads or prints the VNC password, Steam password, Steam Guard code or
 Steam session files, and it does not wake the TV. The operator authenticates
 inside Valve's own client.
+
+## Placement and durability policy
+
+`policy-plan` does not create a new registry. It evaluates content classes
+against explicit node capabilities and expresses the decision using the
+existing VFS primitives.
+
+```text
+rehydratable_game_bytes  demand-only, zero/one local copy when upstream verified;
+                         no replication; retain an existing copy while upstream is
+                         assumed/offline
+metadata_manifests       pinned local CAS entry; no blanket backup
+user_saves / user_mods   irreplaceable; no automatic eviction; explicit placement only
+original_windows_library never managed, evicted or replicated by this Spore
+```
+
+`policy-test` exercises FireTV display-only, Agora GPU host, offline-upstream and
+pinned-content fixtures, plus a disposable `cache put`/`pin`/`evict` test.
+Policy decisions and provenance are written as ordinary records in
+`fpl/avery/library`. No HD/R2/cloud replication target is created.
