@@ -1,0 +1,50 @@
+{
+  "schema": "fungos.sunshine.live-session.v1",
+  "observed_at": 1797063729,
+  "host": "agora-one",
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 3060",
+    "driver": "595.99.02",
+    "compute_capability": "8.6"
+  },
+  "client": {
+    "name": "Moonlight 6.2.0 qualification client",
+    "transport": "loopback during host qualification",
+    "decode": "software on the Xvfb qualification host; client decode latency is not claimed"
+  },
+  "capture": {
+    "backend": "x11",
+    "display": ":99",
+    "dimensions": "1920x1080"
+  },
+  "session": {
+    "client_connected": true,
+    "video_encryption": true,
+    "requested_codec": "HEVC",
+    "actual_codec": "hevc_nvenc",
+    "resolution": "1920x1080",
+    "requested_fps": 60,
+    "minimum_fps_target": 30,
+    "negotiated_bitrate_kbps": 14988,
+    "nvenc_latency_us_samples": [1604, 1597, 1571, 1578, 1511, 1511, 1471, 1392, 1408, 1489, 1508, 1538, 1535, 1524, 1519, 1514, 1508, 1501],
+    "nvenc_latency_us": {
+      "min": 1392,
+      "max": 1604,
+      "average": 1516.3
+    },
+    "nvenc_observed_fps": {
+      "min": 59,
+      "max": 63
+    }
+  },
+  "sunshine": {
+    "version": "2026.516.143833",
+    "encoder_backend": "nvenc",
+    "av1_nvenc": "unsupported by this RTX 3060/driver (reported by Sunshine, not requested)",
+    "client_disconnected": true
+  },
+  "evidence": {
+    "sunshine_log_excerpt": "nvenc-live-session-agora-one.log",
+    "qualification_environment": "isolated state directory, Xvfb :99, loopback bind, no production Sunshine state changed"
+  }
+}

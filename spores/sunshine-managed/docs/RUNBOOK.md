@@ -1,0 +1,126 @@
+# Sunshine managed Spore runbook
+
+## 1. Audit before changing anything
+
+```sh
+sunshine-managed-adapter.sh audit --json
+```
+
+Read the fresh/expired GPU observations, the existing WayVNC listener, the
+existing compositor and inference processes, and the default Sunshine config
+before starting anything. The shipped Agora One audit found:
+
+- one fresh RTX 3060 GPU observation (`gpu/a0985aa3…`) and one expired duplicate
+  (`gpu/bc97cd6b…`) from an earlier observer identity;
+- the existing remote desktop is Sway `HEADLESS-1/2` with WayVNC on
+  `127.0.0.1:5901`, not a public listener;
+- the default `~/.config/sunshine/sunshine.conf` binds the overlay address but
+  sets `origin_web_ui_allowed = wan`; the adapter intentionally uses a separate
+  state directory and `origin_web_ui_allowed = lan`;
+- the installed Sunshine user service is inactive;
+- Jupyter and GPU decode work are running and must not be restarted.
+
+## 2. Choose the capture backend honestly
+
+`wlr` captures a Wayland output. A software Sway output does not give Sunshine
+a hardware NVENC path; it can fall back to software encoders. `kms` needs a
+connected DRM output. `x11` can use an X server such as Xvfb for a disposable
+test and does negotiate NVENC on the Agora RTX 3060.
+
+Examples:
+
+```sh
+# Existing Sway output (no compositor restart)
+WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/run/user/1000/dock-desktop \
+  sunshine-managed-adapter.sh start --bind overlay --capture wlr --output HEADLESS-1
+
+# Disposable NVENC qualification (Xvfb, loopback only during the test)
+sunshine-managed-adapter.sh start --bind loopback --allow-loopback \
+  --capture x11 --display :99 --output 0
+```
+
+Never use `--bind 0.0.0.0` or `::`. The adapter refuses them.
+
+## 3. Pair one client
+
+Moonlight initiates pairing and chooses the PIN. While that request is pending:
+
+```sh
+sunshine-managed-adapter.sh pair --pin 1234 --name canvas-firetv
+```
+
+The adapter approves only that pending request. It records the event without
+the PIN. If no request is pending, the API returns `status: false`; run the
+pairing again rather than leaving an open approval.
+
+## 4. Hand Canvas the contract
+
+```sh
+sunshine-managed-adapter.sh contract --json
+```
+
+The contract is also at
+`~/.local/state/mycelium/sunshine-managed-spore/<instance>/session.json`.
+Canvas should read `endpoints`, `video`, `pairing`, and `observability`. It must
+treat `video.actual_codec` as unknown until a client has connected.
+
+## 5. Publish discovery and health
+
+`start` publishes a bounded Mycelium application lease when `mycelium-lease` is
+installed. The lease is withdrawn by `stop`; it is not a public DNS record.
+
+The Pulse watchdog is opt-in:
+
+```sh
+sunshine-managed-adapter.sh pulse-plan
+sunshine-managed-adapter.sh pulse-install --write
+```
+
+The watchdog calls `status --json`; it never restarts a session.
+
+## 6. Credentials
+
+The first start needs a Sunshine web admin credential. Prefer Geode:
+
+```sh
+geode exec --profile sunshine-web-admin -- \
+  sunshine-managed-adapter.sh start --bind overlay
+```
+
+with a profile that names `geode://sunshine/agora/web-admin`, purpose
+`sunshine.web.admin`, and `env = "SUNSHINE_ADMIN_PASSWORD"`. Otherwise the
+adapter generates a random secret in its private state directory. The secret is
+used once to create Sunshine's salted credential file and is never written to a
+log, receipt, session contract, or package.
+
+## 7. Stop
+
+```sh
+sunshine-managed-adapter.sh stop
+```
+
+Only the process group carrying this instance's `SUNSHINE_MANAGED_RUN_ID` is
+stopped. Sway, WayVNC, Jupyter kernels, and inference processes are not
+signalled.
+
+## 8. Qualification
+
+```sh
+sunshine-managed-adapter.sh qualify --json
+```
+
+This runs a bounded 1080p60 NVENC encode and samples
+`nvidia-smi encodersessions`. It reports encoder latency, not client decode or
+network RTT. For an active stream it also reads the codec Sunshine actually
+created after `CLIENT CONNECTED`. See `receipts/nvenc-1080p60-agora-one.json`.
+
+## 9. Rollback
+
+The adapter owns no package install. Use the manager for package changes:
+
+```sh
+sudo apt-get remove -y sunshine
+```
+
+State under `~/.local/state/mycelium/sunshine-managed-spore` is intentionally
+left in place for inspection and can be removed separately.

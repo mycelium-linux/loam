@@ -1,0 +1,18 @@
+schema = "mycelium.desktop-catalog.recipe.v1"
+id = "dev.lizardbyte.app.Sunshine"
+name = "Sunshine"
+version = "2026.516.143833"
+license = "GPL-3.0-or-later"
+license_source = "https://github.com/LizardByte/Sunshine/blob/master/LICENSE"
+source = "https://github.com/LizardByte/Sunshine"
+provider = "apt"
+kind = "package"
+package = "sunshine"
+ownership = "manager-managed"
+rollback = "manager-managed"
+elevation = "system-owner"
+notes = [
+  "APT owns install, update and removal; the adapter never calls sudo.",
+  "The managed instance uses an isolated state directory and never edits ~/.config/sunshine.",
+  "Moonlight remains a separate client; this recipe does not bundle or relicense it.",
+]
