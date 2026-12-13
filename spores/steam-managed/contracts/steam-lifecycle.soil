@@ -1,0 +1,45 @@
+; SPDX-License-Identifier: MIT
+; Typed lifecycle contract for com.valvesoftware.steam.managed.
+;
+; This file is data, not a second registry. The reviewed Python/native adapter
+; refuses an action not declared here, and the canonical records it writes are
+; named below. Steam remains the authority for depot verification and updates.
+(steam-lifecycle
+  (schema 1)
+  (owner "com.valvesoftware.steam.managed")
+  (book "fpl/avery/library")
+
+  (records
+    (steam_lifecycle_plan
+      (schema "mycelium.library/steam_lifecycle_plan@1")
+      (key "plan_digest"))
+    (steam_content_lifecycle
+      (schema "mycelium.library/steam_content_lifecycle@1")
+      (key "appid/source"))
+    (steam_content_run
+      (schema "mycelium.library/steam_content_run@1")
+      (key "manifest_cid"))
+    (steam_hydration
+      (schema "mycelium.library/steam_hydration@1")
+      (key "appid")))
+
+  (actions
+    (action "plan"
+      (mutates false)
+      (requires "source:read-only" "budget:disk"))
+    (action "ingest"
+      (mutates true)
+      (requires "lease:exclusive" "source:read-only" "budget:disk")
+      (writes "cas:content" "cas:manifest"))
+    (action "hydrate"
+      (mutates true)
+      (requires "lease:exclusive" "steam:quiescent" "budget:disk" "reflink-or-copy")
+      (writes "steam:common" "receipt:hydration")
+      (forbids "hardlink:immutable-cas" "write:steam-acf" "steam:download"))
+    (action "post-update-ingest"
+      (mutates true)
+      (requires "lease:exclusive" "steam:quiescent" "budget:disk")
+      (writes "cas:content" "cas:manifest"))
+    (action "status"
+      (mutates false)
+      (requires "read:state"))))

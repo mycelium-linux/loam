@@ -37,6 +37,12 @@ Commands:
   import-plan     read-only Steam-library inventory and bounded import plan
   import-status   import state, canonical Records count and CAS summary
   import-resume   run one bounded, idempotent import batch
+  content-plan    typed Windows/Linux reuse, budget and hydration plan
+  content-ingest  incremental Windows -> canonical CAS manifest/content
+  content-hydrate stage CAS into a writable Linux Steam library (reflink/copy)
+  content-post-update-ingest  post-update Linux -> CAS after Steam quiescence
+  content-status  manifest, hydration and lease status
+  content-contract print the Soil lifecycle contract
   policy-plan     pin metadata and write placement/durability policy records
   policy-status   read canonical policy records and cache pin state
   policy-test     exercise placement fixtures and VFS pin/evict
@@ -63,6 +69,8 @@ CMD=$1; shift
 case "$CMD" in
   import-plan|import-status|import-resume)
     exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_import.py" "${CMD#import-}" "$@" ;;
+  content-plan|content-ingest|content-hydrate|content-post-update-ingest|content-status|content-contract)
+    exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_content_lifecycle.py" "${CMD#content-}" "$@" ;;
   policy-plan|policy-status|policy-test)
     exec env PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/steam_library_policy.py" "${CMD#policy-}" "$@" ;;
   materialize-plan|reclaim-test)

@@ -17,6 +17,12 @@ steam-lifecycle-adapter.sh login-vnc
 steam-lifecycle-adapter.sh import-plan
 steam-lifecycle-adapter.sh import-status
 steam-lifecycle-adapter.sh import-resume
+steam-lifecycle-adapter.sh content-plan
+steam-lifecycle-adapter.sh content-ingest
+steam-lifecycle-adapter.sh content-hydrate
+steam-lifecycle-adapter.sh content-post-update-ingest
+steam-lifecycle-adapter.sh content-status
+steam-lifecycle-adapter.sh content-contract
 steam-lifecycle-adapter.sh install
 steam-lifecycle-adapter.sh update
 steam-lifecycle-adapter.sh uninstall
@@ -115,3 +121,25 @@ verified` is an explicit claim that a real Steam login/entitlement/CDN check
 succeeded. Original Windows-library paths are outside VFS and are never in the
 plan. `reclaim-test` proves the disposable pinned-metadata/unpinned-game fixture
 with `cache evict` + `gc`.
+
+
+## Reusable content lifecycle
+
+`content-plan` inventories the priority Windows apps (Stellaris, Bannerlord,
+Kerbal Space Program, Terraria) and reports Windows/Linux presence, reuse class,
+disk budget and Steam quiescence. `content-ingest` writes incremental whole-file
+CID manifests into the existing VFS CAS; it is resumable, skips unchanged
+size+mtime entries, pins the manifest and refuses a writable source mount.
+
+`content-hydrate` stages only Proton-Windows apps (Stellaris/Bannerlord) into the
+writable Linux `steamapps/common` tree. It takes an exclusive lease, requires
+Steam quiescence, checks free space, and writes via reflink when supported or a
+normal copy otherwise. It never hardlinks the immutable CAS and never overwrites
+a file it did not hydrate. KSP/Terraria are native-platform split: Windows bytes
+may be archived, but are not mixed into a native Linux depot.
+
+Steam remains the depot authority. After hydration the operator runs Steam's own
+Verify integrity/update; Steam keeps matching bytes and downloads only missing
+platform-specific bytes. After quiescence, `content-post-update-ingest` records
+the new Linux manifest. No ACF, libraryfolders, NTFS source, or partition is
+written. The typed contract is `contracts/steam-lifecycle.soil`.

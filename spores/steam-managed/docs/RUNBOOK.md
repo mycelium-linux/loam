@@ -73,3 +73,24 @@ steam-lifecycle-adapter.sh reclaim-test     # disposable pin/evict/gc proof
 Do not pass `--upstream verified` unless a real Steam login/entitlement/CDN
 availability check has completed. No game is downloaded by the dry run and no
 original Windows file is deleted.
+
+
+## Reusable content lifecycle (Windows assets -> CAS -> Linux/Proton)
+
+```sh
+steam-lifecycle-adapter.sh content-contract
+steam-lifecycle-adapter.sh content-plan --json
+# Incremental, resumable; default 8 GiB/run and 8 GiB free-space headroom.
+steam-lifecycle-adapter.sh content-ingest --apps 281990 261550 220200 105600
+# Stop Steam first. Stellaris/Bannerlord are Proton reuse; KSP/Terraria are
+# native-platform split and will not be staged from Windows bytes.
+steam-lifecycle-adapter.sh content-hydrate --apps 281990 261550
+# In Steam: Verify integrity / update. Steam downloads only missing bytes.
+# After Steam is quiescent:
+steam-lifecycle-adapter.sh content-post-update-ingest --apps 281990 261550 220200 105600
+steam-lifecycle-adapter.sh content-status
+```
+
+Hydration is reflink-or-copy and never hardlinks the immutable CAS. No ACF,
+libraryfolders, NTFS source, or partition is written. See
+[`CONTENT-LIFECYCLE.md`](CONTENT-LIFECYCLE.md).
