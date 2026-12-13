@@ -15,13 +15,19 @@ A Loam image artifact is delivered into the app-private
 activation record is:
 
 ```json
-{"module":"hysteresis.wasm","revision":"loam:image:<cid-or-revision>"}
+{"module":"hysteresis.wasm","revision":"loam:image:<cid-or-revision>","sha256":"<artifact digest>"}
 ```
 
 The module is a core-Wasm Spore that consumes the canonical
 `soil:surface@0.1.0` contract. `SoilSurface` polls the record (and watches the
-directory) and hot-swaps the image when `module` or `revision` changes. No APK
-rebuild or reinstall is required for a policy/image revision.
+directory) and hot-swaps the image when `module` or `revision` changes. An
+optional `sha256` refuses bytes that do not match the delivered Loam artifact.
+No APK rebuild or reinstall is required for a policy/image revision.
+
+Removing `active.json` closes the dynamic surface and restores the embedded
+Canvas guest. A failed new activation keeps the previous good surface alive,
+and three consecutive frame failures recreate the active image from the last
+good record. This is reconnect/rollback of the surface, not a second registry.
 
 This is not a second registry or protocol:
 
@@ -87,4 +93,7 @@ input proof. Both run through the exact runtime used by the Android JNI bridge.
   adapter is mechanism only.
 * The current Hysteresis browser canary is not yet a `soil:surface` producer;
   wiring that producer is a Soil Director task, not a parallel protocol here.
+* The current Loam surface transport is same-uid Unix `ui.sock`/`control.sock`.
+  It is not reachable from the Android app sandbox, so this adapter runs the
+  image on device rather than inventing a public/LAN transport.
 * No public listener, auth bypass or hardcoded Hysteresis policy was added.

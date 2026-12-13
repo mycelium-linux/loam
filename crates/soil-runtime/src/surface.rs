@@ -368,4 +368,14 @@ mod tests {
         let mut scene = SurfaceScene::new(&probe(1), 64, 64, 1.0).unwrap();
         assert!(scene.present().is_err());
     }
+
+    #[test]
+    fn failed_reload_keeps_the_previous_surface_usable() {
+        let mut good = SurfaceScene::new(&probe(1), 128, 128, 1.0).unwrap();
+        let before = good.present().unwrap();
+        assert!(SurfaceScene::new(b"not wasm", 128, 128, 1.0).is_err());
+        let after = good.present().unwrap();
+        assert_eq!(after.pixels, before.pixels);
+        assert!(after.generation >= before.generation);
+    }
 }
