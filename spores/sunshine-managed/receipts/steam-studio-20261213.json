@@ -24,8 +24,9 @@
     "nvenc_average_fps": 60,
     "nvenc_average_latency_us": 755,
     "audio": "Opus 48kHz 2ch 96kbps LOWDELAY",
-    "client": "FireTV Moonlight",
-    "current_screen": "Steam QR login"
+    "client": "FireTV Moonlight, connected 83s then disconnected; FireTV now Hulu",
+    "current_screen": "Steam QR login remains on host :94",
+    "nvenc_measurement": "1 active session, average 60 FPS, average latency 755 us during the 83s client session"
   },
   "steam": {
     "steamid": 0,
@@ -81,5 +82,10 @@
     "sunshine_log": "~/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.log",
     "session": "~/.local/state/mycelium/sunshine-managed-spore/arcade/session.json",
     "nvidia_smi": "Active Sessions 1, Average FPS 60, Average Latency 755"
-  }
+  },
+  "notes": [
+    "FireTV is now in Hulu; do not interrupt it. Use Mac Studio Moonlight or wait for FireTV.",
+    "No human gameplay was performed; no save/reconnect test.",
+    "Stellaris native Linux depot is absent; Windows-only copy is on read-only noexec NTFS."
+  ]
 }

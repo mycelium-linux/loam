@@ -4,24 +4,28 @@
 
 - Hardware display: isolated NVIDIA Xorg `:94`, virtual `DP-1`, **1920x1080**.
 - Managed Sunshine arcade instance: `192.168.2.67:48999`, X11 capture, NVENC.
-- Current client: FireTV Moonlight -> Steam QR login screen.
-- Measured encoder: `nvidia-smi` encoder stats **1 active session, average 60 FPS**
-  and Sunshine `h264_nvenc`; Opus **48 kHz, 2ch, 96 kbps LOWDELAY** initialized.
-  This is login-screen transport evidence, not game audio or human gameplay.
+- FireTV Moonlight connected for **83 seconds** to the Steam QR login, then the
+  FireTV switched to Hulu. Do not interrupt that Hulu session.
+- Measured during those 83 seconds: `nvidia-smi` encoder stats **1 active session,
+  average 60 FPS**, Sunshine `h264_nvenc`; Opus **48 kHz, 2ch, 96 kbps LOWDELAY**
+  initialized. This is login-screen transport evidence, not game audio or human
+  gameplay.
+- The Steam QR login remains live on the host display for Mac Studio or a later
+  FireTV session.
 
 ## Founder action required now
 
 Steam is at its login QR (`steamid=0`). I do not have and will not extract
 credentials. Complete **one** of:
 
-1. On FireTV: the live Moonlight stream is already showing the QR. Scan it with
-   the Steam Mobile app, or use a Moonlight keyboard for account/password and
-   Steam Guard.
-2. On Mac Studio: add Moonlight host **192.168.2.67**, port **48999**, pair, and
+1. On Mac Studio: add Moonlight host **192.168.2.67**, port **48999**, pair, and
    open the Steam session. Approve a pending PIN through the arcade web UI at
    `https://192.168.2.67:49000` (admin password is in
    `~/.local/state/mycelium/sunshine-managed-spore/arcade/admin-password`;
    do not share it in chat).
+2. On FireTV: after the current Hulu session ends, open Moonlight -> Agora
+   Canvas -> Steam/Desktop. Scan the QR with Steam Mobile, or use a Moonlight
+   keyboard for account/password and Steam Guard. Do not interrupt Hulu.
 
 Reply when Steam is signed in. Do not send the password or Steam Guard code to
 the agent.
