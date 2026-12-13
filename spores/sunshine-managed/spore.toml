@@ -114,6 +114,10 @@ media_type = "text/markdown"
 path = "resources/canvas-games.json"
 media_type = "application/json"
 
+[assets.canvas-sunshine-service]
+path = "scripts/install-canvas-sunshine-service.sh"
+media_type = "text/x-shellscript"
+
 [assets.canvas-input-service]
 path = "scripts/install-canvas-input-service.sh"
 media_type = "text/x-shellscript"

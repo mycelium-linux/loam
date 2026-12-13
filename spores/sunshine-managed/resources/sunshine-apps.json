@@ -59,7 +59,7 @@
     {
       "name": "Cemu Space Game (open-source homebrew)",
       "detached": [
-        "/home/ajmwagar/.local/bin/canvas-cemu -g /home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"
+        "/home/ajmwagar/.local/bin/canvas-cemu -f -g /home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"
       ],
       "image-path": "desktop.png"
     },
