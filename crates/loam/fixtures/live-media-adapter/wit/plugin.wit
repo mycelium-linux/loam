@@ -1,0 +1,6 @@
+package fungos:live-media-adapter@0.1.0;
+
+world plugin {
+  export soil:live-media/control@0.1.0;
+  import loam:plugin/ipc@0.1.0;
+}

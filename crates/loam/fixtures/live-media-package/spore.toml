@@ -1,0 +1,25 @@
+schema = 1
+
+[spore]
+id = "fungos.live-media"
+name = "live-media"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+summary = "Native NVENC live-media sessions behind the soil:live-media plugin"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+
+[module]
+path = "module.wasm"
+
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+
+[plugin]
+sidecar = "bin/loam-live-media"
+
+[grants]
+"loam:plugin" = "0.1.0"

@@ -1,0 +1,25 @@
+[package]
+name = "loam-live-media"
+description = "Native live-media session sidecar for the Soil live-media plugin"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "loam_live_media"
+
+[[bin]]
+name = "loam-live-media"
+path = "src/bin/loam-live-media.rs"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+unibus-media = { git = "https://github.com/mycelium-linux/unibus.git", rev = "8bf8f79" }
+
+[dev-dependencies]
+tempfile = "3"

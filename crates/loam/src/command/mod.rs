@@ -158,6 +158,7 @@ pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:unibus",
     "soil:mcp",
     "soil:streams",
+    "soil:live-media",
 ];
 
 #[derive(Debug, Clone)]

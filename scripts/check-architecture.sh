@@ -12,6 +12,7 @@ allowed = {
     "loam",
     "loam-surface",
     "loam-media",
+    "loam-live-media",
     "loam-consent",
     "loam-ble-api",
     "loam-ble-host",
@@ -21,7 +22,9 @@ allowed = {
     "soil-inference-host",
     "soil-scrub",
 }
-allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-solidcraft"}
+allowed_bins = {
+    "loam", "loam-ble-host", "loam-live-media", "loam-mcp", "loamd", "loam-solidcraft",
+}
 forbidden = (
     "soil-lang", "soil-abi", "soil-ui", "soil-layout", "soil-scene",
     "soil-canvas", "soil-terminal", "soil-marbles", "soil-crm",

@@ -1,0 +1,45 @@
+{
+  "checks": {
+    "direct_udp_datagram": true,
+    "receiver_measured_decode": true,
+    "session_affinity_attach": true,
+    "stale_epoch_fenced": true,
+    "stop_withdrew_lease": true,
+    "typed_start": true
+  },
+  "host": {
+    "gpu": "NVIDIA GeForce RTX 3060, 595.99.02",
+    "gst_launch": "gst-launch-1.0"
+  },
+  "measured": {
+    "receiver_decode_p50_us": 845,
+    "receiver_pipeline": {
+      "p50_us": 984,
+      "p95_us": 1166,
+      "samples": 102
+    },
+    "sender_encode_p50_us": 1288,
+    "sender_pipeline": {
+      "p50_us": 1819,
+      "p95_us": 2275,
+      "samples": 104
+    },
+    "start_to_first_udp_ms": 443.44
+  },
+  "notes": [
+    "This is measured local pipeline transit, not glass-to-glass latency.",
+    "The sender and receiver are separate GStreamer processes; their samples are not paired per frame.",
+    "No live stream, display, or pre-existing GPU process was stopped or replaced."
+  ],
+  "pipeline": {
+    "bitrate_kbps": 6000,
+    "decoder": "nvh264dec",
+    "encoder": "nvh264enc",
+    "fps": 30,
+    "height": 720,
+    "source": "synthetic videotestsrc",
+    "transport": "direct UDP MPEG-TS on loopback",
+    "width": 1280
+  },
+  "schema": "loam.live-media.nvenc-qualification.v1"
+}

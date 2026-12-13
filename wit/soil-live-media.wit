@@ -1,0 +1,67 @@
+// Soil-facing live-media session contract.
+//
+// The wasm adapter owns this interface. A trusted native sidecar owns the
+// session process, direct media endpoint, Mycelium lease and epoch fencing.
+package soil:live-media@0.1.0;
+
+interface control {
+  enum error {
+    denied,
+    invalid,
+    unavailable,
+    io,
+    conflict,
+    stale-epoch,
+    not-found,
+    unsupported,
+  }
+
+  record start-request {
+    stream-id: string,
+    source-id: string,
+    display-name: string,
+    zone: string,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate-kbps: u32,
+    ttl-secs: u64,
+  }
+
+  record media-session {
+    session-id: string,
+    epoch: u64,
+    state: string,
+    node-id: string,
+    stream-id: string,
+    source-id: string,
+    media-endpoint: string,
+    control-endpoint: string,
+    /// Canonical `media.video_stream.v1` JSON, already validated by the host.
+    descriptor-json: string,
+    lease-expires-at-unix-ms: u64,
+    error: option<string>,
+  }
+
+  record attachment {
+    session-id: string,
+    epoch: u64,
+    media-endpoint: string,
+    descriptor-json: string,
+    /// `session-id:epoch`; callers must send the same epoch on control calls.
+    affinity: string,
+  }
+
+  record discovery {
+    selected: option<media-session>,
+    candidates: list<media-session>,
+  }
+
+  start: func(request: start-request) -> result<media-session, error>;
+  status: func(session-id: string) -> result<media-session, error>;
+  attach: func(session-id: string, epoch: u64) -> result<attachment, error>;
+  stop: func(session-id: string, epoch: u64) -> result<media-session, error>;
+  reconnect: func(session-id: string, epoch: u64) -> result<media-session, error>;
+  discover: func(name: string, session-id: option<string>) -> result<discovery, error>;
+  health: func(session-id: option<string>) -> result<list<media-session>, error>;
+}

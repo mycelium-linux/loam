@@ -32,6 +32,9 @@ for world in \
     crates/loam-media/wit \
     crates/loam/wit/plugin \
     crates/loam/fixtures/mcp-adapter/wit \
+    crates/loam/fixtures/live-media-adapter/wit \
+    crates/loam/fixtures/live-media-client/wit \
+    wit/soil-live-media.wit \
     wit/soil-command
 do
     wasm-tools component wit "$world" >/dev/null
@@ -48,3 +51,4 @@ check_wit_package wit/soil-records.wit soil:records@0.1.0
 check_wit_package wit/soil-inference.wit soil:inference@0.3.0
 check_wit_package crates/loam/wit/http soil:http@0.2.0
 check_wit_package crates/loam/wit/stream soil:streams@0.1.0
+check_wit_package wit/soil-live-media.wit soil:live-media@0.1.0

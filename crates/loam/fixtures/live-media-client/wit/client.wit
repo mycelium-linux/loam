@@ -1,0 +1,6 @@
+package fungos:live-media-client@0.1.0;
+
+world guest {
+  import soil:live-media/control@0.1.0;
+  export wasi:cli/run@0.2.4;
+}

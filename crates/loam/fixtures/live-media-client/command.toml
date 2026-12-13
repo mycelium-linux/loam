@@ -1,0 +1,7 @@
+schema = 1
+[command]
+name = "live-media-client"
+version = "0.1.0"
+summary = "exercise the live-media plugin end to end"
+module = "module.wasm"
+requires = ["soil:live-media"]

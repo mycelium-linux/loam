@@ -47,6 +47,17 @@ The script builds:
 - the `soil:mcp` wasm adapter
 - a sealed local test package under `target/loam-mcp-plugin`
 
+The live-media sidecar has a separate end-to-end check:
+
+```sh
+scripts/test-live-media-e2e.sh
+```
+
+It builds the `soil:live-media` adapter and consumer, installs the provider Spore
+and command, and runs start/attach/reconnect/stale-epoch/discover/stop through
+the native sidecar. The NVENC latency qualification is
+`scripts/qualify-live-media-nvenc.py`.
+
 The printer at the end names the package directory. Copy it under
 `~/.local/share/fungos/spores/` to test it through the default roots.
 

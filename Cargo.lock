@@ -3361,6 +3361,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "loam-live-media"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "unibus-media",
+]
+
+[[package]]
 name = "loam-media"
 version = "0.1.0"
 dependencies = [
@@ -5969,6 +5981,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stream-descriptors"
+version = "0.1.0"
+source = "git+https://github.com/mycelium-linux/unibus.git?rev=8bf8f79#8bf8f79e48252feacd4ba84a04a5c8d3c0a91a9a"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6631,6 +6652,19 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "unibus-media"
+version = "0.1.0"
+source = "git+https://github.com/mycelium-linux/unibus.git?rev=8bf8f79#8bf8f79e48252feacd4ba84a04a5c8d3c0a91a9a"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "stream-descriptors",
+ "unibus",
 ]
 
 [[package]]
