@@ -1,0 +1,113 @@
+{
+  "schema": "canvas.media-pcie-audit.v1",
+  "observed_at": "2026-12-13",
+  "host": "agora-one",
+  "read_only": true,
+  "purchases": false,
+  "hardware_changes": false,
+  "board": {
+    "vendor": "Micro-Star International Co., Ltd.",
+    "product": "MPG X570 GAMING EDGE WIFI (MS-7C37)",
+    "smbios": "2.8"
+  },
+  "pcie": {
+    "gpu": {
+      "pci": "2d:00.0",
+      "name": "NVIDIA GeForce RTX 3060",
+      "driver": "595.99.02",
+      "lnk_cap": "16GT/s x16",
+      "lnk_sta_idle": "2.5GT/s x16"
+    },
+    "gpu_root_port": {
+      "pci": "00:03.1",
+      "lnk_cap": "16GT/s x16",
+      "lnk_sta_idle": "2.5GT/s x16"
+    },
+    "chipset_upstream": {
+      "pci": "20:00.0",
+      "lnk_cap": "16GT/s x8",
+      "lnk_sta": "16GT/s x4 (downgraded)"
+    },
+    "slots": [
+      {
+        "designation": "J10",
+        "type": "PCIe x16",
+        "usage": "In Use",
+        "width": "x16"
+      },
+      {
+        "designation": "J3600",
+        "type": "PCIe x8",
+        "usage": "Available",
+        "width": "x8"
+      },
+      {
+        "designation": "J3708",
+        "type": "PCIe x4",
+        "usage": "Available",
+        "width": "x4"
+      },
+      {
+        "designation": "J3702",
+        "type": "PCIe x1",
+        "usage": "Available",
+        "width": "x1"
+      },
+      {
+        "designation": "J3703",
+        "type": "PCIe x1",
+        "usage": "In Use",
+        "width": "x1"
+      }
+    ],
+    "capture_devices": [],
+    "video_devices": [],
+    "v4l2_ctl_installed": false
+  },
+  "nvr": {
+    "implementation_paths": [
+      "crates/canvas-frigate/src/lib.rs",
+      "crates/canvas-frigate/src/main.rs",
+      "crates/canvas-frigate/src/bin/observer.rs",
+      "crates/canvas-media-edge/src/lib.rs",
+      "crates/canvas-media-edge/src/main.rs",
+      "crates/canvas-media-edge/src/bin/canvas-qemu-stream.rs",
+      "crates/canvas-linux/src/camera.rs",
+      "config/demo/frigate-live.json",
+      "config/deploy/home-pi/media-birdseye.json",
+      "config/deploy/home-pi/frigate-observer.json"
+    ],
+    "contracts": [
+      "camera.stream.v1",
+      "media.video_stream.v1",
+      "camera.detections.v1"
+    ],
+    "tests": {
+      "canvas-frigate": 7,
+      "canvas-media-edge": 6,
+      "unibus-media": 15
+    },
+    "nvenc_latency_us": {
+      "live_hevc_avg": 1516.3,
+      "live_hevc_range": [
+        1392,
+        1604
+      ],
+      "controller_hevc_avg": 1551.25,
+      "h264_bench_avg": 4542,
+      "note": "encoder session only"
+    }
+  },
+  "proposal": {
+    "hdmi_matrix": "VideoStream announcements (RTSP/SRT/UDP MPEG-TS) + media-edge + live_video; matrix adapter owns creds/endpoints",
+    "hdmi_capture": "CameraStream/VideoStream + compiled allowlisted capture->NV12->nvh264enc plan; reuse QemuRfbH264UdpRuntime shape",
+    "interactive": "canvas-qemu-stream NVENC shape (zerolatency, bframes=0, no lookahead, 1-frame leaky queue)",
+    "do_not_duplicate": "reuse Surf FrameSource for browser; Sunshine X11/KMS+NVENC for desktop/game"
+  },
+  "blockers": [
+    "no capture/V4L2/HDMI device on host",
+    "SMBIOS available slots do not prove lanes/clearance/PSU",
+    "NVENC receipts are encoder-only, no glass-to-glass",
+    "NVR JPEG wall path is not interactive"
+  ]
+}
