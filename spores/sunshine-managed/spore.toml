@@ -134,6 +134,19 @@ media_type = "text/x-shellscript"
 path = "resources/virtual-pad.c"
 media_type = "text/x-c"
 
+
+[assets.steam-studio]
+path = "docs/STEAM_STUDIO_P0.md"
+media_type = "text/markdown"
+
+[assets.xorg-nvidia-virtual-1080p]
+path = "resources/xorg/xorg-nvidia-virtual-1080p.conf"
+media_type = "text/plain"
+
+[assets.xorg-start-94]
+path = "scripts/start-canvas-xorg-94.sh"
+media_type = "text/x-shellscript"
+
 [assets.xorg-nvidia-headless]
 path = "resources/xorg-nvidia-headless.conf"
 media_type = "text/plain"

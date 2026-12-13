@@ -1,0 +1,85 @@
+{
+  "schema": "canvas.steam.studio-p0.v1",
+  "observed_at": "2026-12-13",
+  "host": "agora-one",
+  "no_neo": true,
+  "founder_pid_preserved": 5053,
+  "display": {
+    "xorg": ":94",
+    "virtual_output": "DP-1",
+    "geometry": "1920x1080",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "driver": "595.99.02"
+  },
+  "sunshine": {
+    "instance": "arcade",
+    "bind": "192.168.2.67:48999",
+    "capture": "x11",
+    "display": ":94",
+    "resolution": "1920x1080",
+    "fps": 60,
+    "max_bitrate_kbps": 20000,
+    "codec": "h264_nvenc",
+    "nvenc_active_sessions": 1,
+    "nvenc_average_fps": 60,
+    "nvenc_average_latency_us": 755,
+    "audio": "Opus 48kHz 2ch 96kbps LOWDELAY",
+    "client": "FireTV Moonlight",
+    "current_screen": "Steam QR login"
+  },
+  "steam": {
+    "steamid": 0,
+    "state": "login required",
+    "guard": "founder interactive",
+    "library_roots": [
+      "/home/ajmwagar/.steam/debian-installation"
+    ],
+    "read_only_library": "/mnt/steam-ro/SteamLibrary (ro,nosuid,nodev,noexec)"
+  },
+  "games": {
+    "stellaris": {
+      "appid": 281990,
+      "installed_windows_bytes": 29279984251,
+      "native_linux_binary": false,
+      "blocker": "Linux depot not installed; Windows build only"
+    },
+    "bannerlord": {
+      "appid": 261550,
+      "installed_windows_bytes": 62545639316,
+      "proton_required": true,
+      "local_link": "~/.steam/debian-installation/steamapps/common/Mount & Blade II Bannerlord -> /mnt/steam-ro/...",
+      "manifest_copied": true,
+      "launch_tested": false
+    }
+  },
+  "leases": {
+    "founder": "active PID 6347, 240s renewal",
+    "arcade": "disabled",
+    "conflict": false
+  },
+  "disk": {
+    "free_gb": 42,
+    "stellaris_windows_gb": 28,
+    "bannerlord_windows_gb": 59
+  },
+  "qualified": {
+    "nvenc_1080p60": true,
+    "opus_initialized": true,
+    "game_audio": false,
+    "stellaris_mouse_keyboard": false,
+    "bannerlord_controller": false,
+    "reconnect_save": false,
+    "human_gameplay_30min": false
+  },
+  "blockers": [
+    "Steam login/Steam Guard requires founder",
+    "native Linux Stellaris depot not installed",
+    "Bannerlord Proton not launched; read-only noexec NTFS may block",
+    "game audio/input/save/30-min human session not yet tested"
+  ],
+  "evidence": {
+    "sunshine_log": "~/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.log",
+    "session": "~/.local/state/mycelium/sunshine-managed-spore/arcade/session.json",
+    "nvidia_smi": "Active Sessions 1, Average FPS 60, Average Latency 755"
+  }
+}
