@@ -106,6 +106,18 @@ media_type = "text/x-c"
 path = "docs/EMULATORS.md"
 media_type = "text/markdown"
 
+[assets.canvas-arcade]
+path = "docs/CANVAS_ARCADE.md"
+media_type = "text/markdown"
+
+[assets.canvas-games]
+path = "resources/canvas-games.json"
+media_type = "application/json"
+
+[assets.canvas-input-service]
+path = "scripts/install-canvas-input-service.sh"
+media_type = "text/x-shellscript"
+
 [assets.virtual-pad]
 path = "resources/virtual-pad.c"
 media_type = "text/x-c"

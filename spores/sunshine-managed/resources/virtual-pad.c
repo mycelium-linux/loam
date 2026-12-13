@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <stdlib.h>
 #include <errno.h>
 
 static int emit(int fd, int type, int code, int value)
@@ -34,7 +35,7 @@ static int syn(int fd)
     return emit(fd, EV_SYN, SYN_REPORT, 0);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
     if (fd < 0) {
@@ -90,9 +91,12 @@ int main(void)
         close(fd);
         return 1;
     }
-    fprintf(stdout, "created Canvas Test Gamepad\n");
+    int delay = argc > 1 ? atoi(argv[1]) : 1;
+    if (delay < 0) delay = 0;
+    fprintf(stdout, "created Canvas Test Gamepad delay=%ds\n", delay);
     fflush(stdout);
     sleep(1);
+    if (delay > 0) sleep(delay);
 
     /* Move the left stick and press buttons in a visible sequence. */
     emit(fd, EV_ABS, ABS_X, 20000); syn(fd); sleep(1);

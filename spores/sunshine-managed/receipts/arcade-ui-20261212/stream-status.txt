@@ -1,0 +1,6 @@
+state=running
+active_codec=hevc_nvenc
+active_bitrate_kbps=8908000
+active_clients=1
+contract=/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/arcade/session.json
+sunshine_log=/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.log

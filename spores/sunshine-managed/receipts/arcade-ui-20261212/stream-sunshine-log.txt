@@ -1,0 +1,8 @@
+[2026-12-12 16:55:52.804]: Info: Streaming bitrate is 1000000
+[2026-12-12 16:55:52.845]: Info: Creating encoder [av1_nvenc]
+[2026-12-12 16:55:52.846]: Info: Streaming bitrate is 1000000
+[2026-12-12 16:55:52.854]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 16:55:52.855]: Info: Streaming bitrate is 1000000
+[2026-12-12 16:55:52.920]: Info: CLIENT CONNECTED
+[2026-12-12 16:55:52.925]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 16:55:52.926]: Info: Streaming bitrate is 8908000

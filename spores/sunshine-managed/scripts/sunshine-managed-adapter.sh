@@ -360,8 +360,11 @@ PY
     SUNSHINE_CONF="$CONF" \
     SUNSHINE_PRESERVED_BEFORE="$SNAPSHOT_BEFORE" \
     SUNSHINE_PRESERVED_AFTER="$SNAPSHOT_AFTER" \
+    SUNSHINE_APPS_JSON="$APPS_FILE" \
+    SUNSHINE_GAMES_JSON="$PACKAGE_DIR/resources/canvas-games.json" \
+    SUNSHINE_LOCAL_NODE="$(find_node_id 2>/dev/null || true)" \
     python3 - <<'PY'
-import datetime,json,os
+import datetime,json,os,shlex
 read=lambda k: os.environ.get("SUNSHINE_"+k,"")
 def snapshot(path):
     try:
@@ -377,7 +380,38 @@ if bind:
     cls = "overlay" if bind==overlay else "lan" if bind==lan else "bound"
     endpoints.append({"class":cls,"host":bind,"port":port,"transport":"tcp"})
 codec=read("CODEC") or None
+# Canvas launch capability: map backend-independent game ids to the exact host
+# app argv so a client can launch the title directly, never the emulator UI.
+host_apps={}
+try:
+    for app in json.load(open(read("APPS_JSON"))).get("apps",[]):
+        host_apps[app.get("name")]=app
+except Exception:
+    pass
+canvas_apps=[]
+try:
+    for game in json.load(open(read("GAMES_JSON"))).get("games",[]):
+        app=host_apps.get(game.get("app"))
+        if not app:
+            continue
+        raw=app.get("detached") or app.get("command") or []
+        command=[]
+        for part in raw:
+            command.extend(shlex.split(part) if isinstance(part,str) else [str(part)])
+        if not command:
+            continue
+        canvas_apps.append({"name":game["app"],
+                            "game_ids":[game["game_id"]],
+                            "command":command})
+except Exception:
+    canvas_apps=[]
+capabilities=["moonlight","gpu.lease","saves.persistent"]
+if read("CAPTURE")=="x11" and read("DISPLAY"):
+    capabilities.append("display.local")
 contract={
+  "node":read("HOST"),
+  "apps":canvas_apps,
+  "capabilities":capabilities,
   "schema":"fungos.sunshine.session.v1",
   "session_id":read("INSTANCE")+"@"+read("HOST"),
   "state":read("STATE"),

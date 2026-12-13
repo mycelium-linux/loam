@@ -1,0 +1,6 @@
+[16:50:53.364] Vulkan instance version: 1.4
+[16:50:53.403] Using GPU: NVIDIA GeForce RTX 3060
+[16:50:53.403] Vulkan: present_wait extension: supported
+[16:50:56.041] ------- Loaded title -------
+[16:50:56.263] Cubeb: available
+[16:50:56.263] Cubeb: available

@@ -1,0 +1,60 @@
+{
+  "schema": "fungos.sunshine.canvas-arcade-qualification.v1",
+  "host": "agora-one",
+  "captured_at": "2026-12-12T16:57:00Z",
+  "game": {"id": "space-game", "title": "Space Game", "license": "MIT", "platform": "Wii U"},
+  "host_capability": {
+    "manifest": "resources/canvas-games.json",
+    "contract_additive_fields": ["capabilities", "apps"],
+    "capabilities": ["moonlight", "gpu.lease", "saves.persistent", "display.local"],
+    "direct_title_command": ["/home/ajmwagar/.local/bin/canvas-cemu", "-g", "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"]
+  },
+  "local_display": {
+    "resolution": "local_display",
+    "display": ":94",
+    "cemu_device": "NVIDIA GeForce RTX 3060",
+    "vulkan_instance": "1.4",
+    "present_wait": true,
+    "audio_backend": "Cubeb",
+    "audio": {"duration_s": 8.19, "mean_db": -17.2, "max_db": -6.1},
+    "gpu_samples": {"utilization_pct": 0, "vram_mib": 422},
+    "gameplay_started": true,
+    "save_root": "/home/ajmwagar/.local/share/Cemu/mlc01"
+  },
+  "scoped_input": {
+    "unit": "canvas-virtual-pad@0.service",
+    "result": "success",
+    "exit_status": 0,
+    "device_group": "sunshine-input",
+    "device_mode": "0660",
+    "broad_input_membership": false,
+    "udev_rule": "/etc/udev/rules.d/70-canvas-arcade-input.rules"
+  },
+  "stream": {
+    "instance": "arcade",
+    "display": ":97",
+    "transport": "moonlight",
+    "state": "running",
+    "active_codec": "hevc_nvenc",
+    "active_bitrate_kbps": 8908000,
+    "active_clients": 1,
+    "client_decode": "HEVC Vulkan video decode",
+    "render_backend": "software Vulkan (lavapipe) on Xvfb",
+    "streamed_gameplay_input_advanced": false
+  },
+  "failure_states": {"stopped_host": "host_not_running"},
+  "preservation": {
+    "founder_pid_before": 5053,
+    "founder_pid_after": 5053,
+    "neo_access": false,
+    "foreground_takeover": false,
+    "gpu_passthrough_changed": false,
+    "unauthorized_downloads": false
+  },
+  "blockers": [
+    "Streamed gameplay input did not advance the Sunshine-launched Cemu title; local-display Cemu did.",
+    "Live codec/bitrate/clients are in adapter status but not refreshed into session.json.",
+    "Sunshine X11/KMS capture cannot initialize on no-scanout NVIDIA :94; stream qualified on Xvfb :97 (software Vulkan + NVENC).",
+    "Xenia unqualified: no legal homebrew XEX test title."
+  ]
+}

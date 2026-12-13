@@ -1,0 +1,4 @@
+# Canvas Arcade scoped virtual gamepad only. Matches one exact device name so
+# no physical input device and no broad /dev/input access is granted.
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{name}=="Canvas Test Gamepad", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"
+KERNEL=="js*", SUBSYSTEM=="input", ATTRS{name}=="Canvas Test Gamepad", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"

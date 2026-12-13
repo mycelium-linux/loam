@@ -1,0 +1,39 @@
+{
+  "schema": "fungos.sunshine.canvas-games.v1",
+  "note": "Host-side launch capability for backend-independent Canvas Arcade games. The app command launches the title directly, never an emulator UI. Paths and save roots never leave the host.",
+  "games": [
+    {
+      "game_id": "space-game",
+      "title": "Space Game",
+      "platform": "Wii U",
+      "license": "MIT",
+      "controller": "gamepad",
+      "content_kind": "cemu_elf",
+      "content": "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf",
+      "save_root": "/home/ajmwagar/.local/share/Cemu/mlc01",
+      "app": "Cemu Space Game (open-source homebrew)"
+    },
+    {
+      "game_id": "freedoom",
+      "title": "Freedoom: Phase 1",
+      "platform": "Retro",
+      "license": "BSD-3-Clause",
+      "controller": "gamepad",
+      "content_kind": "libretro",
+      "content": "/usr/share/games/doom/freedoom1.wad",
+      "save_root": "/home/ajmwagar/.local/share/retroarch/saves",
+      "app": "RetroArch Freedoom (open source)"
+    },
+    {
+      "game_id": "2048",
+      "title": "2048",
+      "platform": "Retro",
+      "license": "CC0-1.0",
+      "controller": "gamepad",
+      "content_kind": "libretro",
+      "content": "builtin:2048_libretro",
+      "save_root": "/home/ajmwagar/.local/share/retroarch/saves",
+      "app": "RetroArch 2048 (public domain)"
+    }
+  ]
+}
