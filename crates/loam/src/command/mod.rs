@@ -18,6 +18,7 @@ use wasmtime::component::Resource;
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{
     WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
+    cli::{InputFile, OutputFile},
     p2::{
         bindings::sync::Command,
         pipe::{MemoryInputPipe, MemoryOutputPipe},
@@ -873,6 +874,33 @@ impl CommandRunner {
         request: &RunRequest,
         limits: RunLimits,
     ) -> Result<RunOutput> {
+        self.run_mode(entry, request, limits, false)
+    }
+
+    /// Run a command whose guest owns stdin/stdout for the life of the process.
+    ///
+    /// This is the image-runtime contract: `loamd` writes one request line and
+    /// waits for one response line on the same process. The one-shot runner
+    /// instead buffers stdin to EOF and returns captured output, which can
+    /// never answer the first request. Streaming mode connects WASI stdio to
+    /// the caller's descriptors and therefore has no whole-command timeout;
+    /// the guest or the image supervisor owns the request deadline.
+    pub fn run_stream_with_limits(
+        &self,
+        entry: &CommandEntry,
+        request: &RunRequest,
+        limits: RunLimits,
+    ) -> Result<RunOutput> {
+        self.run_mode(entry, request, limits, true)
+    }
+
+    fn run_mode(
+        &self,
+        entry: &CommandEntry,
+        request: &RunRequest,
+        limits: RunLimits,
+        stream: bool,
+    ) -> Result<RunOutput> {
         let module = entry.runtime_module.as_ref().unwrap_or(&entry.module);
         let component = {
             let mut cache = self
@@ -978,8 +1006,8 @@ impl CommandRunner {
             None
         };
 
-        let stdout = MemoryOutputPipe::new(limits.max_stdout_bytes);
-        let stderr = MemoryOutputPipe::new(limits.max_stderr_bytes);
+        let stdout = (!stream).then(|| MemoryOutputPipe::new(limits.max_stdout_bytes));
+        let stderr = (!stream).then(|| MemoryOutputPipe::new(limits.max_stderr_bytes));
         let mut wasi = WasiCtxBuilder::new();
         let mut argv = vec![entry.name.clone()];
         argv.extend(request.args.iter().cloned());
@@ -988,9 +1016,15 @@ impl CommandRunner {
         if let Some(cwd) = &request.cwd {
             wasi.env("PWD", cwd);
         }
-        wasi.stdin(MemoryInputPipe::new(request.stdin.clone()));
-        wasi.stdout(stdout.clone());
-        wasi.stderr(stderr.clone());
+        if stream {
+            wasi.stdin(InputFile::new(stream_fd(0)?));
+            wasi.stdout(OutputFile::new(stream_fd(1)?));
+            wasi.stderr(OutputFile::new(stream_fd(2)?));
+        } else {
+            wasi.stdin(MemoryInputPipe::new(request.stdin.clone()));
+            wasi.stdout(stdout.clone().expect("buffered stdout"));
+            wasi.stderr(stderr.clone().expect("buffered stderr"));
+        }
 
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)
@@ -1020,13 +1054,20 @@ impl CommandRunner {
             },
         );
         store.limiter(|host| &mut host.limits);
-        store.set_epoch_deadline(1);
-        let engine = self.engine.clone();
-        let timeout = limits.timeout_ms;
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(timeout));
-            engine.increment_epoch();
-        });
+        if stream {
+            // No whole-command deadline in streaming mode. A finite deadline
+            // would interrupt the guest between requests, which is exactly the
+            // image-runtime lifetime. The caller owns request deadlines.
+            store.set_epoch_deadline(u64::MAX);
+        } else {
+            store.set_epoch_deadline(1);
+            let engine = self.engine.clone();
+            let timeout = limits.timeout_ms;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(timeout));
+                engine.increment_epoch();
+            });
+        }
 
         if let Some(plugins) = &self.plugins {
             plugins
@@ -1047,9 +1088,14 @@ impl CommandRunner {
         let result = match command.wasi_cli_run().call_run(&mut store) {
             Ok(result) => result,
             Err(error) => {
-                let said = String::from_utf8_lossy(&stderr.contents())
-                    .trim()
-                    .to_string();
+                let said = stderr
+                    .as_ref()
+                    .map(|stderr| {
+                        String::from_utf8_lossy(&stderr.contents())
+                            .trim()
+                            .to_string()
+                    })
+                    .unwrap_or_default();
                 if said.is_empty() {
                     return Err(error.into());
                 }
@@ -1058,10 +1104,36 @@ impl CommandRunner {
         };
         Ok(RunOutput {
             code: if result.is_ok() { 0 } else { 1 },
-            stdout: stdout.contents().to_vec(),
-            stderr: stderr.contents().to_vec(),
+            stdout: stdout
+                .map(|stdout| stdout.contents().to_vec())
+                .unwrap_or_default(),
+            stderr: stderr
+                .map(|stderr| stderr.contents().to_vec())
+                .unwrap_or_default(),
         })
     }
+}
+
+/// Duplicate one of this process's stdio descriptors for a streaming guest.
+///
+/// The guest gets its own file description handle but the same pipe, so a
+/// supervisor can write a request and read the response without the runner
+/// buffering either side. Unix-only: Loam commands are a Unix host surface.
+#[cfg(unix)]
+fn stream_fd(fd: i32) -> Result<std::fs::File> {
+    use std::os::fd::AsFd;
+    let owned = match fd {
+        0 => std::io::stdin().as_fd().try_clone_to_owned()?,
+        1 => std::io::stdout().as_fd().try_clone_to_owned()?,
+        2 => std::io::stderr().as_fd().try_clone_to_owned()?,
+        _ => bail!("unknown stdio descriptor {fd}"),
+    };
+    Ok(std::fs::File::from(owned))
+}
+
+#[cfg(not(unix))]
+fn stream_fd(_fd: i32) -> Result<std::fs::File> {
+    bail!("streaming command stdin/stdout is only implemented on Unix")
 }
 
 struct Host {

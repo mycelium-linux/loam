@@ -93,14 +93,42 @@ at a safe point. It is not compiled-code hot swapping. See
 [`live-image.md`](live-image.md) for the receipt, the closed REPL vocabulary,
 CAS generation checks, and the durable-patch boundary.
 
+## External command runtime
+
+An external image runtime is a long-lived process that reads one JSON request
+line and writes one JSON response line. A normal `loam run` is one-shot: it
+buffers stdin to EOF and returns captured output, so it cannot answer the first
+request of a live image. `loam run --stream` keeps the same composition, grants
+and plugin linking, but connects the guest's WASI stdin/stdout/stderr to the
+caller's descriptors and disables the whole-command deadline. The supervisor or
+the guest owns per-request timeouts.
+
+This is the correct transport contract for a source image:
+
+```sh
+LOAM_IMAGE_COMMAND_ROOT=... LOAM_IMAGE_SPORE_ROOT=... \
+  loamd serve --image-runtime /path/to/loam-image-command-runtime ...
+```
+
+The runtime script names an installed command and executes
+`loam run --stream`. It does not evaluate Soil or parse a request. The command
+itself is the canonical interpreter (for example, `core/image` plus
+`tools/image/main.soil`) and reaches providers through the normal typed WIT
+import and `loam:plugin/ipc` composition. No second evaluator is started.
+
+Streaming mode has no host timeout because a live image is not one command run.
+A request that must be bounded is bounded by the guest or by the image client;
+the supervisor can still stop the image process.
+
 ## Still not in this slice
 
 ```text
 tend.soil parser (Soil owns it)
 snapshot/restore
-source-level image evaluation in Loam
+source-level image evaluation in Loam's native store
 durable patch/activation replay and rollback
 ```
 
-The native path is for compiled component images. A source-only image still
-uses the external runtime, and that runtime is not the end-state host.
+The native path is for compiled component images. A source-only image uses the
+external command runtime, whose Soil evaluation lives in the command, not in
+Loam.

@@ -84,6 +84,11 @@ runtime. The native store links Records from the execution context, keeps one
 Store for the image lifetime, and accepts only the bounded live-image REPL
 vocabulary. See [`live-image.md`](live-image.md).
 
+A source image uses an external runtime path. That runtime must keep stdin and
+stdout open for the image lifetime; a one-shot `loam run` reads stdin to EOF and
+will hang. Use `loam run --stream` behind the runtime path when the image
+command is a Loam command. See [`image-host.md`](image-host.md).
+
 Records and Unibus can be configured the same way as `loam run`:
 
 ```sh
