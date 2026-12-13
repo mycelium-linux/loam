@@ -314,6 +314,13 @@ pub fn serve(options: Options) -> Result<()> {
     while !daemon.shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, _)) => {
+                let stream = match prepare_control_stream(stream) {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        eprintln!("loamd: control connection setup: {error:#}");
+                        continue;
+                    }
+                };
                 let daemon = Arc::clone(&daemon);
                 thread::spawn(move || {
                     if let Err(error) = handle_client(stream, &daemon) {
@@ -848,6 +855,17 @@ fn bind_socket(path: &Path) -> Result<UnixListener> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("chmod {}", path.display()))?;
     Ok(listener)
+}
+
+/// Accepted control sockets must block.
+///
+/// macOS inherits `O_NONBLOCK` from a nonblocking listener onto the accepted
+/// stream. `handle_client` then races the client's first write and can fail with
+/// `EAGAIN`/`WouldBlock`; the client sees a broken pipe when the daemon closes.
+/// Clear the flag at the accept boundary, once, before any read or write.
+fn prepare_control_stream(stream: UnixStream) -> std::io::Result<UnixStream> {
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 fn handle_client(stream: UnixStream, daemon: &Arc<Daemon>) -> Result<()> {
@@ -2705,6 +2723,26 @@ kind = "web"
 
         assert_eq!(request(&socket, &Request::Shutdown).unwrap()["ok"], true);
         server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn accepted_control_stream_is_made_blocking() {
+        use std::os::fd::AsRawFd;
+        let (stream, peer) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let prepared = prepare_control_stream(stream).unwrap();
+        let flags = unsafe { libc::fcntl(prepared.as_raw_fd(), libc::F_GETFL) };
+        assert!(
+            flags >= 0,
+            "fcntl(F_GETFL): {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(
+            flags & libc::O_NONBLOCK,
+            0,
+            "accepted control stream stayed nonblocking"
+        );
+        drop(peer);
     }
 
     #[test]

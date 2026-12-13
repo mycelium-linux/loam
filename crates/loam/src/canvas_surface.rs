@@ -703,21 +703,13 @@ fn socket_owned_by_uid(path: &Path) -> bool {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::net::UnixListener;
 
-    fn fake_canvas(
-        root: &Path,
-    ) -> (
-        std::thread::JoinHandle<Vec<Value>>,
-        std::sync::Arc<Mutex<Option<UnixStream>>>,
-    ) {
+    fn fake_canvas(root: &Path) -> std::thread::JoinHandle<Vec<Value>> {
         let listener = UnixListener::bind(root.join("ui.sock")).unwrap();
-        let peer = std::sync::Arc::new(Mutex::new(None));
-        let peer_for_thread = peer.clone();
-        let handle = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
-            let peer_stream = stream.try_clone().unwrap();
             let reader = BufReader::new(stream);
             let mut seen = Vec::new();
             let mut generation = 0_u64;
@@ -735,7 +727,6 @@ mod tests {
                         )
                         .unwrap();
                         writer.flush().unwrap();
-                        *peer_for_thread.lock().unwrap() = Some(peer_stream.try_clone().unwrap());
                     }
                     "present" => {
                         generation += 1;
@@ -747,6 +738,12 @@ mod tests {
                         .unwrap();
                         writeln!(writer, "{}", json!({"kind":"frame","now_ms":1,"dt_ms":16}))
                             .unwrap();
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"pointer","phase":"press","x":0.5,"y":0.5})
+                        )
+                        .unwrap();
                         writer.flush().unwrap();
                     }
                     "close" => {
@@ -763,14 +760,13 @@ mod tests {
                 }
             }
             seen
-        });
-        (handle, peer)
+        })
     }
 
     #[test]
     fn one_surface_round_trip_create_update_input_close() {
         let root = tempfile::tempdir().unwrap();
-        let (server, peer) = fake_canvas(root.path());
+        let server = fake_canvas(root.path());
         let surfaces = CanvasSurfaces::new(
             Some(root.path().join("ui.sock")),
             Some(root.path().join("control.sock")),
@@ -785,19 +781,13 @@ mod tests {
             )
             .expect("update");
         assert_eq!(updated.generation, 2);
-        assert_eq!(updated.frames, 1);
-        {
-            let mut guard = peer.lock().unwrap();
-            let stream = guard.as_mut().unwrap();
-            writeln!(
-                stream,
-                "{}",
-                json!({"kind":"pointer","phase":"press","x":0.5,"y":0.5})
-            )
-            .unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(80));
-        let events = surfaces.events("probe", 500).expect("events");
+        // `frames` is a diagnostic counter updated by the socket reader; it is
+        // not a synchronous present acknowledgement. Do not make presentation
+        // ordering depend on a scheduler race.
+        // The producer path is asynchronous: Canvas writes input on the same
+        // connection the host's reader thread consumes. Wait for the event
+        // rather than assuming a scheduling delay under parallel test load.
+        let events = surfaces.events("probe", 5_000).expect("events");
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["kind"], "pointer");
         let closed = surfaces.close("probe").expect("close");
@@ -908,7 +898,7 @@ mod tests {
     #[test]
     fn duplicate_and_unknown_ids_are_named_failures() {
         let root = tempfile::tempdir().unwrap();
-        let (server, _peer) = fake_canvas(root.path());
+        let server = fake_canvas(root.path());
         let surfaces = CanvasSurfaces::new(
             Some(root.path().join("ui.sock")),
             Some(root.path().join("control.sock")),
