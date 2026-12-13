@@ -11,7 +11,7 @@
 //! `eval`, no ambient grant, and no child process.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +23,11 @@ use wasmtime::{
     Engine, Store,
     component::{Component, Instance, Linker},
 };
+
+wasmtime::component::bindgen!({
+    path: "../../wit/loam-image.wit",
+    world: "source-runner",
+});
 
 use crate::{
     command::RecordsBinding,
@@ -36,12 +41,17 @@ use crate::{
 };
 
 const CALL_DEADLINE: Duration = Duration::from_secs(5);
-const MAX_REPL_BYTES: usize = 512;
+const MAX_REPL_BYTES: usize = 4096;
+const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageScope {
     Inspect,
     Call,
+    Eval,
+    Checkpoint,
+    Restore,
+    Attach,
     Patch,
     Activate,
     Rollback,
@@ -53,6 +63,10 @@ impl ImageScope {
         match value {
             "inspect" => Ok(Self::Inspect),
             "call" => Ok(Self::Call),
+            "eval" => Ok(Self::Eval),
+            "checkpoint" => Ok(Self::Checkpoint),
+            "restore" => Ok(Self::Restore),
+            "attach" => Ok(Self::Attach),
             "patch" => Ok(Self::Patch),
             "activate" => Ok(Self::Activate),
             "rollback" => Ok(Self::Rollback),
@@ -65,6 +79,10 @@ impl ImageScope {
         match self {
             Self::Inspect => "inspect",
             Self::Call => "call",
+            Self::Eval => "eval",
+            Self::Checkpoint => "checkpoint",
+            Self::Restore => "restore",
+            Self::Attach => "attach",
             Self::Patch => "patch",
             Self::Activate => "activate",
             Self::Rollback => "rollback",
@@ -86,6 +104,10 @@ impl LivePolicy {
             scopes: vec![
                 ImageScope::Inspect,
                 ImageScope::Call,
+                ImageScope::Eval,
+                ImageScope::Checkpoint,
+                ImageScope::Restore,
+                ImageScope::Attach,
                 ImageScope::Patch,
                 ImageScope::Activate,
                 ImageScope::Rollback,
@@ -98,7 +120,12 @@ impl LivePolicy {
 
     pub fn read_only() -> Self {
         Self {
-            scopes: vec![ImageScope::Inspect, ImageScope::Call],
+            scopes: vec![
+                ImageScope::Inspect,
+                ImageScope::Call,
+                ImageScope::Eval,
+                ImageScope::Attach,
+            ],
             signing_key: None,
             trusted_patch_keys: Vec::new(),
         }
@@ -175,6 +202,8 @@ pub struct LiveImage {
     replacement: Option<ReplacementView>,
     replacement_error: Option<String>,
     scopes: Vec<ImageScope>,
+    /// Present when the image module exports `loam:image/source@0.1.0`.
+    source: Option<wasmtime::component::ComponentExportIndex>,
 }
 
 impl LiveImage {
@@ -235,6 +264,13 @@ impl LiveImage {
             .map_err(anyhow::Error::from)
             .context("compile live image component")?;
 
+        let providers = plan.provider_registry();
+        let sidecar = match multi_sidecar(&engine, &plan.providers)? {
+            Some(sidecar) => {
+                Some(Box::new(sidecar) as Box<dyn crate::command::plugin_ipc::Backend>)
+            }
+            None => None,
+        };
         let handler: ImageHandler = Arc::new(Mutex::new(ImageHandlerState::default()));
         let mut activation_store = vfs_root
             .map(|root| {
@@ -282,6 +318,9 @@ impl LiveImage {
         }
         let mut builder =
             WasiHostBuilder::new(WasiHostPolicy::default()).image_handler(handler.clone());
+        if let Some(sidecar) = sidecar {
+            builder = builder.plugin_ipc(sidecar);
+        }
         if let Some(binding) = records {
             builder = builder.records_book(RecordsBookHost::open(
                 &binding.root,
@@ -307,19 +346,37 @@ impl LiveImage {
         }
         crate::image_handler::add_to_linker::<WasiHost>(&mut linker)
             .context("link loam:image/handler")?;
+        if builder.has_plugin_ipc() {
+            crate::command::plugin_ipc::add_to_linker::<WasiHost>(&mut linker)
+                .context("link loam:plugin/ipc")?;
+        }
 
         let mut store = Store::new(&engine, builder.build()?);
         store.set_epoch_deadline(1);
+        let allowed: Vec<String> = plan
+            .imports
+            .iter()
+            .map(|import| import.grant.clone())
+            .collect();
+        if !plan.imports.is_empty() {
+            providers
+                .link_allowed(&engine, &mut linker, &mut store, &component, &allowed)
+                .context("link resolved image providers")?;
+        }
         let mut instance = linker
             .instantiate(&mut store, &component)
             .map_err(anyhow::Error::from)
             .context("instantiate live image component")?;
-        // Resolve once so a component that does not export the live surface
-        // fails at start, not on the first REPL call.
-        instance
-            .get_typed_func::<(), (u32,)>(&mut store, "probe")
-            .map_err(anyhow::Error::from)
-            .context("live image must export probe: func() -> u32")?;
+        let source = instance.get_export_index(&mut store, None, "loam:image/source@0.1.0");
+        if source.is_none() {
+            // A compiled live image may use the bounded handler surface only.
+            // A source image instead exports loam:image/source and owns its
+            // own evaluator.
+            instance
+                .get_typed_func::<(), (u32,)>(&mut store, "probe")
+                .map_err(anyhow::Error::from)
+                .context("live image must export probe: func() -> u32 or loam:image/source")?;
+        }
 
         let mut replacement_store = vfs_root.map(ReplacementStore::open).transpose()?;
         let mut replacement = None;
@@ -407,6 +464,7 @@ impl LiveImage {
             replacement,
             replacement_error,
             scopes: policy.scopes.clone(),
+            source,
         })
     }
 
@@ -566,8 +624,8 @@ impl LiveImage {
         if actor != self.principal {
             bail!("image repl is not authorized for actor {actor:?}");
         }
-        if source.len() > MAX_REPL_BYTES {
-            bail!("image repl source exceeds the {MAX_REPL_BYTES}-byte bound");
+        if source.len() > MAX_SOURCE_BYTES {
+            bail!("image source exceeds the {MAX_SOURCE_BYTES}-byte bound");
         }
         let command = parse_repl(source)?;
         let required = command.scope();
@@ -585,6 +643,10 @@ impl LiveImage {
                 "generation": self.generation,
                 "probe": self.probe()?,
             })),
+            Repl::Eval(source) => self.source_eval(&source),
+            Repl::Checkpoint => self.source_checkpoint(),
+            Repl::Restore(checkpoint) => self.source_restore(&checkpoint),
+            Repl::Attach => self.source_attach(),
             Repl::Clear => {
                 self.check_generation(expected_generation)?;
                 self.set_activation(actor, None)?;
@@ -645,6 +707,112 @@ impl LiveImage {
                 Ok(serde_json::to_value(self.status())?)
             }
         }
+    }
+
+    fn source_interface(&self) -> Result<wasmtime::component::ComponentExportIndex> {
+        self.source
+            .clone()
+            .context("live image does not export loam:image/source")
+    }
+
+    fn source_call(
+        &mut self,
+        function: &str,
+        params: &[wasmtime::component::Val],
+    ) -> Result<wasmtime::component::Val> {
+        let interface = self.source_interface()?;
+        let index = self
+            .instance
+            .get_export_index(&mut self.store, Some(&interface), function)
+            .with_context(|| format!("live image source has no {function}"))?;
+        let func = self
+            .instance
+            .get_func(&mut self.store, index)
+            .with_context(|| format!("live image source {function} is not a function"))?;
+        let mut results = vec![wasmtime::component::Val::Bool(false)];
+        func.call(&mut self.store, params, &mut results)
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("call live image source {function}"))?;
+        Ok(results.pop().expect("one source result"))
+    }
+
+    fn source_result(result: wasmtime::component::Val) -> Result<String> {
+        use wasmtime::component::Val;
+        match result {
+            Val::Result(Ok(Some(value))) => match *value {
+                Val::String(value) => Ok(value),
+                other => bail!("source result was {other:?}, expected string"),
+            },
+            Val::Result(Err(Some(value))) => match *value {
+                Val::String(message) => bail!("{message}"),
+                Val::Enum(name) => bail!("source {name}"),
+                other => bail!("source error {other:?}"),
+            },
+            Val::Result(Err(None)) => bail!("source error"),
+            other => bail!("source returned {other:?}, expected result"),
+        }
+    }
+
+    fn source_limits() -> wasmtime::component::Val {
+        use wasmtime::component::Val;
+        Val::Record(vec![
+            ("max-source-bytes".into(), Val::U32(MAX_SOURCE_BYTES as u32)),
+            (
+                "timeout-ms".into(),
+                Val::U32(CALL_DEADLINE.as_millis() as u32),
+            ),
+        ])
+    }
+
+    fn source_eval(&mut self, source: &str) -> Result<serde_json::Value> {
+        use wasmtime::component::Val;
+        self.store.set_epoch_deadline(1);
+        arm_deadline(&self.engine);
+        let value = self.source_call(
+            "eval",
+            &[
+                Val::String("default".into()),
+                Val::String(source.to_string()),
+                Self::source_limits(),
+            ],
+        )?;
+        Ok(serde_json::json!({
+            "session": "default",
+            "result": Self::source_result(value)?,
+        }))
+    }
+
+    fn source_checkpoint(&mut self) -> Result<serde_json::Value> {
+        use wasmtime::component::Val;
+        let value = self.source_call("checkpoint", &[Val::String("default".into())])?;
+        Ok(serde_json::json!({
+            "session": "default",
+            "checkpoint": Self::source_result(value)?,
+        }))
+    }
+
+    fn source_restore(&mut self, checkpoint: &str) -> Result<serde_json::Value> {
+        use wasmtime::component::Val;
+        let value = self.source_call(
+            "restore",
+            &[
+                Val::String("default".into()),
+                Val::String(checkpoint.to_string()),
+            ],
+        )?;
+        Ok(serde_json::json!({
+            "session": "default",
+            "restored": Self::source_result(value)?,
+        }))
+    }
+
+    fn source_attach(&mut self) -> Result<serde_json::Value> {
+        use wasmtime::component::Val;
+        let value = self.source_call("attach", &[Val::String("default".into())])?;
+        Ok(serde_json::json!({
+            "session": "default",
+            "attached": Self::source_result(value)?,
+        }))
     }
 
     fn set_activation(&mut self, actor: &str, value: Option<u32>) -> Result<()> {
@@ -742,6 +910,89 @@ impl LiveImage {
     }
 }
 
+/// One native-sidecar adapter per resolved provider, routed by the provider's
+/// exported function names. A single sidecar remains the common case; two
+/// providers in one image no longer silently share the first sidecar.
+struct MultiSidecar {
+    routes: Vec<(
+        std::collections::BTreeSet<String>,
+        crate::command::plugin_ipc::Sidecar,
+    )>,
+}
+
+impl crate::command::plugin_ipc::Backend for MultiSidecar {
+    fn request(
+        &mut self,
+        method: &str,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, crate::command::plugin_ipc::ipc::Error> {
+        let mut chosen = None;
+        for (index, (methods, _)) in self.routes.iter().enumerate() {
+            if methods.contains(method) {
+                if chosen.is_some() {
+                    return Err(crate::command::plugin_ipc::ipc::Error::Invalid);
+                }
+                chosen = Some(index);
+            }
+        }
+        let Some(index) = chosen else {
+            return Err(crate::command::plugin_ipc::ipc::Error::Unavailable);
+        };
+        self.routes[index].1.request(method, payload)
+    }
+}
+
+fn provider_methods(engine: &Engine, module: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let component = wasmtime::component::Component::from_file(engine, module)
+        .map_err(anyhow::Error::from)
+        .with_context(|| format!("compile image provider {}", module.display()))?;
+    let mut methods = std::collections::BTreeSet::new();
+    for (name, item) in component.component_type().exports(engine) {
+        let wasmtime::component::types::ComponentItem::ComponentInstance(instance) = item.ty else {
+            continue;
+        };
+        if !name.contains(':') {
+            continue;
+        }
+        for (function, item) in instance.exports(engine) {
+            if matches!(
+                item.ty,
+                wasmtime::component::types::ComponentItem::ComponentFunc(_)
+            ) {
+                methods.insert(function.to_string());
+            }
+        }
+    }
+    Ok(methods)
+}
+
+fn multi_sidecar(
+    engine: &Engine,
+    entries: &[crate::command::plugin::PluginEntry],
+) -> Result<Option<MultiSidecar>> {
+    let mut routes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in entries {
+        let Some(program) = entry.native.as_deref() else {
+            continue;
+        };
+        if !seen.insert(entry.module.clone()) {
+            continue;
+        }
+        let path = Path::new(program);
+        let local = entry.package.join(path);
+        let (program, cwd) = if path.is_absolute() || local.is_file() {
+            (local.display().to_string(), Some(entry.package.clone()))
+        } else {
+            (program.to_string(), Some(entry.package.clone()))
+        };
+        let methods = provider_methods(engine, &entry.module)?;
+        let sidecar = crate::command::plugin_ipc::Sidecar::spawn(&program, &[], cwd.as_deref())?;
+        routes.push((methods, sidecar));
+    }
+    Ok((!routes.is_empty()).then(|| MultiSidecar { routes }))
+}
+
 fn arm_deadline(engine: &Engine) {
     let engine = engine.clone();
     std::thread::spawn(move || {
@@ -754,6 +1005,10 @@ fn arm_deadline(engine: &Engine) {
 enum Repl {
     Inspect,
     Call,
+    Eval(String),
+    Checkpoint,
+    Restore(String),
+    Attach,
     Clear,
     Activate,
     Rollback,
@@ -773,6 +1028,10 @@ impl Repl {
         match self {
             Self::Inspect => ImageScope::Inspect,
             Self::Call => ImageScope::Call,
+            Self::Eval(_) => ImageScope::Eval,
+            Self::Checkpoint => ImageScope::Checkpoint,
+            Self::Restore(_) => ImageScope::Restore,
+            Self::Attach => ImageScope::Attach,
             Self::Clear | Self::Patch { .. } => ImageScope::Patch,
             Self::Activate => ImageScope::Activate,
             Self::Rollback => ImageScope::Rollback,
@@ -802,6 +1061,21 @@ fn parse_repl(source: &str) -> Result<Repl> {
     match (head, rest.as_slice()) {
         ("inspect", []) => Ok(Repl::Inspect),
         ("call", []) => Ok(Repl::Call),
+        ("checkpoint", []) => Ok(Repl::Checkpoint),
+        ("attach", []) => Ok(Repl::Attach),
+        ("restore", [value]) => {
+            let value = value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(value);
+            if value.is_empty()
+                || value.len() > MAX_SOURCE_BYTES * 2
+                || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                bail!("restore needs a hex checkpoint");
+            }
+            Ok(Repl::Restore(value.to_string()))
+        }
         ("clear", []) => Ok(Repl::Clear),
         ("activate", []) => Ok(Repl::Activate),
         ("rollback", []) => Ok(Repl::Rollback),
@@ -822,9 +1096,27 @@ fn parse_repl(source: &str) -> Result<Repl> {
             name: (*name).to_string(),
             value: value.parse().context("patch value must be a u32")?,
         }),
-        _ => bail!(
-            "unsupported image repl command; use (inspect), (call), (clear), (activate), (rollback), (rollback-artifact), (replace PATH SHA256), or (patch NAME VALUE)"
-        ),
+        (head, _)
+            if matches!(
+                head,
+                "inspect"
+                    | "call"
+                    | "checkpoint"
+                    | "restore"
+                    | "attach"
+                    | "clear"
+                    | "activate"
+                    | "rollback"
+                    | "rollback-artifact"
+                    | "replace"
+                    | "patch"
+            ) =>
+        {
+            bail!(
+                "unsupported image admin command; use (inspect), (call), (checkpoint), (restore HEX), (attach), (clear), (activate), (rollback), (rollback-artifact), (replace PATH SHA256), or (patch NAME VALUE)"
+            )
+        }
+        _ => Ok(Repl::Eval(source.to_string())),
     }
 }
 
@@ -846,7 +1138,17 @@ mod tests {
                 value: 7
             }
         );
-        assert!(parse_repl("(defun f (x) x)").is_err());
+        assert_eq!(
+            parse_repl("(defun f (x) x)").unwrap(),
+            Repl::Eval("(defun f (x) x)".into())
+        );
+        assert_eq!(parse_repl("(checkpoint)").unwrap(), Repl::Checkpoint);
+        assert_eq!(parse_repl("(attach)").unwrap(), Repl::Attach);
+        assert_eq!(
+            parse_repl("(restore 00ff)").unwrap(),
+            Repl::Restore("00ff".into())
+        );
+        assert!(parse_repl("(restore not-hex)").is_err());
         assert!(parse_repl("(patch record-count -1)").is_err());
         assert!(parse_repl("(patch record-count nope)").is_err());
         assert!(parse_repl("(patch record-count 7 8)").is_err());

@@ -124,11 +124,13 @@ the supervisor can still stop the image process.
 
 ```text
 tend.soil parser (Soil owns it)
-snapshot/restore
-source-level image evaluation in Loam's native store
 durable patch/activation replay and rollback
 ```
 
-The native path is for compiled component images. A source-only image uses the
-external command runtime, whose Soil evaluation lives in the command, not in
-Loam.
+The native path now supports source images whose module exports
+`loam:image/source@0.1.0`. The image module is the evaluator; Loam supplies the
+persistent Store, typed provider linking, scopes, deadlines and checkpoint
+transport. See [`live-image.md`](live-image.md). A source image may also use the
+external command runtime; both paths evaluate in the image module/command, not
+in Loam. `snapshot/restore` is explicit checkpoint/restore on the source
+interface, not an implicit replay on attach.

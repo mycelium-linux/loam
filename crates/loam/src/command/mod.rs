@@ -1029,16 +1029,11 @@ impl CommandRunner {
         let store_limits = StoreLimitsBuilder::new()
             .memory_size(limits.max_memory_bytes)
             .build();
-        let ipc = self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.native_for(&self.engine, &component))
-            .map(|(program, cwd)| {
-                crate::command::plugin_ipc::Sidecar::spawn(&program, &[], cwd.as_deref()).map(
-                    |sidecar| Box::new(sidecar) as Box<dyn crate::command::plugin_ipc::Backend>,
-                )
-            })
-            .transpose()?;
+        let ipc = match self.plugins.as_ref() {
+            Some(plugins) => command_sidecar(&self.engine, plugins, &component)?
+                .map(|sidecar| Box::new(sidecar) as Box<dyn crate::command::plugin_ipc::Backend>),
+            None => None,
+        };
         let mut store = Store::new(
             &self.engine,
             Host {
@@ -1134,6 +1129,93 @@ fn stream_fd(fd: i32) -> Result<std::fs::File> {
 #[cfg(not(unix))]
 fn stream_fd(_fd: i32) -> Result<std::fs::File> {
     bail!("streaming command stdin/stdout is only implemented on Unix")
+}
+
+/// One native-sidecar adapter per imported provider, routed by exported
+/// function name. A command or image with two native providers no longer sends
+/// both providers' methods to the first sidecar.
+struct CommandSidecar {
+    routes: Vec<(
+        std::collections::BTreeSet<String>,
+        crate::command::plugin_ipc::Sidecar,
+    )>,
+}
+
+impl crate::command::plugin_ipc::Backend for CommandSidecar {
+    fn request(
+        &mut self,
+        method: &str,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, crate::command::plugin_ipc::ipc::Error> {
+        let mut chosen = None;
+        for (index, (methods, _)) in self.routes.iter().enumerate() {
+            if methods.contains(method) {
+                if chosen.is_some() {
+                    return Err(crate::command::plugin_ipc::ipc::Error::Invalid);
+                }
+                chosen = Some(index);
+            }
+        }
+        let Some(index) = chosen else {
+            return Err(crate::command::plugin_ipc::ipc::Error::Unavailable);
+        };
+        self.routes[index].1.request(method, payload)
+    }
+}
+
+fn provider_methods(engine: &Engine, module: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let component = wasmtime::component::Component::from_file(engine, module)
+        .map_err(anyhow::Error::from)
+        .with_context(|| format!("compile provider {}", module.display()))?;
+    let mut methods = std::collections::BTreeSet::new();
+    for (name, item) in component.component_type().exports(engine) {
+        let wasmtime::component::types::ComponentItem::ComponentInstance(instance) = item.ty else {
+            continue;
+        };
+        if !name.contains(':') {
+            continue;
+        }
+        for (function, item) in instance.exports(engine) {
+            if matches!(
+                item.ty,
+                wasmtime::component::types::ComponentItem::ComponentFunc(_)
+            ) {
+                methods.insert(function.to_string());
+            }
+        }
+    }
+    Ok(methods)
+}
+
+fn command_sidecar(
+    engine: &Engine,
+    plugins: &crate::command::plugin::PluginRegistry,
+    guest: &wasmtime::component::Component,
+) -> Result<Option<CommandSidecar>> {
+    let mut routes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (import, _) in guest.component_type().imports(engine) {
+        let Some(entry) = plugins.get(&import) else {
+            continue;
+        };
+        let Some(program) = entry.native.as_deref() else {
+            continue;
+        };
+        if !seen.insert(entry.module.clone()) {
+            continue;
+        }
+        let path = Path::new(program);
+        let local = entry.package.join(path);
+        let (program, cwd) = if path.is_absolute() || local.is_file() {
+            (local.display().to_string(), Some(entry.package.clone()))
+        } else {
+            (program.to_string(), Some(entry.package.clone()))
+        };
+        let methods = provider_methods(engine, &entry.module)?;
+        let sidecar = crate::command::plugin_ipc::Sidecar::spawn(&program, &[], cwd.as_deref())?;
+        routes.push((methods, sidecar));
+    }
+    Ok((!routes.is_empty()).then(|| CommandSidecar { routes }))
 }
 
 struct Host {

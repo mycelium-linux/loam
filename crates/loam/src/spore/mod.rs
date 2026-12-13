@@ -167,6 +167,15 @@ pub fn secret_shaped(name: &str) -> bool {
         || upper.starts_with("AWS_")
 }
 
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ImagePolicy {
+    #[serde(default)]
+    pub imports: Vec<String>,
+    #[serde(default)]
+    pub tend_lock: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -215,6 +224,11 @@ pub struct Manifest {
     /// Declared absences. Reviewed like grants: intent is written down.
     #[serde(default)]
     pub denied: BTreeMap<String, Vec<String>>,
+    /// A source image's declared typed imports and pinned Tend lock. These are
+    /// reviewable intent; the runtime still intersects them with grants and the
+    /// principal ACL.
+    #[serde(default)]
+    pub image: Option<ImagePolicy>,
     /// The kinds this Spore can open: media types (`application/pdf`) and/or
     /// extension globs (`*.docx`).
     ///
@@ -1038,6 +1052,7 @@ impl Manifest {
             env: EnvPolicy::default(),
             assets: BTreeMap::new(),
             denied: BTreeMap::new(),
+            image: None,
             handles: Vec::new(),
             system: None,
             anycast: soil.anycast,
@@ -2047,12 +2062,17 @@ fn grants(value: &str) -> bool {
     let Some((package, interface)) = value.split_once(':') else {
         return false;
     };
-    matches!(
-        package,
-        "soil" | "wasi" | "fungos" | "loam" | "ajmwagar" | "mycelium"
-    ) && !interface.is_empty()
+    // A grant key is a WIT package namespace, not a closed host vocabulary:
+    // installed providers may expose `fpl:engineering/native`, `fpl:symbolic/math`
+    // or any other reviewed package. Resolution still requires a provider and
+    // the manifest/image ACL is still intersected at start.
+    !package.is_empty()
+        && package
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.' | '_'))
+        && !interface.is_empty()
         && interface.chars().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.' | '_' | '/')
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.' | '_' | '/' | '@')
         })
 }
 

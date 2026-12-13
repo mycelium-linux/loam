@@ -79,6 +79,19 @@ impl PluginRegistry {
         }
     }
 
+    /// Build a registry from an already-resolved plan.
+    ///
+    /// This is how a live image uses exactly the providers its `ImageHostPlan`
+    /// selected, instead of rescanning roots and possibly choosing a different
+    /// version at start.
+    pub fn from_entries(entries: Vec<PluginEntry>) -> Self {
+        let mut registry = Self::empty();
+        for entry in entries {
+            registry.offer(entry);
+        }
+        registry
+    }
+
     /// Scan roots in order. The first package to claim an interface wins; a
     /// later claim is refused rather than silently shadowing it.
     pub fn scan_roots(roots: &[PathBuf]) -> Result<Self> {
