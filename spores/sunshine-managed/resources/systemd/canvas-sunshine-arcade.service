@@ -1,25 +1,23 @@
 [Unit]
-Description=Canvas Arcade Sunshine (scoped virtual input)
+Description=Canvas Arcade Sunshine (scoped virtual input, supervised)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=simple
 User=ajmwagar
 Group=ajmwagar
-# Virtual keyboard/mouse/gamepad nodes are root:sunshine-input 0660.
 SupplementaryGroups=sunshine-input
 Environment=HOME=/home/ajmwagar
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
 Environment=VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
 WorkingDirectory=/home/ajmwagar/work/sunshine-managed-spore-1212/spores/sunshine-managed
-ExecStart=/bin/bash -lc 'bash scripts/sunshine-managed-adapter.sh start --instance arcade --bind lan --capture x11 --display :97 --port 48999 --web-port 49000 --resolution 1280x720 --fps 60 --bitrate 12000 --no-lease'
+ExecStart=/home/ajmwagar/work/sunshine-managed-spore-1212/spores/sunshine-managed/scripts/canvas-sunshine-arcade-supervise.sh
 ExecStop=/bin/bash -lc 'bash scripts/sunshine-managed-adapter.sh stop --instance arcade'
-# The adapter backgrounds Sunshine; do not kill it when the oneshot exits.
-KillMode=none
-TimeoutStartSec=90
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
 
 [Install]
 WantedBy=multi-user.target

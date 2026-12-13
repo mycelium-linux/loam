@@ -118,6 +118,10 @@ media_type = "application/json"
 path = "resources/udev/70-sunshine-input-access.rules"
 media_type = "text/plain"
 
+[assets.canvas-sunshine-supervisor]
+path = "scripts/canvas-sunshine-arcade-supervise.sh"
+media_type = "text/x-shellscript"
+
 [assets.canvas-sunshine-service]
 path = "scripts/install-canvas-sunshine-service.sh"
 media_type = "text/x-shellscript"
