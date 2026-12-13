@@ -17,6 +17,7 @@ pub mod estimate;
 pub mod evdev;
 pub mod keypad;
 pub mod lid;
+pub mod surface;
 
 pub const PHONE_SHELL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/phone-shell.wasm"));
 

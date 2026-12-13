@@ -11,19 +11,26 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use anyhow::{Context, Result};
 use jni::JNIEnv;
 use jni::objects::{JClass, JIntArray};
-use jni::sys::{jint, jintArray, jlong};
+use jni::sys::{jboolean, jint, jintArray, jlong};
 use soil_runtime::{
     DEFAULT_FUEL, GuestScene, Key,
     canvas::{CANVAS_GUEST, OwnerSurface, SurfaceSize},
+    surface::SurfaceScene,
 };
 
 const INNER_WIDTH: u32 = 480;
 const INNER_HEIGHT: u32 = 640;
 
+enum Guest {
+    Canvas(GuestScene),
+    Surface(SurfaceScene),
+}
+
 struct Session {
-    guest: GuestScene,
+    guest: Guest,
     width: u32,
     height: u32,
+    generation: u64,
 }
 
 fn key_from_java(value: jint) -> Option<Key> {
@@ -49,9 +56,32 @@ fn create_session(width: jint, height: jint) -> Result<Box<Session>> {
     let guest = GuestScene::with_canvas(CANVAS_GUEST, DEFAULT_FUEL, Some(Box::new(surface)))
         .context("instantiate Soil Canvas guest")?;
     Ok(Box::new(Session {
-        guest,
+        guest: Guest::Canvas(guest),
         width,
         height,
+        generation: 0,
+    }))
+}
+
+/// Activate a dynamic Spore image from an app-private file. The module is the
+/// guest's own `soil:surface` producer; the host still owns extent, generation
+/// and the normalized key queue.
+fn create_surface(width: jint, height: jint, path: &str) -> Result<Box<Session>> {
+    let width = u32::try_from(width).context("surface width must be positive")?;
+    let height = u32::try_from(height).context("surface height must be positive")?;
+    let path = std::path::Path::new(path);
+    if !path.is_absolute() {
+        anyhow::bail!("surface image path must be absolute");
+    }
+    let bytes =
+        std::fs::read(path).with_context(|| format!("read surface image {}", path.display()))?;
+    let surface = SurfaceScene::new(&bytes, width, height, 1.0)
+        .with_context(|| format!("activate surface image {}", path.display()))?;
+    Ok(Box::new(Session {
+        guest: Guest::Surface(surface),
+        width,
+        height,
+        generation: 0,
     }))
 }
 
@@ -80,6 +110,35 @@ pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativeCreate(
     }
 }
 
+/// Java: `SoilSurface.nativeCreateSurface(width, height, imagePath) -> long handle`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativeCreateSurface(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    width: jint,
+    height: jint,
+    path: jni::objects::JString<'_>,
+) -> jlong {
+    let result = (|| -> Result<Box<Session>> {
+        let path: String = env
+            .get_string(&path)
+            .map_err(|error| anyhow::anyhow!("surface image path: {error}"))?
+            .into();
+        create_surface(width, height, &path)
+    })();
+    match catch_unwind(AssertUnwindSafe(|| result)) {
+        Ok(Ok(session)) => Box::into_raw(session) as jlong,
+        Ok(Err(error)) => {
+            throw(&mut env, format!("Soil surface init failed: {error:#}"));
+            0
+        }
+        Err(_) => {
+            throw(&mut env, "Soil surface init panicked");
+            0
+        }
+    }
+}
+
 /// Java: `SoilSurface.nativePresent(handle) -> int[] ARGB`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativePresent(
@@ -92,41 +151,63 @@ pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativePresent(
     }
     // SAFETY: Java owns the handle and serializes calls onto one executor.
     let session = unsafe { &mut *(handle as *mut Session) };
-    let rendered = catch_unwind(AssertUnwindSafe(|| session.guest.render_canvas()));
-    let frame = match rendered {
-        Ok(Ok(frame)) => frame,
-        Ok(Err(error)) => {
-            throw(&mut env, format!("Soil Canvas present failed: {error:#}"));
-            return std::ptr::null_mut();
+    let (width, height, pixels) = match &mut session.guest {
+        Guest::Canvas(guest) => {
+            let rendered = catch_unwind(AssertUnwindSafe(|| guest.render_canvas()));
+            let frame = match rendered {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(error)) => {
+                    throw(&mut env, format!("Soil Canvas present failed: {error:#}"));
+                    return std::ptr::null_mut();
+                }
+                Err(_) => {
+                    throw(&mut env, "Soil Canvas present panicked");
+                    return std::ptr::null_mut();
+                }
+            };
+            session.generation = session.generation.saturating_add(1);
+            (frame.width, frame.height, frame.pixels)
         }
-        Err(_) => {
-            throw(&mut env, "Soil Canvas present panicked");
-            return std::ptr::null_mut();
+        Guest::Surface(surface) => {
+            let rendered = catch_unwind(AssertUnwindSafe(|| surface.present()));
+            let frame = match rendered {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(error)) => {
+                    throw(&mut env, format!("Soil surface present failed: {error:#}"));
+                    return std::ptr::null_mut();
+                }
+                Err(_) => {
+                    throw(&mut env, "Soil surface present panicked");
+                    return std::ptr::null_mut();
+                }
+            };
+            session.generation = frame.generation;
+            (frame.width, frame.height, frame.pixels)
         }
     };
-    if frame.width != session.width
-        || frame.height != session.height
-        || frame.pixels.len() != (frame.width as usize * frame.height as usize * 4)
+    if width != session.width
+        || height != session.height
+        || pixels.len() != (width as usize * height as usize * 4)
     {
         throw(&mut env, "Soil Canvas returned an invalid owner frame");
         return std::ptr::null_mut();
     }
-    let mut pixels = Vec::with_capacity(frame.width as usize * frame.height as usize);
-    for pixel in frame.pixels.as_chunks::<4>().0 {
-        let argb = (u32::from(pixel[3]) << 24)
+    let mut argb = Vec::with_capacity(width as usize * height as usize);
+    for pixel in pixels.as_chunks::<4>().0 {
+        let value = (u32::from(pixel[3]) << 24)
             | (u32::from(pixel[0]) << 16)
             | (u32::from(pixel[1]) << 8)
             | u32::from(pixel[2]);
-        pixels.push(argb as jint);
+        argb.push(value as jint);
     }
-    let array: JIntArray<'_> = match env.new_int_array(pixels.len() as i32) {
+    let array: JIntArray<'_> = match env.new_int_array(argb.len() as i32) {
         Ok(array) => array,
         Err(error) => {
             throw(&mut env, format!("Soil Canvas alloc failed: {error}"));
             return std::ptr::null_mut();
         }
     };
-    if let Err(error) = env.set_int_array_region(&array, 0, &pixels) {
+    if let Err(error) = env.set_int_array_region(&array, 0, &argb) {
         throw(&mut env, format!("Soil Canvas copy failed: {error}"));
         return std::ptr::null_mut();
     }
@@ -149,8 +230,104 @@ pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativeInput(
     };
     // SAFETY: same contract as nativePresent.
     let session = unsafe { &mut *(handle as *mut Session) };
-    if let Err(error) = session.guest.key(key) {
+    let generation = session.generation;
+    let result = match &mut session.guest {
+        Guest::Canvas(guest) => guest.key(key),
+        Guest::Surface(surface) => surface.input(generation, key).map(|_| ()),
+    };
+    if let Err(error) = result {
         throw(&mut env, format!("Soil Canvas input failed: {error:#}"));
+    }
+}
+
+/// Java: `SoilSurface.nativeInputGeneration(handle, key, generation) -> boolean`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativeInputGeneration(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    key: jint,
+    generation: jlong,
+) -> jboolean {
+    if handle == 0 {
+        return 0;
+    }
+    let Some(key) = key_from_java(key) else {
+        return 0;
+    };
+    let generation = generation.max(0) as u64;
+    // SAFETY: same contract as nativePresent.
+    let session = unsafe { &mut *(handle as *mut Session) };
+    let result = match &mut session.guest {
+        Guest::Canvas(guest) => {
+            if generation != session.generation {
+                Err(anyhow::anyhow!("stale surface generation"))
+            } else {
+                guest.key(key)
+            }
+        }
+        Guest::Surface(surface) => surface.input(generation, key).map(|_| ()),
+    };
+    match result {
+        Ok(()) => 1,
+        Err(error) => {
+            throw(&mut env, format!("Soil Canvas input failed: {error:#}"));
+            0
+        }
+    }
+}
+
+/// Java: `SoilSurface.nativeGeneration(handle) -> long`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativeGeneration(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) -> jlong {
+    if handle == 0 {
+        return 0;
+    }
+    // SAFETY: same contract as nativePresent.
+    let session = unsafe { &*(handle as *const Session) };
+    let generation = match &session.guest {
+        Guest::Canvas(_) => session.generation,
+        Guest::Surface(surface) => surface.generation(),
+    };
+    generation as jlong
+}
+
+/// Java: `SoilSurface.nativeDebug(handle) -> JSON`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_fpl_canvas_SoilSurface_nativeDebug(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+) -> jni::sys::jstring {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: same contract as nativePresent.
+    let session = unsafe { &mut *(handle as *mut Session) };
+    let value = match &mut session.guest {
+        Guest::Canvas(_) => format!(
+            "{{\"kind\":\"canvas\",\"generation\":{},\"pending_input\":0}}",
+            session.generation
+        ),
+        Guest::Surface(surface) => format!(
+            "{{\"kind\":\"surface\",{}}}",
+            surface
+                .debug_json()
+                .trim_start_matches('{')
+                .trim_end_matches('}')
+        ),
+    };
+    string(&mut env, value)
+}
+
+fn string(env: &mut JNIEnv<'_>, value: String) -> jni::sys::jstring {
+    match env.new_string(value) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 
