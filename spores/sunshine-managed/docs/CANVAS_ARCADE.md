@@ -108,6 +108,11 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --action=change --su
 The virtual PS5/Xbox nodes are `OWNER=ajmwagar, GROUP=sunshine-input, MODE=0660`.
 Cemu drops supplementary groups, so the owner scope is required.
 
+The unit is a supervised `Type=simple` service: if Sunshine dies, the supervisor
+restarts the managed instance. A deliberate unit reload still uses `restart`.
+The installer substitutes the checkout path into the unit, so it is not tied to
+this worktree.
+
 ### Physical controller test (user)
 
 1. Pair the PS5 or Xbox controller to the FireTV; confirm it appears in
@@ -116,10 +121,10 @@ Cemu drops supplementary groups, so the owner scope is required.
    Play. Verify the host creates `Sunshine PS5 (virtual) pad` or
    `Sunshine X-Box One (virtual) pad` under `/dev/input`.
 3. Cemu → Options → Input settings → Controller 1 (PS5) / Controller 2 (Xbox):
-   Emulated controller **Wii U GamePad**; Controller **PS5 Controller
-   [SDLController]** / **Xbox Controller [SDLController]**; map A to Cross (PS5)
-   or A (Xbox), B to Circle/B, X to Square/X, Y to Triangle/Y; Save as
-   `canvas-ps5` / `canvas-xbox`, then copy to `controller0.xml` / `controller1.xml`.
-4. Press the physical confirm button on the controller. Space Game must leave the
-   title and render the in-game starfield on the FireTV. Record the user's
-   observation; do not label an injected ADB/sendevent press as physical.
+   the checked-in `controller0.xml`/`canvas-ps5.xml` already use **A=Cross
+   (south), B=Circle (east), X=Square (west), Y=Triangle (north)**. Controller 2
+   is `canvas-xbox` with the same standard Xbox labels. Verify both show
+   `A=a, B=b, X=x, Y=y`; do not re-apply the old Nintendo layout.
+4. Press the physical confirm button (Cross/A) on the controller. Space Game must
+   leave the title and render the in-game starfield on the FireTV. Record the
+   user's observation; do not label an injected ADB/sendevent press as physical.
