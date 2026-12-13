@@ -260,6 +260,13 @@ check_ports_free() {
 
 write_config() {
   local port=$1 web_port=$2
+  # A direct host controller replaces Moonlight gamepad forwarding. Persist the
+  # operator choice across adapter restarts instead of silently re-enabling it.
+  local controller_mode=enabled
+  if [ -r "$STATE_DIR/direct-controller" ]; then
+    controller_mode=$(tr -d '[:space:]' < "$STATE_DIR/direct-controller")
+  fi
+  case "$controller_mode" in enabled|disabled) ;; *) controller_mode=enabled ;; esac
   umask 077
   cat > "$CONF" <<CONFIG
 sunshine_name = Agora Canvas
@@ -273,6 +280,7 @@ wan_encryption_mode = 2
 capture = $CAPTURE
 encoder = nvenc
 output_name = $OUTPUT_NAME
+controller = $controller_mode
 hevc_mode = 2
 av1_mode = 0
 max_bitrate = $BITRATE_KBPS
