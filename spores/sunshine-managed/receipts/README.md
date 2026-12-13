@@ -62,6 +62,16 @@ Authenticated pairing UI receipt (2026-12-12):
   200; unauthorized device returned 403; a form POST without a pending handshake
   returned 409. The qualification identity was removed, leaving Neo/Studio only.
 
+Studio pairing v2 receipt (2026-12-13):
+
+- `studio-pairing-v2-20261213/qualification.json` records the founder-scoped
+  device grant plus local Desktop ACL, host-issued single-use challenge, live
+  Studio `stage=paired`, and real `hevc_nvenc` 1080p60 stream at 14,988 kbps.
+  Live negative checks returned 403 for an unauthorized device and 409 for a
+  replayed/unknown challenge. Fixture tests cover replay, revocation, expiry,
+  Desktop ACL mismatch and bind refusal. No PIN, challenge token, client key or
+  Sunshine admin secret is retained.
+
 Browser media capture audit (2026-12-12):
 
 - `browser-media-capture-audit-20261212.json` audits the existing Surf Servo
