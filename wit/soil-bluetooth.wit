@@ -1,0 +1,132 @@
+// Direct Bluetooth controller capability.
+//
+// This is for host-attached input devices (DualSense, Xbox Wireless and other
+// HID gamepads), not the GATT device protocol in `soil:ble`. The transport and
+// BlueZ policy stay in the host; a Spore gets opaque handles and the fields a
+// pairing surface needs to show a human.
+//
+// Security rules (host-enforced, not expressible in WIT):
+// - discovery is bounded to 30 s and stopped when the call returns
+// - only one adapter and one discovery operation are used at a time
+// - a device is paired/connected only after an explicit handle selection
+// - pairing never trusts every advertising device and never auto-connects
+// - pair/connect/disconnect are refused unless the caller names an authorized
+//   Desktop from the host policy
+// - the platform address stays host-side; handles are not addresses
+// - at most `max-links` controllers are held open; further links fail over-budget
+package soil:bluetooth@0.1.0;
+
+interface types {
+  /// Soil-issued handle for a known or discovered device. Opaque; not an
+  /// address. Stable for the life of the host session.
+  type device-handle = u32;
+
+  /// Soil-issued handle for one explicit connection.
+  type link = u32;
+
+  enum kind {
+    dualsense,
+    xbox,
+    gamepad,
+    other,
+  }
+
+  enum transport {
+    classic,
+    le,
+    dual,
+    unknown,
+  }
+
+  enum state {
+    discovered,
+    paired,
+    connected,
+    disconnected,
+  }
+
+  record adapter-info {
+    id: string,
+    name: string,
+    address: string,
+    powered: bool,
+    pairable: bool,
+    discovering: bool,
+    ready: bool,
+  }
+
+  record device {
+    handle: device-handle,
+    name: option<string>,
+    kind: kind,
+    transport: transport,
+    state: state,
+    rssi: option<s16>,
+    battery-percent: option<u8>,
+    controller: bool,
+  }
+
+  record link-status {
+    link: link,
+    device: device-handle,
+    name: option<string>,
+    kind: kind,
+    connected: bool,
+    paired: bool,
+    battery-percent: option<u8>,
+  }
+
+  enum error {
+    /// The caller did not name an authorized Desktop, or policy refused it.
+    denied,
+    /// Unknown or stale handle.
+    not-found,
+    /// No live link.
+    not-connected,
+    /// The bounded operation hit its deadline.
+    timeout,
+    /// The scan or link budget was exceeded.
+    over-budget,
+    /// The adapter is powered off, blocked, or not ready.
+    not-ready,
+    /// A malformed argument, e.g. a missing desktop.
+    invalid,
+    /// BlueZ or the backend failed. Details stay host-side.
+    io,
+  }
+}
+
+interface bluetooth {
+  use types.{adapter-info, device, device-handle, link, link-status, error};
+
+  /// Adapter readiness. Read-only: the host never powers or restarts BlueZ.
+  adapter: func() -> result<adapter-info, error>;
+
+  /// Devices BlueZ already knows. No discovery is started.
+  known: func(desktop: string) -> result<list<device>, error>;
+
+  /// Active, bounded discovery. The host stops discovery before returning.
+  scan: func(desktop: string, timeout-ms: u32) -> result<list<device>, error>;
+
+  /// Pair exactly the selected controller. Never trusts or connects every
+  /// advertising device; the caller then uses `connect` explicitly.
+  pair: func(desktop: string, device: device-handle) -> result<device, error>;
+
+  /// Connect exactly the selected controller and return its link handle.
+  connect: func(desktop: string, device: device-handle) -> result<link, error>;
+
+  disconnect: func(desktop: string, link: link) -> result<_, error>;
+
+  /// Current connection, pairing and battery state for one link.
+  status: func(desktop: string, link: link) -> result<link-status, error>;
+
+  /// Battery percentage when BlueZ exposes `org.bluez.Battery1`.
+  battery: func(desktop: string, link: link) -> result<option<u8>, error>;
+
+  /// Concurrent controller links this host will grant.
+  max-links: func() -> u32;
+}
+
+world host {
+  import bluetooth;
+}

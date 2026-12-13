@@ -1,0 +1,7 @@
+{
+  "desktops": ["founder", "arcade"],
+  "allowed_device_ids": [],
+  "allow_unlisted_controllers": true,
+  "max_scan_ms": 30000,
+  "max_links": 4
+}

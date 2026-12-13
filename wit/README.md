@@ -20,6 +20,7 @@ soil:index            derived VFS index
 
 ```text
 soil:ble              Bluetooth LE host
+soil:bluetooth        direct Bluetooth controller pairing (DualSense/Xbox/HID)
 wasi:audio            draft bounded PCM sink
 soil:codec            audio/image codec boundary
 soil:mcp              generic MCP catalog and tool invocation

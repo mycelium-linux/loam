@@ -19,6 +19,7 @@ check_wit_package() {
 # Each host world owns its WIT graph. Parse the worlds that use the root
 # contracts, not the root directory as one package: the root is a collection.
 for world in \
+    wit/soil-bluetooth.wit \
     wit/soil-mcp.wit \
     wit/soil-process.wit \
     wit/soil-inference.wit \
@@ -44,6 +45,7 @@ check_wit_package crates/loam/wit/vfs soil:vfs@1.0.0
 check_wit_package crates/loam/wit/vfs soil:vfs-mut@0.1.0
 check_wit_package crates/loam/wit/vfs soil:vfs-cid@0.2.0
 check_wit_package crates/loam/wit/vfs soil:index@1.2.0
+check_wit_package wit/soil-bluetooth.wit soil:bluetooth@0.1.0
 check_wit_package wit/soil-records.wit soil:records@0.1.0
 check_wit_package wit/soil-inference.wit soil:inference@0.3.0
 check_wit_package crates/loam/wit/http soil:http@0.2.0

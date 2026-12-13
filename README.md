@@ -114,6 +114,7 @@ First-party native plugins:
 |---|---|---|
 | Surface | `loam-surface` | native |
 | BLE | `loam-ble-api`, `loam-ble-host`, `loam-ble-sim` | native |
+| Bluetooth controllers | `loam-bluetooth-host` (`soil:bluetooth`) | native sidecar / socket |
 | Audio + codec | `loam-media` | native |
 
 `soil:process` is a plugin/extra contract in `wit/`. `soil:http` and
@@ -272,6 +273,7 @@ See [`docs/architecture.md`](docs/architecture.md).
 crates/loam              runtime, host, command runner, plugin linker, Spore package
 crates/loam-surface      winit + WebGPU surface host
 crates/loam-ble-*        first-party BLE plugin
+crates/loam-bluetooth-host direct Bluetooth controller host + IPC socket
 crates/loam-media        first-party audio + codec plugin
 wit/                     canonical capability contracts
 ```

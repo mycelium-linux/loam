@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Canvas VNC controller pairing panel.
+
+This is a small front door over the same `soil:bluetooth` service the Loam IPC
+sidecar uses. It offers the system Bluetooth panel first when one is installed,
+and a scoped controller list when it is not. It never auto-pairs: every pair or
+connect is an explicit row selection.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+DESKTOP = os.environ.get("CANVAS_DESKTOP", "founder")
+SOCKET = Path(
+    os.environ.get(
+        "LOAM_BLUETOOTH_SOCKET",
+        str(Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "loam/bluetooth.sock"),
+    )
+)
+HOST_BIN = os.environ.get("LOAM_BLUETOOTH_HOST", "loam-bluetooth-host")
+POLICY = Path(
+    os.environ.get(
+        "LOAM_BLUETOOTH_POLICY",
+        str(Path.home() / ".config/loam/bluetooth-policy.json"),
+    )
+)
+LOG = Path(os.environ.get("LOAM_BLUETOOTH_LOG", "/tmp/loam-bluetooth-host.log"))
+
+PAIRING_STEPS = """DualSense / Sony Wireless Controller
+  1. Keep every other controller off.
+  2. Hold PS + Create/Share until the light bar double-flashes.
+  3. Return here and choose Scan for controller.
+
+Xbox Wireless Controller
+  1. Keep every other controller off.
+  2. Hold the pairing button until the Xbox button flashes rapidly.
+  3. Return here and choose Scan for controller.
+
+After a controller appears, select that exact row. Pressing a button or moving a
+stick is the final proof: HID/SDL input is not claimed from a Bluetooth bond
+alone."""
+
+
+def zenity_env() -> dict[str, str]:
+    env = dict(os.environ)
+    if env.get("WAYLAND_DISPLAY"):
+        env.setdefault("GDK_BACKEND", "wayland")
+    # The Canvas desktop is a software-rendered headless Sway. Avoid probing
+    # unrelated GPUs before the first dialog maps.
+    env.setdefault("GSK_RENDERER", "cairo")
+    return env
+
+
+def run_zenity(args: list[str]) -> str | None:
+    result = subprocess.run(args, text=True, capture_output=True, env=zenity_env())
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def info(title: str, text: str) -> None:
+    run_zenity(["zenity", "--info", f"--title={title}", f"--text={text}", "--width=620"])
+
+
+def error(text: str) -> None:
+    info("Controller pairing", text)
+
+
+def choose(title: str, text: str, rows: list[tuple[str, ...]], columns: list[str]) -> str | None:
+    args = [
+        "zenity",
+        "--list",
+        f"--title={title}",
+        f"--text={text}",
+        "--width=760",
+        "--height=420",
+        "--print-column=1",
+        "--hide-header",
+    ]
+    for column in columns:
+        args.append(f"--column={column}")
+    for row in rows:
+        args.extend(row)
+    return run_zenity(args)
+
+
+def host_binary() -> str | None:
+    found = shutil.which(HOST_BIN)
+    if found:
+        return found
+    local = Path.home() / ".local/bin" / HOST_BIN
+    if local.is_file():
+        return str(local)
+    return None
+
+
+def exchange(method: str, payload: dict[str, Any]) -> dict[str, Any]:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(60)
+        client.connect(str(SOCKET))
+        client.sendall(
+            json.dumps({"method": method, "payload": payload}).encode() + b"\n"
+        )
+        data = b""
+        while b"\n" not in data:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    try:
+        return json.loads(data.decode().strip())
+    except json.JSONDecodeError as exc:
+        return {
+            "ok": False,
+            "payload": None,
+            "error": "io",
+            "message": f"bad response from {SOCKET}: {exc}",
+        }
+
+
+def request(method: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    payload = payload or {}
+    if not SOCKET.exists():
+        start_server()
+    try:
+        return exchange(method, payload)
+    except OSError as first:
+        # A killed host can leave a socket inode behind. Remove only after the
+        # connection was refused/not found, then start once and retry once.
+        if SOCKET.exists():
+            try:
+                SOCKET.unlink()
+            except OSError:
+                pass
+            start_server()
+            try:
+                return exchange(method, payload)
+            except OSError as second:
+                first = second
+        return {
+            "ok": False,
+            "payload": None,
+            "error": "unavailable",
+            "message": f"{first}\n\nStart the host with:\n{host_binary() or HOST_BIN} serve --policy {POLICY}",
+        }
+
+
+def start_server() -> None:
+    binary = host_binary()
+    if not binary or not POLICY.is_file() or SOCKET.exists():
+        return
+    SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    with LOG.open("ab") as log:
+        subprocess.Popen(
+            [binary, "serve", "--policy", str(POLICY), "--socket", str(SOCKET)],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not SOCKET.exists():
+        time.sleep(0.1)
+
+
+def payload_or_error(reply: dict[str, Any]) -> Any | None:
+    if reply.get("ok"):
+        return reply.get("payload")
+    message = reply.get("message") or reply.get("error") or "operation refused"
+    error(str(message))
+    return None
+
+
+def open_system_bluetooth() -> None:
+    env = dict(os.environ)
+    if shutil.which("gnome-control-center"):
+        subprocess.Popen(
+            ["gnome-control-center", "bluetooth"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return
+    if shutil.which("bluetoothctl") and shutil.which("foot"):
+        subprocess.Popen(
+            ["foot", "-T", "Bluetooth", "-e", "bluetoothctl"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return
+    error("No system Bluetooth UI found. This host has neither gnome-control-center nor foot + bluetoothctl.")
+
+
+def device_row(device: dict[str, Any]) -> tuple[str, ...]:
+    battery = device.get("battery_percent")
+    return (
+        str(device.get("handle")),
+        device.get("name") or "unnamed controller",
+        str(device.get("kind", "gamepad")).title(),
+        str(device.get("state", "discovered")).title(),
+        f"{battery}%" if battery is not None else "—",
+    )
+
+
+def manage_device(device: dict[str, Any]) -> None:
+    handle = int(device["handle"])
+    name = device.get("name") or "controller"
+    while True:
+        state = str(device.get("state", "discovered"))
+        if state == "connected":
+            actions = [
+                ("1", "Status and battery"),
+                ("2", "Disconnect"),
+                ("3", "Back"),
+            ]
+        elif state == "paired":
+            actions = [
+                ("1", "Connect"),
+                ("2", "Status and battery"),
+                ("3", "Back"),
+            ]
+        else:
+            actions = [
+                ("1", "Pair, then connect"),
+                ("2", "Pair only"),
+                ("3", "Back"),
+            ]
+        choice = choose(
+            name,
+            f"Selected controller: {name}\nAddress is hidden; the host uses an opaque handle.",
+            actions,
+            ["#", "Action"],
+        )
+        if not choice:
+            return
+        if state == "discovered" and choice in {"1", "2"}:
+            reply = request("devices.pair", {"desktop": DESKTOP, "device": handle})
+            paired = payload_or_error(reply)
+            if paired is None:
+                return
+            device = paired
+            info(
+                "Paired",
+                f"{name} paired.\n\nNo device was trusted and nothing else was connected.\n"
+                "Press a button or move a stick as the final HID proof.",
+            )
+            if choice == "2":
+                continue
+        if choice == "1" and state == "paired":
+            pass
+        if choice == "1":
+            reply = request("devices.connect", {"desktop": DESKTOP, "device": handle})
+            link = payload_or_error(reply)
+            if link is None:
+                return
+            show_status(link)
+            device = {**device, "state": "connected"}
+        elif choice == "2" and state == "connected":
+            reply = request("devices.connect", {"desktop": DESKTOP, "device": handle})
+            link = payload_or_error(reply)
+            if link is None:
+                return
+            reply = request(
+                "links.disconnect",
+                {"desktop": DESKTOP, "link": int(link["link"])},
+            )
+            if payload_or_error(reply) is not None:
+                info("Disconnected", f"{name} disconnected. Other links were left alone.")
+                return
+        elif choice == "2":
+            continue
+        elif choice == "3":
+            return
+
+
+def show_status(link: dict[str, Any]) -> None:
+    reply = request("links.status", {"desktop": DESKTOP, "link": int(link["link"])})
+    status = payload_or_error(reply)
+    if status is None:
+        return
+    battery = status.get("battery_percent")
+    info(
+        "Controller status",
+        "\n".join(
+            [
+                f"{status.get('name') or 'controller'}",
+                f"Link: {status.get('link')}",
+                f"Kind: {str(status.get('kind', '')).title()}",
+                f"Connected: {status.get('connected')}",
+                f"Paired: {status.get('paired')}",
+                f"Battery: {battery}%" if battery is not None else "Battery: not reported by BlueZ",
+            ]
+        ),
+    )
+
+
+def select_from(devices: list[dict[str, Any]], title: str) -> None:
+    if not devices:
+        info(
+            title,
+            "No controller-shaped device was found.\n\n"
+            "Put exactly one controller in pairing mode, then scan again.\n\n"
+            + PAIRING_STEPS,
+        )
+        return
+    choice = choose(title, "Select the exact controller you put in pairing mode.", [device_row(d) for d in devices], ["Handle", "Controller", "Kind", "State", "Battery"])
+    if not choice:
+        return
+    for device in devices:
+        if str(device.get("handle")) == choice.strip():
+            manage_device(device)
+            return
+
+
+def main() -> int:
+    while True:
+        adapter_reply = request("adapter.status")
+        adapter = payload_or_error(adapter_reply)
+        known = []
+        if adapter is not None:
+            reply = request("devices.known", {"desktop": DESKTOP})
+            if reply.get("ok"):
+                known = reply.get("payload") or []
+        ready = adapter and adapter.get("ready")
+        status = (
+            f"Adapter {adapter.get('id')} · {adapter.get('name')} · {adapter.get('address')}\n"
+            f"Powered: {adapter.get('powered')} · Ready: {ready}\n"
+            f"Known controllers: {len(known)} · Desktop ACL: {DESKTOP}"
+            if adapter
+            else "Adapter status unavailable."
+        )
+        actions = [
+            ("1", "Scan for controller (bounded)"),
+            ("2", "Known controllers"),
+            ("3", "Open system Bluetooth settings"),
+            ("4", "Pairing instructions"),
+            ("5", "Quit"),
+        ]
+        choice = choose(
+            "Canvas controller pairing",
+            status,
+            actions,
+            ["#", "Action"],
+        )
+        if not choice or choice == "5":
+            return 0
+        if choice == "1":
+            timeout = int(os.environ.get("LOAM_BLUETOOTH_SCAN_SECS", "20")) * 1000
+            reply = request(
+                "devices.scan",
+                {"desktop": DESKTOP, "timeout_ms": timeout},
+            )
+            devices = payload_or_error(reply)
+            if devices is not None:
+                select_from(devices, "Discovered controllers")
+        elif choice == "2":
+            select_from(known, "Known controllers")
+        elif choice == "3":
+            open_system_bluetooth()
+        elif choice == "4":
+            info("Pairing instructions", PAIRING_STEPS)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

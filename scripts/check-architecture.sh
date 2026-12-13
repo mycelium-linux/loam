@@ -16,12 +16,13 @@ allowed = {
     "loam-ble-api",
     "loam-ble-host",
     "loam-ble-sim",
+    "loam-bluetooth-host",
     "soil-codec",
     "soil-inference",
     "soil-inference-host",
     "soil-scrub",
 }
-allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-solidcraft"}
+allowed_bins = {"loam", "loam-ble-host", "loam-bluetooth-host", "loam-mcp", "loamd", "loam-solidcraft"}
 forbidden = (
     "soil-lang", "soil-abi", "soil-ui", "soil-layout", "soil-scene",
     "soil-canvas", "soil-terminal", "soil-marbles", "soil-crm",
