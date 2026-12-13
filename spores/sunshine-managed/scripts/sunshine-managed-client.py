@@ -152,14 +152,48 @@ def wait_for_pending(log_path: str, timeout: float) -> bool:
     return False
 
 
-def approve(args, pin: str, uniqueid: str | None) -> tuple[bool, dict]:
+def challenge_url(broker: str) -> str:
+    parsed = urllib.parse.urlparse(broker)
+    path = parsed.path.rstrip("/")
+    if path.endswith("/v1/pair"):
+        path = path[: -len("/v1/pair")] + "/v1/challenge"
+    elif not path:
+        path = "/v1/challenge"
+    return urllib.parse.urlunparse(parsed._replace(path=path))
+
+
+def request_challenge(args, uniqueid: str | None) -> tuple[bool, dict]:
+    """Ask the host for one short-lived, source-bound, single-use challenge."""
     body = {
+        "client_name": args.client_name,
+        "client_uniqueid": uniqueid or "",
+    }
+    req = urllib.request.Request(
+        challenge_url(args.broker),
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=args.broker_timeout) as resp:
+            return True, json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        try:
+            payload = json.loads(exc.read().decode())
+        except Exception:
+            payload = {"error": f"http-{exc.code}"}
+        return False, payload
+    except Exception as exc:
+        return False, {"error": type(exc).__name__}
+
+
+def approve(args, challenge: str, pin: str, uniqueid: str | None) -> tuple[bool, dict]:
+    body = {
+        "challenge": challenge,
         "pin": pin,
         "client_name": args.client_name,
         "client_uniqueid": uniqueid or "",
         "client_uuid": "",
-        "nonce": secrets.token_hex(24),
-        "expires_at": int(time.time()) + max(5, min(args.approval_ttl, 60)),
     }
     req = urllib.request.Request(
         args.broker,
@@ -178,6 +212,21 @@ def approve(args, pin: str, uniqueid: str | None) -> tuple[bool, dict]:
         return False, payload
     except Exception as exc:
         return False, {"error": type(exc).__name__}
+
+
+def scrub_pair_log(path: str | None, pin: str) -> None:
+    """Remove a PIN from a stock-client log before it is kept or receipted."""
+    if not path:
+        return
+    try:
+        os.chmod(path, 0o600)
+        text = open(path, "r", errors="ignore").read()
+        if pin:
+            text = text.replace(pin, "[redacted-pin]")
+        with open(path, "w") as handle:
+            handle.write(text)
+    except OSError:
+        pass
 
 
 def receipt(path: str | None, data: dict) -> None:
@@ -273,6 +322,7 @@ def main() -> int:
 
     if not log_path or not wait_for_pending(log_path, 0.1):
         pair.terminate()
+        scrub_pair_log(log_path, pin)
         result.update({"ok": False, "stage": "handshake", "error": "no pending Moonlight pairing request observed"})
         receipt(args.receipt, result)
         print(json.dumps(result, indent=2, sort_keys=True))
@@ -281,11 +331,23 @@ def main() -> int:
 
     ok = False
     broker_result = {}
+    challenge_result = {}
     for _ in range(3):
-        ok, broker_result = approve(args, pin, moonlight_identity())
+        issued, challenge_result = request_challenge(args, moonlight_identity())
+        if not issued:
+            broker_result = challenge_result
+            if challenge_result.get("error") == "no-pending-client":
+                time.sleep(1)
+                continue
+            break
+        challenge = str(challenge_result.pop("challenge", ""))
+        if not challenge:
+            broker_result = {"error": "missing-challenge"}
+            break
+        ok, broker_result = approve(args, challenge, pin, moonlight_identity())
         if ok:
             break
-        if broker_result.get("error") == "no-pending-client":
+        if broker_result.get("error") in ("no-pending-client", "expired-challenge"):
             time.sleep(1)
             continue
         break
@@ -301,10 +363,16 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             pair.kill()
 
+    scrub_pair_log(log_path, pin)
     result.update({
         "ok": bool(ok and paired),
         "stage": "paired" if (ok and paired) else "verify",
         "broker": args.broker,
+        "challenge": {
+            key: challenge_result.get(key)
+            for key in ("action", "target", "identity", "expires_at")
+            if key in challenge_result
+        },
         "broker_result": broker_result,
         "identity_after": moonlight_identity(),
         "log": log_path,

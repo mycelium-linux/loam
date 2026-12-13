@@ -29,16 +29,14 @@ surfaces = ["canvas"]
 
 [docs]
 usage = [
-  "sunshine-managed-adapter.sh audit --json",
   "sunshine-managed-adapter.sh start --bind overlay",
   "sunshine-managed-adapter.sh status --json",
   "sunshine-managed-adapter.sh pair --pin 1234 --name canvas-firetv",
   "sunshine-managed-adapter.sh contract --json",
   "sunshine-managed-adapter.sh qualify --json",
   "sunshine-managed-adapter.sh stop",
+  "python3 scripts/sunshine-managed-client.py --help",
   "canvas-cemu [-g /path/to/game-or-homebrew]",
-  "canvas-xenia [path-to-user-owned-xex]",
-  "canvas-input-test",
 ]
 man = "docs/man.md"
 
@@ -89,6 +87,10 @@ media_type = "text/x-python"
 [assets.pair-acl]
 path = "resources/pairing-acl.example.json"
 media_type = "application/json"
+
+[assets.pair-tests]
+path = "tests/test_pairing_broker.py"
+media_type = "text/x-python"
 
 [assets.cemu-launch]
 path = "scripts/canvas-cemu-launch.sh"

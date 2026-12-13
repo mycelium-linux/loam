@@ -44,15 +44,26 @@ Never use `--bind 0.0.0.0` or `::`. The adapter refuses them.
 
 ## 3. Pair one client
 
-Moonlight initiates pairing and chooses the PIN. While that request is pending:
+Moonlight initiates pairing and chooses the PIN. The managed host path uses a
+device grant plus a host-issued, single-use challenge; it never accepts a
+client-chosen nonce as authority.
 
 ```sh
-sunshine-managed-adapter.sh pair --pin 1234 --name canvas-firetv
+# On the client, after Moonlight shows its PIN:
+python3 scripts/sunshine-managed-client.py \
+  --broker http://100.80.85.86:50991/v1/pair \
+  --client-name studio-macos --force-pair --receipt /tmp/studio-pair.json
+
+# Local manual fallback only while the exact request is pending:
+sunshine-managed-adapter.sh pair --pin <PIN> --name studio-macos
 ```
 
-The adapter approves only that pending request. It records the event without
-the PIN. If no request is pending, the API returns `status: false`; run the
-pairing again rather than leaving an open approval.
+The broker validates the Tailscale/Mycelium device principal, the exact scoped
+founder grant, the local Desktop ACL and a pending Sunshine connection from the
+same source. It then issues a challenge, consumes it once and approves exactly
+that PIN. It records the event without the PIN or raw challenge token. If no
+request is pending, the API returns `no-pending-client`; start Moonlight again
+rather than leaving an open approval.
 
 ## 4. Hand Canvas the contract
 
@@ -88,11 +99,26 @@ geode exec --profile sunshine-web-admin -- \
   sunshine-managed-adapter.sh start --bind overlay
 ```
 
-with a profile that names `geode://sunshine/agora/web-admin`, purpose
-`sunshine.web.admin`, and `env = "SUNSHINE_ADMIN_PASSWORD"`. Otherwise the
-adapter generates a random secret in its private state directory. The secret is
-used once to create Sunshine's salted credential file and is never written to a
-log, receipt, session contract, or package.
+with a profile that names `geode://fungos/sunshine/web-admin`, purpose
+`sunshine.web.admin`, and `env = "SUNSHINE_ADMIN_PASSWORD"`. The pairing broker
+must be started in the same Geode profile so it can approve PINs without ever
+writing the secret to disk. Otherwise the adapter can generate a random secret
+in its private state directory for the Sunshine credential file, but the broker
+still requires the Geode environment and refuses to start without it. The secret
+is never written to a log, receipt, session contract, audit row, or package.
+
+Revoke a pairing grant without touching Sunshine package state:
+
+```sh
+python3 scripts/sunshine-pair-broker.py --revoke-device <TAILSCALE_STABLE_ID> \
+  --reason "founder revoked device" --write
+```
+
+Run the broker tests after changing ACL or broker code:
+
+```sh
+python3 tests/test_pairing_broker.py
+```
 
 ## 7. Stop
 

@@ -1,0 +1,78 @@
+{
+  "actual_stream": {
+    "app": "RetroArch 2048 (public domain)",
+    "audio": "48 kHz, 2 channels, 512 kbps (total), LOWDELAY",
+    "bitrate_kbps": 14988,
+    "client_connected": true,
+    "client_disconnected": true,
+    "codec": "hevc_nvenc",
+    "nvidia_encoder": "NVIDIA GeForce RTX 3060, 1, 60, 1449",
+    "second_app": "RetroArch Freedoom (open source)",
+    "stage": "already_paired",
+    "stream_logs": [
+      "sunshine-2048-stream.log",
+      "sunshine-freedoom-stream.log"
+    ],
+    "visible_frame": "host display :95 is an Xvfb test display; the stream/codec/audio path is qualified, the captured Xvfb frame is intentionally not claimed as game artwork"
+  },
+  "audit": {
+    "approved_event": {
+      "action": "sunshine.pair",
+      "at": 1797162937,
+      "client_name": "studio-macos",
+      "client_uniqueid": "",
+      "client_uuid": "",
+      "decision": "approved",
+      "grant_id": "studio-moonlight-pairing",
+      "id": 20,
+      "identity": "studio-macos",
+      "nonce_hash": "aece32a0165e342a",
+      "pin_used": 1,
+      "reason": "sunshine approved",
+      "remote_ip": "100.108.9.93",
+      "stable_id": "n2m9LB33A921CNTRL",
+      "target": "sunshine-managed/founder"
+    },
+    "pin_or_token_stored": false
+  },
+  "broker": "http://100.80.85.86:50991/v1/pair",
+  "broker_build": "SunshinePairBroker/2.0",
+  "date": "2026-12-13",
+  "endpoint": "100.80.85.86:47989",
+  "host": "agora-one",
+  "instance": "founder",
+  "negative": {
+    "replay_error": "replay-or-unknown-challenge",
+    "replay_status": 409,
+    "unauthorized_error": "identity-not-authorized",
+    "unauthorized_status": 403
+  },
+  "preservation": {
+    "active_streams_after_test": 0,
+    "active_streams_before_test": 0,
+    "arcade_sunshine_restarted": false,
+    "founder_sunshine_restarted": false,
+    "neo_or_firetv_changed": false,
+    "reused_managed_spore": true,
+    "wayvnc_or_steam_touched": false
+  },
+  "schema": "fungos.sunshine.pairing-qualification.v1",
+  "studio_pairing": {
+    "client_name": "studio-macos",
+    "credentials_exported": false,
+    "device_stable_id": "n2m9LB33A921CNTRL",
+    "grant_id": "studio-moonlight-pairing",
+    "ok": true,
+    "pin_persisted": false,
+    "stage": "paired",
+    "tailscale_user": "ajmw.subs@gmail.com"
+  },
+  "tests": {
+    "evidence": [
+      "pairing-tests.txt",
+      "adapter-tests.txt"
+    ],
+    "managed_adapter_fixture": "passed",
+    "pairing_broker_fixture": "8 passed"
+  }
+}

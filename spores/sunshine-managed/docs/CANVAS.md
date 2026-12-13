@@ -73,9 +73,11 @@ or controller autoconfig.
 
 ## Automatic pairing
 
-Authorized Neo/Studio clients can use the host-mediated broker at
-`http://100.80.85.86:50991/v1/pair` after Moonlight displays a PIN. The broker
-uses Geode's opaque `sunshine-web-admin` lease, checks the explicit ACL, binds
-the request to the pending overlay connection, enforces a short expiry and
-one-time nonce, and records an audit row. A replay is refused; unauthorized
-identities are refused. There is no blanket auto-approval.
+Authorized Studio clients can use the host-mediated broker at
+`http://100.80.85.86:50991/v1/pair` after Moonlight displays a PIN. The client
+first obtains a host-issued single-use challenge from `/v1/challenge`; the broker
+uses Geode's opaque `sunshine-web-admin` lease, checks the exact device grant and
+the local Desktop ACL, binds the challenge to the pending overlay connection and
+source principal, enforces a short expiry, and records an audit row without the
+PIN or token. A replay is refused; unauthorized or revoked identities are
+refused. There is no blanket auto-approval and no client-supplied nonce authority.

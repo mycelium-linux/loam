@@ -29,11 +29,14 @@ LAN address. Loopback is refused unless `--allow-loopback` is explicit.
 
 # Pairing
 
-Pairing is one pending Moonlight client at a time. The client chooses a
-four-digit PIN; the operator or Canvas calls `pair --pin` within the pairing
-window. The adapter approves exactly that request through Sunshine's local web
-API. There is no public listener, no wildcard bind, no UPnP, and no WAN web
-origin. A pairing event is recorded without the PIN or any credential.
+Pairing is one pending Moonlight client at a time. Moonlight chooses a
+four-digit PIN and keeps its device-local key. The managed broker checks the
+enrolled device principal, the explicit scoped founder grant and the local
+Desktop ACL, then issues a short-lived single-use challenge before calling
+Sunshine's local web API. It refuses replay, unauthorized or revoked devices.
+There is no public listener, no wildcard bind, no UPnP, no WAN web origin and no
+client-key export. A pairing event is recorded without the PIN, raw challenge
+token or any credential.
 
 # Session contract
 

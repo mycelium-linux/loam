@@ -1,19 +1,24 @@
 {
-  "schema": "fungos.sunshine.pairing-acl.v1",
-  "note": "Replace placeholders with explicitly enrolled device identities. Never add wildcards.",
-  "allowed": [
-    {
-      "name": "neo",
-      "stable_id": "REPLACE_WITH_NEO_TAILSCALE_STABLE_ID",
-      "mycelium_node_ids": ["REPLACE_WITH_NEO_MYCELIUM_NODE_ID"],
-      "max_ttl_seconds": 45
-    },
+  "schema": "fungos.sunshine.pairing-acl.v2",
+  "note": "Explicit enrolled devices only. Never add wildcards. Each grant is scoped to one action and one managed Sunshine target, and must name the local desktop principal that may approve it.",
+  "desktop_acl": {
+    "hosts": ["REPLACE_WITH_HOST_HOSTNAME"],
+    "principals": ["unix:REPLACE_WITH_HOST_UID"]
+  },
+  "devices": [
     {
       "name": "studio",
+      "grant_id": "studio-moonlight-pairing",
       "stable_id": "REPLACE_WITH_STUDIO_TAILSCALE_STABLE_ID",
+      "tailscale_user": "REPLACE_WITH_TAILSCALE_LOGIN",
       "mycelium_node_ids": ["REPLACE_WITH_STUDIO_MYCELIUM_NODE_ID"],
+      "authorized_by": "unix:REPLACE_WITH_HOST_UID",
+      "issued_at": 1797000000,
+      "actions": ["sunshine.pair"],
+      "targets": ["sunshine-managed/founder"],
+      "desktop_principals": ["unix:REPLACE_WITH_HOST_UID"],
       "max_ttl_seconds": 45
     }
   ],
-  "qualification": []
+  "revoked": []
 }
