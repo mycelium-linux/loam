@@ -34,6 +34,12 @@ pick_icd() {
   fi
 }
 
+# Sunshine's virtual pads are uhid/evdev devices. SDL's HIDAPI path does not
+# enumerate them reliably under an isolated X server; evdev does, and it also
+# covers physical controllers. This is a host integration choice, not a
+# per-title mapping.
+export SDL_JOYSTICK_HIDAPI=${SDL_JOYSTICK_HIDAPI:-0}
+
 if [[ -z "${VK_ICD_FILENAMES:-}" ]]; then
   export VK_ICD_FILENAMES
   VK_ICD_FILENAMES=$(pick_icd)

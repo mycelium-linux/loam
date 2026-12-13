@@ -1,0 +1,12 @@
+# Agora One: restricted Sunshine virtual-input access.
+# /dev/uinput and /dev/uhid are root:sunshine-input 0660; Sunshine-created
+# virtual pads are owned by the Sunshine service user so Cemu (which drops
+# supplementary groups) can read them. Physical input devices keep their own
+# policy; no broad input-group membership and no 0666.
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"
+KERNEL=="uhid", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"
+KERNEL=="hidraw*", ATTRS{name}=="Sunshine PS5 (virtual) pad*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
+SUBSYSTEMS=="input", ATTRS{name}=="Sunshine X-Box One (virtual) pad*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
+SUBSYSTEMS=="input", ATTRS{name}=="Sunshine gamepad (virtual) motion sensors*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
+SUBSYSTEMS=="input", ATTRS{name}=="Sunshine Nintendo (virtual) pad*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
+SUBSYSTEMS=="input", ATTRS{name}=="Sunshine PS5 (virtual) pad*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"

@@ -114,6 +114,10 @@ media_type = "text/markdown"
 path = "resources/canvas-games.json"
 media_type = "application/json"
 
+[assets.sunshine-input-udev]
+path = "resources/udev/70-sunshine-input-access.rules"
+media_type = "text/plain"
+
 [assets.canvas-sunshine-service]
 path = "scripts/install-canvas-sunshine-service.sh"
 media_type = "text/x-shellscript"

@@ -84,3 +84,42 @@ Receipts: `receipts/arcade-ui-20261212/`.
    `:97` with software Vulkan rendering and NVENC encoding.
 4. Xenia remains unqualified until a legal homebrew XEX test title exists.
 5. The Canvas APK was not rebuilt/installed in this increment.
+
+## Fullscreen and controller input
+
+Cemu must be launched with `-f`; its normal window is positioned at (40,40) and
+Sunshine then captures a windowed/cropped frame. The Spore's Cemu app command now
+uses `-f`, and `settings.xml` is set to fullscreen, window (0,0), size matching
+the capture display, `FullscreenScaling=0`.
+
+`canvas-cemu` sets `SDL_JOYSTICK_HIDAPI=0`. Sunshine's virtual PS5/Xbox pads are
+uhid/evdev devices; the HIDAPI path does not enumerate them reliably under the
+isolated X server, while evdev does (and covers physical pads).
+
+Scoped service/repositories:
+
+```sh
+sudo scripts/install-canvas-sunshine-service.sh
+sudo systemctl restart canvas-sunshine-arcade   # runs as ajmwagar + sunshine-input
+sudo cp resources/udev/70-sunshine-input-access.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger --action=change --subsystem-match=input
+```
+
+The virtual PS5/Xbox nodes are `OWNER=ajmwagar, GROUP=sunshine-input, MODE=0660`.
+Cemu drops supplementary groups, so the owner scope is required.
+
+### Physical controller test (user)
+
+1. Pair the PS5 or Xbox controller to the FireTV; confirm it appears in
+   `adb shell dumpsys input` (`DualSense Wireless Controller` / Xbox pad).
+2. Start the scoped Sunshine instance on `:97`; start Cemu Space Game via Canvas
+   Play. Verify the host creates `Sunshine PS5 (virtual) pad` or
+   `Sunshine X-Box One (virtual) pad` under `/dev/input`.
+3. Cemu → Options → Input settings → Controller 1 (PS5) / Controller 2 (Xbox):
+   Emulated controller **Wii U GamePad**; Controller **PS5 Controller
+   [SDLController]** / **Xbox Controller [SDLController]**; map A to Cross (PS5)
+   or A (Xbox), B to Circle/B, X to Square/X, Y to Triangle/Y; Save as
+   `canvas-ps5` / `canvas-xbox`, then copy to `controller0.xml` / `controller1.xml`.
+4. Press the physical confirm button on the controller. Space Game must leave the
+   title and render the in-game starfield on the FireTV. Record the user's
+   observation; do not label an injected ADB/sendevent press as physical.
