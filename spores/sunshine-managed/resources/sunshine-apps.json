@@ -76,6 +76,31 @@
         "/home/ajmwagar/.local/bin/canvas-input-test"
       ],
       "image-path": "desktop.png"
+    },
+    {
+      "name": "Steam (login / library)",
+      "detached": [
+        "/usr/games/steam"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Stellaris (Steam)",
+      "detached": [
+        "/usr/games/steam",
+        "-applaunch",
+        "281990"
+      ],
+      "image-path": "desktop.png"
+    },
+    {
+      "name": "Mount & Blade II: Bannerlord (Steam/Proton)",
+      "detached": [
+        "/usr/games/steam",
+        "-applaunch",
+        "261550"
+      ],
+      "image-path": "desktop.png"
     }
   ]
 }

@@ -11,7 +11,10 @@ SupplementaryGroups=sunshine-input
 Environment=HOME=/home/ajmwagar
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
-Environment=VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+Environment=CANVAS_ARCADE_DISPLAY=:94
+Environment=CANVAS_ARCADE_RESOLUTION=1920x1080
+Environment=CANVAS_ARCADE_FPS=60
+Environment=CANVAS_ARCADE_BITRATE=20000
 WorkingDirectory=@PKG@
 ExecStart=@PKG@/scripts/canvas-sunshine-arcade-supervise.sh
 ExecStop=/bin/bash -lc 'bash scripts/sunshine-managed-adapter.sh stop --instance arcade'

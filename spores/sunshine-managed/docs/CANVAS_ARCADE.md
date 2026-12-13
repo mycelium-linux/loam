@@ -117,7 +117,7 @@ this worktree.
 
 1. Pair the PS5 or Xbox controller to the FireTV; confirm it appears in
    `adb shell dumpsys input` (`DualSense Wireless Controller` / Xbox pad).
-2. Start the scoped Sunshine instance on `:97`; start Cemu Space Game via Canvas
+2. Start the scoped Sunshine instance on the RTX `:94` virtual display; start Cemu Space Game via Canvas
    Play. Verify the host creates `Sunshine PS5 (virtual) pad` or
    `Sunshine X-Box One (virtual) pad` under `/dev/input`.
 3. Cemu → Options → Input settings → Controller 1 (PS5) / Controller 2 (Xbox):

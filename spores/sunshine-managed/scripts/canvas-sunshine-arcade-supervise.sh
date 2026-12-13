@@ -9,8 +9,9 @@ STOP=0
 trap 'STOP=1' TERM INT
 start() {
   bash "$PKG/scripts/sunshine-managed-adapter.sh" start --instance arcade --bind lan \
-    --capture x11 --display :97 --port 48999 --web-port 49000 --resolution 1280x720 \
-    --fps 60 --bitrate 12000 --no-lease
+    --capture x11 --display "${CANVAS_ARCADE_DISPLAY:-:94}" --port 48999 --web-port 49000 \
+    --resolution "${CANVAS_ARCADE_RESOLUTION:-1920x1080}" --fps "${CANVAS_ARCADE_FPS:-60}" \
+    --bitrate "${CANVAS_ARCADE_BITRATE:-20000}" --no-lease
 }
 stop() { bash "$PKG/scripts/sunshine-managed-adapter.sh" stop --instance arcade >/dev/null 2>&1 || true; }
 while [ "$STOP" -eq 0 ]; do
