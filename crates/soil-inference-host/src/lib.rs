@@ -5,6 +5,7 @@
 //! stream; it never sees a provider route or credential.
 
 use std::io::Read;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -28,6 +29,7 @@ pub mod api {
 pub use wasmtime::component::Resource;
 
 const MAX_CHUNK: usize = 16 * 1024;
+const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(120);
 const BASE64_STANDARD: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::STANDARD;
 
@@ -90,7 +92,10 @@ impl InferenceHost {
     ) -> Self {
         Self {
             table: ResourceTable::new(),
-            agent: ureq::AgentBuilder::new().build(),
+            agent: ureq::AgentBuilder::new()
+                .timeout_connect(STREAM_READ_TIMEOUT)
+                .timeout_read(STREAM_READ_TIMEOUT)
+                .build(),
             base_url: base_url.into(),
             voice_url: None,
             stt_url: None,
@@ -268,10 +273,23 @@ impl InferenceHost {
 
     fn error(error: ureq::Error) -> api::Error {
         match error {
-            ureq::Error::Status(401 | 403, _) => api::Error::Auth,
-            ureq::Error::Status(408, _) => api::Error::Unavailable,
-            ureq::Error::Status(429, _) => api::Error::OverBudget,
-            ureq::Error::Status(_, _) | ureq::Error::Transport(_) => api::Error::Unavailable,
+            ureq::Error::Status(code, response) => {
+                let body = response.into_string().unwrap_or_default();
+                let message = serde_json::from_str::<Value>(&body)
+                    .ok()
+                    .and_then(|value| value.get("error").and_then(|error| error.get("message")).and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_else(|| body.chars().take(300).collect());
+                eprintln!("soil:inference upstream status {code}: {}", message.chars().take(300).collect::<String>());
+                match code {
+                    401 | 403 => api::Error::Auth,
+                    402 | 429 => api::Error::OverBudget,
+                    _ => api::Error::Unavailable,
+                }
+            }
+            ureq::Error::Transport(error) => {
+                eprintln!("soil:inference transport error: {error}");
+                api::Error::Unavailable
+            }
         }
     }
 }
