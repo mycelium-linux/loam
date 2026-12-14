@@ -1852,10 +1852,10 @@ impl Daemon {
         };
         match response {
             Ok(mut response) => {
-                if let Some(request_id) = request_id {
-                    if let Some(object) = response.as_object_mut() {
-                        object.insert("request_id".into(), json!(request_id));
-                    }
+                if let Some(request_id) = request_id
+                    && let Some(object) = response.as_object_mut()
+                {
+                    object.insert("request_id".into(), json!(request_id));
                 }
                 ok(response)
             }

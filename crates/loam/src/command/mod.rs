@@ -1195,7 +1195,7 @@ fn command_sidecar(
     let mut routes = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (import, _) in guest.component_type().imports(engine) {
-        let Some(entry) = plugins.get(&import) else {
+        let Some(entry) = plugins.get(import) else {
             continue;
         };
         let Some(program) = entry.native.as_deref() else {
