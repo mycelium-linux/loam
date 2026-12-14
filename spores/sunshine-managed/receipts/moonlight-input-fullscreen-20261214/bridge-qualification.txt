@@ -1,0 +1,50 @@
+=== host ===
+agora-one
+2026-12-14T13:18:28Z
+=== service ===
+active
+=== bridge list ===
+/dev/input/event17	Mouse passthrough	readable
+/dev/input/event15	Mouse passthrough (absolute)	readable
+/dev/input/event18	Mouse passthrough (absolute)	readable
+/dev/input/event16	Keyboard passthrough	readable
+/dev/input/event14	Mouse passthrough	readable
+/dev/input/event19	Keyboard passthrough	readable
+=== pids before ===
+1994528 /usr/lib/xorg/Xorg :94 -config /tmp/xorg-94-capture.conf -noreset -nolisten tcp -logfile /tmp/xorg-94-capture3.log
+1280721 /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.conf
+3272913 /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf
+350566 steam-runtime-launch-client --alongside-steam --forward-fd=132 -- /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/bin/steam-runtime-supervisor --terminate-when-signaled --edit-env-fd=132 -- /bin/sh -c /home/ajmwagar/.steam/debian-installation/steamrt64/steam-launch-wrapper -- /home/ajmwagar/.steam/debian-installation/steamrt64/reaper SteamLaunch AppId=281990 -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime_soldier'/_v2-entry-point --verb=waitforexitandrun -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime'/scout-on-soldier-entry-point-v2 --  '/home/ajmwagar/.steam/debian-installation/steamapps/common/Stellaris/dowser'
+=== pointer before ===
+X=1525
+Y=652
+SCREEN=0
+WINDOW=58720269
+=== uinput relative mouse ===
+created Mouse passthrough; waiting for bridge attach
+=== pointer after relative ===
+X=1645
+Y=712
+SCREEN=0
+WINDOW=58720269
+=== uinput absolute mouse ===
+created absolute mouse; waiting
+=== pointer after absolute ===
+X=1405
+Y=592
+SCREEN=0
+WINDOW=58720269
+=== keyboard caps before ===
+  auto repeat:  on    key click percent:  0    LED mask:  00000000
+=== keyboard caps after ===
+  auto repeat:  on    key click percent:  0    LED mask:  00000001
+=== keyboard caps restored ===
+  auto repeat:  on    key click percent:  0    LED mask:  00000000
+=== pids after ===
+1994528 /usr/lib/xorg/Xorg :94 -config /tmp/xorg-94-capture.conf -noreset -nolisten tcp -logfile /tmp/xorg-94-capture3.log
+1280721 /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.conf
+3272913 /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf
+350566 steam-runtime-launch-client --alongside-steam --forward-fd=132 -- /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/bin/steam-runtime-supervisor --terminate-when-signaled --edit-env-fd=132 -- /bin/sh -c /home/ajmwagar/.steam/debian-installation/steamrt64/steam-launch-wrapper -- /home/ajmwagar/.steam/debian-installation/steamrt64/reaper SteamLaunch AppId=281990 -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime_soldier'/_v2-entry-point --verb=waitforexitandrun -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime'/scout-on-soldier-entry-point-v2 --  '/home/ajmwagar/.steam/debian-installation/steamapps/common/Stellaris/dowser'
+=== audio ===
+1805	auto_null	PipeWire	float32le 2ch 48000Hz	RUNNING
+1313	1805	1312	PipeWire	s16le 2ch 44100Hz

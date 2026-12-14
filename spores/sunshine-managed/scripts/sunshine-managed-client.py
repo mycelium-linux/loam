@@ -239,6 +239,26 @@ def receipt(path: str | None, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def launch_stream(args, target: str) -> int:
+    """Launch stock Moonlight fullscreen with a per-app menu-bar fix.
+
+    SDL_VIDEO_MAC_FULLSCREEN_SPACES=0 keeps SDL's borderless fullscreen window
+    on the display shield layer, above the always-visible macOS menu bar. It is
+    scoped to this child process: no NSGlobalDomain/_HIHideMenuBar write and no
+    SystemUIServer restart. The managed wrapper carries the same setting for
+    manual launches.
+    """
+    command = [
+        args.moonlight, "stream", target, args.app,
+        "--1080", "--fps", "60", "--bitrate", "20000",
+        "--display-mode", "fullscreen", "--video-codec", "HEVC",
+        "--video-decoder", "hardware",
+    ]
+    env = os.environ.copy()
+    env["SDL_VIDEO_MAC_FULLSCREEN_SPACES"] = "0"
+    return subprocess.call(command, env=env)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Managed macOS Moonlight pairing")
     parser.add_argument("--host", default="", help="host or host:port; prefer a private/overlay IP")
@@ -279,6 +299,11 @@ def main() -> int:
         "credentials_exported": False,
         "credentials_storage": "official Moonlight local settings; not read or copied",
         "host_admin_secret_storage": "host-side Geode only; not sent to client",
+        "stream_launch": {
+            "display_mode": "fullscreen",
+            "menu_bar_fix": "SDL_VIDEO_MAC_FULLSCREEN_SPACES=0 (per-app; no global preference)",
+            "wrapper": "scripts/moonlight-macos-fullscreen.sh",
+        },
     }
 
     # Policy-permitted fast path: the official client already holds a paired
@@ -294,13 +319,7 @@ def main() -> int:
         print(json.dumps(result, indent=2, sort_keys=True))
         if args.no_stream:
             return 0
-        command = [
-            args.moonlight, "stream", target, args.app,
-            "--1080", "--fps", "60", "--bitrate", "20000",
-            "--display-mode", "windowed", "--video-codec", "HEVC",
-            "--video-decoder", "hardware",
-        ]
-        return subprocess.call(command)
+        return launch_stream(args, target)
 
     before = set(glob.glob("/tmp/Moonlight-*.log"))
     pair_stdout = tempfile.NamedTemporaryFile(prefix="sunshine-managed-pair-", suffix=".log", delete=False)
@@ -390,13 +409,7 @@ def main() -> int:
 
     # Launch through the official Moonlight CLI. The client owns decode/input;
     # Canvas integration is not required for this playable path.
-    command = [
-        args.moonlight, "stream", target, args.app,
-        "--1080", "--fps", "60", "--bitrate", "20000",
-        "--display-mode", "windowed", "--video-codec", "HEVC",
-        "--video-decoder", "hardware",
-    ]
-    return subprocess.call(command)
+    return launch_stream(args, target)
 
 
 if __name__ == "__main__":

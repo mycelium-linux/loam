@@ -1,0 +1,3 @@
+CGSSessionScreenIsLocked=1
+CGSSessionScreenLockedTime=1797236120
+CGSSessionOnConsoleKey=?

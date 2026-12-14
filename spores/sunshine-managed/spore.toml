@@ -136,6 +136,26 @@ media_type = "text/x-shellscript"
 path = "resources/virtual-pad.c"
 media_type = "text/x-c"
 
+[assets.xorg-uinput-bridge]
+path = "resources/xorg-sunshine-uinput-bridge.c"
+media_type = "text/x-c"
+
+[assets.xorg-uinput-bridge-service]
+path = "scripts/install-canvas-uinput-bridge.sh"
+media_type = "text/x-shellscript"
+
+[assets.xorg-uinput-bridge-unit]
+path = "resources/systemd/canvas-sunshine-uinput-bridge.service"
+media_type = "text/plain"
+
+[assets.moonlight-macos-fullscreen]
+path = "scripts/moonlight-macos-fullscreen.sh"
+media_type = "text/x-shellscript"
+
+[assets.moonlight-input-fullscreen]
+path = "docs/MOONLIGHT_INPUT_FULLSCREEN_HARDENING.md"
+media_type = "text/markdown"
+
 
 [assets.steam-studio]
 path = "docs/STEAM_STUDIO_P0.md"
