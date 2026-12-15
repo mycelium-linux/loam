@@ -603,10 +603,7 @@ impl LiveImage {
                 self.rollback_replacement(actor)?;
                 Ok(serde_json::to_value(self.status())?)
             }
-            Repl::Patch { name, value } => {
-                if name != "record-count" {
-                    bail!("unknown live handler {name:?}");
-                }
+            Repl::Patch { name: _, value } => {
                 if value > MAX_PATCH_VALUE {
                     bail!("patch value {value} exceeds the bound {MAX_PATCH_VALUE}");
                 }
@@ -1422,6 +1419,42 @@ mod live_tests {
         assert_eq!(after["instance"], before["instance"]);
         assert_eq!(after["pid"], before["pid"]);
         assert_eq!(image.guest_state().unwrap(), 2);
+    }
+
+    #[test]
+    fn a_patch_name_is_not_a_domain_allowlist() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = package(dir.path());
+        let plan = ImageHostPlan::build(&package, &PluginRegistry::empty()).unwrap();
+        let mut image = LiveImage::start(
+            &plan,
+            None,
+            None,
+            Some("test@example.invalid"),
+            None,
+            &LivePolicy::all(),
+        )
+        .unwrap();
+        let before = image
+            .repl("(call)", Some("test@example.invalid"), None)
+            .unwrap();
+        let patched = image
+            .repl(
+                "(patch arbitrary-domain-value 7)",
+                Some("test@example.invalid"),
+                Some(1),
+            )
+            .unwrap();
+        assert_eq!(patched["generation"], 2);
+        assert_eq!(patched["handler"]["override_value"], 7);
+        assert_eq!(patched["instance"], before["instance"]);
+        assert_eq!(patched["pid"], before["pid"]);
+        assert_eq!(
+            image
+                .repl("(call)", Some("test@example.invalid"), None)
+                .unwrap()["probe"],
+            7
+        );
     }
 
     #[cfg(feature = "vfs")]

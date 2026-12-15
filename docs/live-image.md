@@ -130,7 +130,7 @@ loamd image eval live '(rollback)' \
 
 `image eval` is a closed vocabulary: `(inspect)`, `(call)`, `(clear)`,
 `(activate)`, `(rollback)`, `(rollback-artifact)`, `(replace PATH SHA256)`,
-and `(patch record-count N)`. It is not a Soil reader, does not accept
+and `(patch NAME N)`. It is not a Soil reader, does not accept
 arbitrary source, and cannot call a capability. The
 actor must equal the image context's principal. `--expect` is the optimistic
 CAS generation; a stale value is refused before the handler changes.
