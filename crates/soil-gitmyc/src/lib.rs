@@ -28,9 +28,10 @@
 //!   filtered by the capability and overlaid with our refs, plus `/mint`,
 //!   `/tree`, `/blob`, `/refs/update` and `/audit`.
 //!
-//! Deliberate limits: no pack computation (git does that), and `receive-pack`
-//! stays refused — a push is not an update, and the one verb that moves a ref is
-//! an explicit compare-and-swap.
+//! Deliberate limits: no pack computation (git does that). `receive-pack`
+//! authorizes every command against a write capability and forwards the pack to
+//! the upstream forge; the refs authority records the accepted tip. Moving a ref
+//! through `/refs/update` or a pull merge remains an explicit compare-and-swap.
 
 pub mod askpass;
 pub mod capability;

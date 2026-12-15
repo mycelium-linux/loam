@@ -460,13 +460,16 @@ async fn receive_pack(
             "this capability is read-only; a push needs a write capability",
         );
     }
-    let Some(commands) = push_commands(&body) else {
+    let Some(request) = push_request(&body) else {
         return error(StatusCode::BAD_REQUEST, "not a git-receive-pack request");
     };
-    if commands.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "a push must name at least one ref");
+    // A flush-only request is a valid negotiation with no ref moves. It still
+    // passed the write-capability check above; never let it bypass that check.
+    if request.commands.is_empty() {
+        return empty_receive_pack_result();
     }
-    for (old, new, reference) in &commands {
+    let commands = &request.commands;
+    for (old, new, reference) in commands {
         if !claims.allows_write(reference) {
             return error(
                 StatusCode::FORBIDDEN,
@@ -536,7 +539,7 @@ async fn receive_pack(
     // fact, audited as `pushed` rather than `applied`.
     {
         let mut refs = state.refs.lock().await;
-        for (_, new, reference) in &commands {
+        for (_, new, reference) in commands {
             if let Err(failure) = refs.record(
                 &repo,
                 reference,
@@ -557,14 +560,30 @@ async fn receive_pack(
     out
 }
 
-/// The ref updates in a `git-receive-pack` request: `(old, new, ref)` per command.
+/// One parsed receive-pack command list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRequest {
+    /// Shallow boundaries the client declared before any ref command.
+    pub shallow: Vec<String>,
+    /// Boundaries the client is removing, in the same pre-command section.
+    pub unshallow: Vec<String>,
+    /// Old/new/ref triples. Empty is valid for a flush-only negotiation.
+    pub commands: Vec<(String, String, String)>,
+    /// Whether bytes follow the terminating flush (the pack).
+    pub has_pack: bool,
+}
+
+/// Parse a git-receive-pack request body.
 ///
-/// The commands are pkt-lines up to a flush; the packfile follows, and is not ours to
-/// interpret. A shorter or malformed stream is `None`, never a partial list — a push
-/// authorized against half its refs would be worse than a refused one.
-#[must_use]
-pub fn push_commands(body: &[u8]) -> Option<Vec<(String, String, String)>> {
+/// The command list is pkt-lines up to a flush. Valid shallow declarations come
+/// before the first command; a flush with no commands is a no-op negotiation.
+/// The packfile after the flush is not ours to parse. Anything else (truncated
+/// pkt-line, bad length, malformed shallow line, invalid commit id, a command-list
+/// violation) is refused whole.
+pub fn push_request(body: &[u8]) -> Option<PushRequest> {
     let mut commands = Vec::new();
+    let mut shallow = Vec::new();
+    let mut unshallow = Vec::new();
     let mut rest = body;
     loop {
         if rest.len() < 4 {
@@ -572,8 +591,18 @@ pub fn push_commands(body: &[u8]) -> Option<Vec<(String, String, String)>> {
         }
         let len = usize::from_str_radix(std::str::from_utf8(&rest[..4]).ok()?, 16).ok()?;
         if len == 0 {
-            // Flush: the command list is complete, the packfile starts here.
-            return Some(commands);
+            let has_pack = rest.len() > 4;
+            // A pack with no command list is not a push and must not be
+            // silently treated as a successful no-op.
+            if commands.is_empty() && has_pack {
+                return None;
+            }
+            return Some(PushRequest {
+                shallow,
+                unshallow,
+                commands,
+                has_pack,
+            });
         }
         if len < 4 || len > rest.len() {
             return None;
@@ -585,17 +614,59 @@ pub fn push_commands(body: &[u8]) -> Option<Vec<(String, String, String)>> {
             None => (payload, None),
         };
         let text = std::str::from_utf8(line).ok()?;
+        if let Some(oid) = text.strip_prefix("shallow ") {
+            // The upload-pack/receive-pack shallow line is newline-terminated,
+            // unlike a ref command. Accept one line ending, nothing else.
+            let oid = oid.strip_suffix('\n').unwrap_or(oid);
+            let oid = oid.strip_suffix('\r').unwrap_or(oid);
+            if !commands.is_empty() || !crate::project::is_commit(oid) {
+                return None;
+            }
+            shallow.push(oid.to_string());
+            continue;
+        }
+        if let Some(oid) = text.strip_prefix("unshallow ") {
+            let oid = oid.strip_suffix('\n').unwrap_or(oid);
+            let oid = oid.strip_suffix('\r').unwrap_or(oid);
+            if !commands.is_empty() || !crate::project::is_commit(oid) {
+                return None;
+            }
+            unshallow.push(oid.to_string());
+            continue;
+        }
         let mut fields = text.split(' ');
         let (Some(old), Some(new), Some(reference), None) =
             (fields.next(), fields.next(), fields.next(), fields.next())
         else {
             return None;
         };
-        if !crate::capability::is_plausible_ref(reference) {
+        if !crate::project::is_commit(old)
+            || !crate::project::is_commit(new)
+            || !crate::capability::is_plausible_ref(reference)
+        {
             return None;
         }
         commands.push((old.to_string(), new.to_string(), reference.to_string()));
     }
+}
+
+/// Compatibility helper for callers that only need the ref moves.
+#[must_use]
+pub fn push_commands(body: &[u8]) -> Option<Vec<(String, String, String)>> {
+    push_request(body).map(|request| request.commands)
+}
+
+/// The response to a flush-only receive-pack negotiation. No ref moved, but a
+/// report-status client still needs a well-formed success envelope.
+fn empty_receive_pack_result() -> Response {
+    let mut body = crate::capability::pkt_encode(b"unpack ok\n");
+    body.extend_from_slice(b"0000");
+    let mut response = Response::new(Body::from(body));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/x-git-receive-pack-result"),
+    );
+    response
 }
 
 async fn tree(
@@ -1315,5 +1386,74 @@ mod tests {
         let mut body = crate::capability::pkt_encode(b"only-one-field");
         body.extend_from_slice(b"0000");
         assert!(push_commands(&body).is_none());
+    }
+
+    #[test]
+    fn shallow_declarations_are_parsed_before_commands() {
+        let mut body =
+            crate::capability::pkt_encode(format!("shallow {}\n", "a".repeat(40)).as_bytes());
+        body.extend_from_slice(&crate::capability::pkt_encode(
+            format!("unshallow {}\n", "b".repeat(40)).as_bytes(),
+        ));
+        body.extend_from_slice(&crate::capability::pkt_encode(
+            b"1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/alfalfa/b\0report-status",
+        ));
+        body.extend_from_slice(b"0000");
+        body.extend_from_slice(b"PACK\x00\x00\x00\x02");
+
+        let request = push_request(&body).expect("parses");
+        assert_eq!(request.shallow, vec!["a".repeat(40)]);
+        assert_eq!(request.unshallow, vec!["b".repeat(40)]);
+        assert_eq!(request.commands.len(), 1);
+        assert!(request.has_pack);
+        assert_eq!(push_commands(&body).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn shallow_only_and_empty_flush_are_valid_noop_negotiations() {
+        let mut shallow =
+            crate::capability::pkt_encode(format!("shallow {}\n", "c".repeat(40)).as_bytes());
+        shallow.extend_from_slice(b"0000");
+        let request = push_request(&shallow).expect("shallow negotiation parses");
+        assert_eq!(request.shallow.len(), 1);
+        assert!(request.commands.is_empty());
+        assert!(!request.has_pack);
+
+        let empty = push_request(b"0000").expect("empty negotiation parses");
+        assert!(empty.shallow.is_empty());
+        assert!(empty.commands.is_empty());
+        assert!(!empty.has_pack);
+        assert!(push_commands(b"0000").unwrap().is_empty());
+    }
+
+    #[test]
+    fn malformed_shallow_or_command_lists_are_refused() {
+        for line in ["shallow not-a-commit", "unshallow 1234", "shallow "] {
+            let mut body = crate::capability::pkt_encode(line.as_bytes());
+            body.extend_from_slice(b"0000");
+            assert!(push_request(&body).is_none(), "{line:?} must be refused");
+        }
+
+        // A shallow line after a command is not a valid command list.
+        let mut late = crate::capability::pkt_encode(
+            b"1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 refs/heads/alfalfa/b",
+        );
+        late.extend_from_slice(&crate::capability::pkt_encode(
+            format!("shallow {}", "d".repeat(40)).as_bytes(),
+        ));
+        late.extend_from_slice(b"0000");
+        assert!(push_request(&late).is_none());
+
+        // Old/new must be commit ids, not arbitrary text.
+        let mut bad = crate::capability::pkt_encode(
+            b"old 2222222222222222222222222222222222222222 refs/heads/alfalfa/b",
+        );
+        bad.extend_from_slice(b"0000");
+        assert!(push_request(&bad).is_none());
+
+        // A pack without commands is not a push and must not be a no-op.
+        let mut pack_only = b"0000".to_vec();
+        pack_only.extend_from_slice(b"PACK\x00\x00\x00\x02");
+        assert!(push_request(&pack_only).is_none());
     }
 }
