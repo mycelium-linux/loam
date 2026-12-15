@@ -129,6 +129,38 @@ pub enum Request {
     WindowStop {
         id: String,
     },
+    InstallPlan {
+        path: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        allow_unsigned_dev: bool,
+        #[serde(default)]
+        provider_roots: Vec<String>,
+    },
+    InstallApply {
+        path: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        allow_unsigned_dev: bool,
+        #[serde(default)]
+        provider_roots: Vec<String>,
+    },
+    InstallUpdate {
+        path: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        allow_unsigned_dev: bool,
+        #[serde(default)]
+        provider_roots: Vec<String>,
+    },
+    InstallUninstall {
+        id: String,
+        #[serde(default)]
+        root: Option<String>,
+    },
     Reload,
     Shutdown,
 }
@@ -1481,6 +1513,25 @@ impl Daemon {
                 height,
             } => self.window_start(id, url, title, width, height),
             Request::WindowStop { id } => self.window_stop(&id),
+            Request::InstallPlan {
+                path,
+                root,
+                allow_unsigned_dev,
+                provider_roots,
+            } => self.install_plan(path, root, allow_unsigned_dev, provider_roots),
+            Request::InstallApply {
+                path,
+                root,
+                allow_unsigned_dev,
+                provider_roots,
+            } => self.install_apply(path, root, allow_unsigned_dev, provider_roots),
+            Request::InstallUpdate {
+                path,
+                root,
+                allow_unsigned_dev,
+                provider_roots,
+            } => self.install_update(path, root, allow_unsigned_dev, provider_roots),
+            Request::InstallUninstall { id, root } => self.install_uninstall(id, root),
             Request::Reload => self.reload_request(),
             Request::Shutdown => self.shutdown(),
         }
@@ -2339,6 +2390,152 @@ impl Daemon {
             .as_ref()
             .map(|web| web.address.clone())
             .unwrap_or_else(|| "127.0.0.1:8799".into())
+    }
+
+    fn install_root(&self, path: &str, root: Option<String>) -> PathBuf {
+        if let Some(root) = root {
+            return PathBuf::from(root);
+        }
+        let path = Path::new(path);
+        let wants_spore = path.join("spore.toml").is_file() || path.join("spore.soil").is_file();
+        if wants_spore {
+            self.roots
+                .get(1)
+                .or_else(|| self.roots.first())
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from("spores"))
+        } else {
+            self.roots
+                .first()
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from("commands"))
+        }
+    }
+
+    fn install_options(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> crate::install::InstallOptions {
+        let root = self.install_root(&path, root);
+        crate::install::InstallOptions {
+            path: PathBuf::from(path),
+            root,
+            allow_unsigned_dev,
+            provider_roots: provider_roots.into_iter().map(PathBuf::from).collect(),
+            composition_cache: None,
+        }
+    }
+
+    fn install_plan(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> Value {
+        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots);
+        match crate::install::plan(&options) {
+            Ok(plan) => match serde_json::to_value(plan) {
+                Ok(plan) => ok(plan),
+                Err(failure) => error(format!("serialize install plan: {failure}")),
+            },
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn install_apply(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> Value {
+        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots.clone());
+        let root = options.root.clone();
+        match crate::install::install(options) {
+            Ok(report) => {
+                if let Err(failure) = self.reload() {
+                    return error(format!(
+                        "installed package, but daemon reload failed for {}: {failure:#}",
+                        root.display()
+                    ));
+                }
+                match serde_json::to_value(report) {
+                    Ok(report) => ok(report),
+                    Err(failure) => error(format!("serialize install report: {failure}")),
+                }
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn install_update(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> Value {
+        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots);
+        let root = options.root.clone();
+        match crate::install::update(options) {
+            Ok(report) => {
+                if let Err(failure) = self.reload() {
+                    return error(format!(
+                        "updated package, but daemon reload failed for {}: {failure:#}",
+                        root.display()
+                    ));
+                }
+                match serde_json::to_value(report) {
+                    Ok(report) => ok(report),
+                    Err(failure) => error(format!("serialize update report: {failure}")),
+                }
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn install_uninstall(&self, id: String, root: Option<String>) -> Value {
+        let root = match root {
+            Some(root) => PathBuf::from(root),
+            None => {
+                let matches = self
+                    .roots
+                    .iter()
+                    .filter_map(|root| crate::install::status(root).ok())
+                    .flat_map(|report| report.installs)
+                    .filter(|record| record.id == id)
+                    .map(|record| record.root)
+                    .collect::<Vec<_>>();
+                if matches.is_empty() {
+                    return error(format!("no managed install {id:?}"));
+                }
+                if matches.len() > 1 {
+                    return error(format!(
+                        "install {id:?} is in more than one root; pass root"
+                    ));
+                }
+                matches[0].clone()
+            }
+        };
+        match crate::install::uninstall(&root, &id) {
+            Ok(report) => {
+                if let Err(failure) = self.reload() {
+                    return error(format!(
+                        "uninstalled package, but daemon reload failed for {}: {failure:#}",
+                        root.display()
+                    ));
+                }
+                match serde_json::to_value(report) {
+                    Ok(report) => ok(report),
+                    Err(failure) => error(format!("serialize uninstall report: {failure}")),
+                }
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
     }
 
     fn reload_request(&self) -> Value {

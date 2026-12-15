@@ -41,6 +41,8 @@ jobs:
         run: cargo clippy -p loam --features surface --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: install activation test
+        run: cargo test -p loam --features surface --test install_activation
       - name: architecture gate
         run: scripts/check-architecture.sh
       - name: WIT gate

@@ -17,6 +17,8 @@ fn usage() -> &'static str {
                      [--log-dir DIR] [--log-max-bytes N] [--log-keep N]
                      [--mycelium-home DIR] [--no-publish-leases]
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
+       loamd install plan|apply|update PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]... [--socket PATH]
+       loamd install uninstall ID [--root DIR] [--socket PATH]
        loamd image plan SPORE [--socket PATH]
        loamd image start SPORE [--id ID] [--context ID] [--socket PATH]
        loamd image eval ID SOURCE [--actor NAME] [--expect GENERATION] [--request-id ID] [--socket PATH]
@@ -49,7 +51,7 @@ fn run() -> Result<()> {
     let (operation, args) = match args.first().map(String::as_str) {
         Some(
             operation @ ("serve" | "ping" | "list" | "status" | "inspect" | "logs" | "start"
-            | "stop" | "reload" | "shutdown" | "image" | "window"),
+            | "stop" | "reload" | "shutdown" | "image" | "window" | "install"),
         ) => (operation.to_string(), args[1..].to_vec()),
         _ => ("serve".to_string(), args),
     };
@@ -61,6 +63,16 @@ fn run() -> Result<()> {
 
     if operation == "image" {
         let (socket, request) = parse_image(&args)?;
+        let response = daemon::request(&socket, &request)?;
+        println!("{}", serde_json::to_string_pretty(&response)?);
+        if response["ok"] == false {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if operation == "install" {
+        let (socket, request) = parse_install(&args)?;
         let response = daemon::request(&socket, &request)?;
         println!("{}", serde_json::to_string_pretty(&response)?);
         if response["ok"] == false {
@@ -368,6 +380,79 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
             id: positional.get(1).context("image stop needs ID")?.clone(),
         },
         other => bail!("unknown image operation {other}"),
+    };
+    Ok((socket, request))
+}
+
+fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
+    let mut socket = daemon::default_socket();
+    let mut root = None;
+    let mut allow_unsigned_dev = false;
+    let mut provider_roots = Vec::new();
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--socket" => {
+                socket = PathBuf::from(args.get(i + 1).context("--socket PATH")?);
+                i += 2;
+            }
+            "--root" => {
+                root = Some(args.get(i + 1).context("--root DIR")?.clone());
+                i += 2;
+            }
+            "--allow-unsigned-dev" => {
+                allow_unsigned_dev = true;
+                i += 1;
+            }
+            "--provider-root" => {
+                provider_roots.push(args.get(i + 1).context("--provider-root DIR")?.clone());
+                i += 2;
+            }
+            "--json" => i += 1,
+            other if other.starts_with('-') => bail!("unknown install option {other}"),
+            other => {
+                positional.push(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let action = positional.first().map(String::as_str).unwrap_or("plan");
+    let request = match action {
+        "plan" | "apply" | "update" => {
+            let path = positional
+                .get(1)
+                .context("install plan|apply|update needs PATH")?
+                .clone();
+            match action {
+                "plan" => Request::InstallPlan {
+                    path,
+                    root,
+                    allow_unsigned_dev,
+                    provider_roots,
+                },
+                "apply" => Request::InstallApply {
+                    path,
+                    root,
+                    allow_unsigned_dev,
+                    provider_roots,
+                },
+                _ => Request::InstallUpdate {
+                    path,
+                    root,
+                    allow_unsigned_dev,
+                    provider_roots,
+                },
+            }
+        }
+        "uninstall" => Request::InstallUninstall {
+            id: positional
+                .get(1)
+                .context("install uninstall needs ID")?
+                .clone(),
+            root,
+        },
+        other => bail!("unknown install operation {other}"),
     };
     Ok((socket, request))
 }
