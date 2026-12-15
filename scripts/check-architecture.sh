@@ -11,6 +11,7 @@ import sys
 allowed = {
     "loam",
     "loam-surface",
+    "loam-audio",
     "loam-media",
     "loam-consent",
     "loam-ble-api",

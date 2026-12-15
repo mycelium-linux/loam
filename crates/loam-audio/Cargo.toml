@@ -1,0 +1,30 @@
+[package]
+name = "loam-audio"
+description = "Native CPAL/Isochrone provider for the draft wasi:audio PCM sink"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "loam_audio"
+
+[dependencies]
+anyhow = "1"
+cpal = "0.18"
+isochrone = { git = "https://github.com/ajmwagar/isochrone.git", rev = "934e1c99f594ea6bd122cf745ee6ab899bab53d9" }
+isochrone-core = { git = "https://github.com/ajmwagar/isochrone.git", rev = "934e1c99f594ea6bd122cf745ee6ab899bab53d9" }
+rtrb = "0.4"
+serde = { version = "1", features = ["derive"] }
+wasmtime = { version = "50", default-features = false, features = [
+    "anyhow",
+    "component-model",
+    "cranelift",
+    "runtime",
+    "std",
+] }
+wasmtime-wasi = { version = "50", default-features = false, features = ["p2"] }
+
+[lints]
+workspace = true

@@ -3319,6 +3319,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "loam-audio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "isochrone",
+ "isochrone-core",
+ "rtrb",
+ "serde",
+ "wasmtime",
+ "wasmtime-wasi",
+]
+
+[[package]]
 name = "loam-ble-api"
 version = "0.1.0"
 dependencies = [
@@ -3364,18 +3378,10 @@ dependencies = [
 name = "loam-media"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "audiopus",
- "cpal",
+ "audiopus_sys",
  "hound",
- "isochrone",
- "isochrone-core",
- "rtrb",
- "serde",
- "serde_json",
  "thiserror 2.0.21",
- "wasmtime",
- "wasmtime-wasi",
 ]
 
 [[package]]
