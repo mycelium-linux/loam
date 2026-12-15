@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use ed25519_dalek::SigningKey;
 use fungos_vfs::Hydrator as _;
@@ -329,7 +329,10 @@ async fn main() -> Result<()> {
     match Args::parse().command {
         Command::Keygen { key } => keygen(&key),
         Command::Pubkey { key } => {
-            println!("{}", capability::hex(load_key(&key)?.verifying_key().as_bytes()));
+            println!(
+                "{}",
+                capability::hex(load_key(&key)?.verifying_key().as_bytes())
+            );
             Ok(())
         }
         Command::Mint {
@@ -352,7 +355,11 @@ async fn main() -> Result<()> {
                 v: 1,
                 repo,
                 commit,
-                read: if read.is_empty() { vec!["*".to_string()] } else { read },
+                read: if read.is_empty() {
+                    vec!["*".to_string()]
+                } else {
+                    read
+                },
                 write,
                 sub,
                 iat: now,
@@ -393,9 +400,9 @@ async fn main() -> Result<()> {
             let state = ForgeState {
                 key: load_key(&key)?,
                 forge: Forge::new(upstream, api, upstream_user, token),
-                refs: std::sync::Arc::new(tokio::sync::Mutex::new(
-                    soil_gitmyc::Refs::open(expand_path(&refs))?,
-                )),
+                refs: std::sync::Arc::new(tokio::sync::Mutex::new(soil_gitmyc::Refs::open(
+                    expand_path(&refs),
+                )?)),
                 pulls: std::sync::Arc::new(tokio::sync::Mutex::new(
                     soil_gitmyc::pulls::Pulls::open(expand_path(&pulls))?,
                 )),
@@ -471,10 +478,8 @@ async fn main() -> Result<()> {
                     manifest.entries.len()
                 );
                 let hydrator = snippets.then(|| {
-                    let token = read_upstream_token(
-                        upstream_token.clone(),
-                        upstream_token_file.clone(),
-                    );
+                    let token =
+                        read_upstream_token(upstream_token.clone(), upstream_token_file.clone());
                     token.map(|token| {
                         soil_gitmyc::ForgeHydrator::new(
                             api.clone(),
@@ -495,11 +500,14 @@ async fn main() -> Result<()> {
                                 .map_err(|_| anyhow::anyhow!("bad content id {content_id}"))?;
                             let full = format!("{}/{}", manifest.prefix, path);
                             match hydrator.fetch(&full, &id, 0) {
-                                Ok(bytes) => match soil_gitmyc::scan(path, &bytes, &pattern, 1).first()
-                                {
-                                    Some(hit) => println!("{path}:{}: {}", hit.line, hit.text.trim()),
-                                    None => println!("{path}  (candidate, no literal match)"),
-                                },
+                                Ok(bytes) => {
+                                    match soil_gitmyc::scan(path, &bytes, &pattern, 1).first() {
+                                        Some(hit) => {
+                                            println!("{path}:{}: {}", hit.line, hit.text.trim())
+                                        }
+                                        None => println!("{path}  (candidate, no literal match)"),
+                                    }
+                                }
                                 Err(failure) => println!("{path}  (hydrate failed: {failure})"),
                             }
                         }
@@ -607,7 +615,12 @@ async fn main() -> Result<()> {
                     .with_context(|| format!("--target {spec:?} is not name=url"))?;
                 // A bare host means "this repo on that forge": the common case is
                 // `gitea=https://git.fpl.dev`, not a URL repeated per repo.
-                let url = if url.trim_end_matches('/').split("://").nth(1).is_some_and(|rest| !rest.contains('/')) {
+                let url = if url
+                    .trim_end_matches('/')
+                    .split("://")
+                    .nth(1)
+                    .is_some_and(|rest| !rest.contains('/'))
+                {
                     format!("{}/{repo}.git", url.trim_end_matches('/'))
                 } else {
                     url.to_string()
@@ -621,7 +634,8 @@ async fn main() -> Result<()> {
                     .filter_map(|pair| pair.split_once('='))
                     .find(|(prefix, _)| url.starts_with(*prefix))
                     .map(|(_, file)| file.to_string());
-                let source = matched.or_else(|| token_file.as_ref().map(|file| file.display().to_string()));
+                let source =
+                    matched.or_else(|| token_file.as_ref().map(|file| file.display().to_string()));
                 let token = match source {
                     Some(file) => {
                         let text = std::fs::read_to_string(expand(&file))
@@ -659,7 +673,9 @@ async fn main() -> Result<()> {
                     .map(|(name, sha)| {
                         format!(
                             "{name}={}",
-                            sha.as_deref().map(|s| &s[..8.min(s.len())]).unwrap_or("absent")
+                            sha.as_deref()
+                                .map(|s| &s[..8.min(s.len())])
+                                .unwrap_or("absent")
                         )
                     })
                     .collect();
@@ -674,7 +690,11 @@ async fn main() -> Result<()> {
                     println!("     {detail}");
                 }
             }
-            println!("{} refs, {} needing attention", report.rows.len(), report.drifted());
+            println!(
+                "{} refs, {} needing attention",
+                report.rows.len(),
+                report.drifted()
+            );
             Ok(())
         }
         Command::Mount {
@@ -694,7 +714,10 @@ async fn main() -> Result<()> {
             let token = read_upstream_token(upstream_token, upstream_token_file)?;
             let forge = Forge::new(upstream, api, upstream_user, token);
             let resolved = forge.resolve(&repo, &ref_name).await?;
-            println!("{} {} -> {}", resolved.repo, resolved.requested, resolved.commit);
+            println!(
+                "{} {} -> {}",
+                resolved.repo, resolved.requested, resolved.commit
+            );
             if dry_run {
                 for entry in forge.tree(&repo, &resolved.commit).await? {
                     println!("  {} ({} bytes)", entry.path, entry.size);
@@ -704,7 +727,9 @@ async fn main() -> Result<()> {
             let root = vfs_root(&vfs);
             let mut vfs = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Cache)
                 .with_context(|| format!("open vfs {}", root.display()))?;
-            let entries = forge.materialize(&mut vfs, &resolved.prefix(), &resolved).await?;
+            let entries = forge
+                .materialize(&mut vfs, &resolved.prefix(), &resolved)
+                .await?;
             println!(
                 "mounted {} files under {} (vfs {})",
                 entries.len(),
@@ -745,7 +770,10 @@ async fn main() -> Result<()> {
                 let commit = local.resolve(&ref_name)?;
                 local.mount_commit(&mut vfs_handle, &prefix, &commit)?
             };
-            println!("mounted {count} files under {prefix} (vfs {})", root.display());
+            println!(
+                "mounted {count} files under {prefix} (vfs {})",
+                root.display()
+            );
             Ok(())
         }
         Command::Status { repo } => {
@@ -758,7 +786,13 @@ async fn main() -> Result<()> {
             print!("{}", local.diff()?);
             Ok(())
         }
-        Command::DiffVfs { vfs, prefix, repo, base, out } => {
+        Command::DiffVfs {
+            vfs,
+            prefix,
+            repo,
+            base,
+            out,
+        } => {
             let local = LocalRepo::open(&repo)?;
             let root = vfs_root(&vfs);
             let vfs_handle = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
@@ -772,23 +806,42 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Reset { repo, to, expected, hard } => {
+        Command::Reset {
+            repo,
+            to,
+            expected,
+            hard,
+        } => {
             let local = LocalRepo::open(&repo)?;
             println!("{}", local.reset(&to, expected.as_deref(), hard)?);
             Ok(())
         }
-        Command::Apply { repo, patch, expected, message, dry_run, no_commit } => {
+        Command::Apply {
+            repo,
+            patch,
+            expected,
+            message,
+            dry_run,
+            no_commit,
+        } => {
             let local = LocalRepo::open(&repo)?;
             if dry_run {
                 println!("{}", local.head()?);
             } else if no_commit {
                 println!("{}", local.apply_staged(&patch, expected.as_deref())?);
             } else {
-                println!("{}", local.apply(&patch, expected.as_deref(), &message, false)?);
+                println!(
+                    "{}",
+                    local.apply(&patch, expected.as_deref(), &message, false)?
+                );
             }
             Ok(())
         }
-        Command::Commit { repo, expected, message } => {
+        Command::Commit {
+            repo,
+            expected,
+            message,
+        } => {
             let local = LocalRepo::open(&repo)?;
             println!("{}", local.commit(expected.as_deref(), &message)?);
             Ok(())
@@ -820,10 +873,14 @@ async fn main() -> Result<()> {
 fn keygen(key: &str) -> Result<()> {
     let path = expand(key);
     if path.exists() {
-        bail!("{} already exists; refusing to overwrite a signing key", path.display());
+        bail!(
+            "{} already exists; refusing to overwrite a signing key",
+            path.display()
+        );
     }
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|error| anyhow::anyhow!("read system entropy: {error}"))?;
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| anyhow::anyhow!("read system entropy: {error}"))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

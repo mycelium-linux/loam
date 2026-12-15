@@ -216,7 +216,9 @@ impl TrigramIndex {
                 previous += cursor.varint()?;
                 postings.push(previous as u32);
             }
-            index.postings.insert([trigram[0], trigram[1], trigram[2]], postings);
+            index
+                .postings
+                .insert([trigram[0], trigram[1], trigram[2]], postings);
         }
         Some(index)
     }
@@ -282,7 +284,13 @@ mod tests {
     fn index(docs: &[(&str, &str)]) -> TrigramIndex {
         let mut index = TrigramIndex::new();
         for (path, text) in docs {
-            index.add(&doc(text), path, "text/plain", text.len() as u64, text.as_bytes());
+            index.add(
+                &doc(text),
+                path,
+                "text/plain",
+                text.len() as u64,
+                text.as_bytes(),
+            );
         }
         index
     }
@@ -346,7 +354,10 @@ mod tests {
     fn the_index_round_trips_through_its_encoding() {
         let index = index(&[
             ("a.md", "the alfalfa field"),
-            ("b.md", "an unrelated file with a much longer body to bend the varints"),
+            (
+                "b.md",
+                "an unrelated file with a much longer body to bend the varints",
+            ),
             ("c.md", "alfalfa again"),
         ]);
         let bytes = index.encode();
@@ -372,7 +383,13 @@ mod tests {
                     .collect::<String>()
             );
             content += text.len();
-            index.add(&doc(&text), &format!("d/{n}.md"), "text/plain", text.len() as u64, text.as_bytes());
+            index.add(
+                &doc(&text),
+                &format!("d/{n}.md"),
+                "text/plain",
+                text.len() as u64,
+                text.as_bytes(),
+            );
         }
         let encoded = index.len();
         let ratio = encoded as f64 / content as f64;

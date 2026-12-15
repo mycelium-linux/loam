@@ -81,7 +81,12 @@ pub struct Forge {
 
 impl Forge {
     #[must_use]
-    pub fn new(base: impl Into<String>, api: impl Into<String>, user: impl Into<String>, token: impl Into<String>) -> Self {
+    pub fn new(
+        base: impl Into<String>,
+        api: impl Into<String>,
+        user: impl Into<String>,
+        token: impl Into<String>,
+    ) -> Self {
         let api = api.into();
         Self {
             provider: Provider::for_api(&api),
@@ -97,10 +102,7 @@ impl Forge {
     }
 
     fn api_url(&self, repo: &str, tail: &str) -> String {
-        format!(
-            "{}/repos/{repo}/{tail}",
-            self.api.trim_end_matches('/')
-        )
+        format!("{}/repos/{repo}/{tail}", self.api.trim_end_matches('/'))
     }
 
     /// Resolve a ref (or accept a commit) to a commit. The one mutable read.
@@ -248,7 +250,10 @@ impl Forge {
             bail!("path {path:?} does not name a file inside the tree");
         }
         let (url, wrapped) = match self.provider {
-            Provider::Gitea => (self.api_url(repo, &format!("raw/{path}?ref={commit}")), false),
+            Provider::Gitea => (
+                self.api_url(repo, &format!("raw/{path}?ref={commit}")),
+                false,
+            ),
             Provider::GitHub => (
                 self.api_url(repo, &format!("contents/{path}?ref={commit}")),
                 true,
@@ -314,8 +319,13 @@ impl Forge {
                 .await?;
             let id = ContentId::from_bytes(&bytes);
             let path = format!("{prefix}/{}", entry.path);
-            vfs.register_placeholder(&path, id.clone(), bytes.len() as u64, media_type(&entry.path))
-                .with_context(|| format!("register {path}"))?;
+            vfs.register_placeholder(
+                &path,
+                id.clone(),
+                bytes.len() as u64,
+                media_type(&entry.path),
+            )
+            .with_context(|| format!("register {path}"))?;
             let hydrated = vfs
                 .hydrate(&path, &bytes)
                 .with_context(|| format!("hydrate {path}"))?;
@@ -329,10 +339,13 @@ impl Forge {
 /// node and a build tool sometimes asks for it, so guessing beats "unknown".
 #[must_use]
 pub fn media_type(path: &str) -> &'static str {
-    let extension = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or_default();
+    let extension = path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .unwrap_or_default();
     match extension {
-        "rs" | "toml" | "md" | "txt" | "yaml" | "yml" | "json" | "sh" | "py" | "go" | "ts" | "js"
-        | "lua" | "wit" | "sql" | "lock" => "text/plain",
+        "rs" | "toml" | "md" | "txt" | "yaml" | "yml" | "json" | "sh" | "py" | "go" | "ts"
+        | "js" | "lua" | "wit" | "sql" | "lock" => "text/plain",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "svg" => "image/svg+xml",
@@ -395,7 +408,10 @@ mod tests {
             requested: "refs/heads/main".into(),
             commit: "a".repeat(40),
         };
-        assert_eq!(resolved.prefix(), format!("fpl/edgerunner@{}", "a".repeat(40)));
+        assert_eq!(
+            resolved.prefix(),
+            format!("fpl/edgerunner@{}", "a".repeat(40))
+        );
     }
 
     #[test]

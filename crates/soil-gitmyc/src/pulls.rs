@@ -198,12 +198,22 @@ impl Pulls {
                                 state,draft,created_at)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'open',?10,?11)",
             params![
-                repo, number, head_ref, base_ref, title, body, author, head_sha, base_sha,
-                i64::from(draft), now
+                repo,
+                number,
+                head_ref,
+                base_ref,
+                title,
+                body,
+                author,
+                head_sha,
+                base_sha,
+                i64::from(draft),
+                now
             ],
         )?;
         tx.commit()?;
-        self.pull(repo, number)?.ok_or_else(|| anyhow::anyhow!("pull vanished"))
+        self.pull(repo, number)?
+            .ok_or_else(|| anyhow::anyhow!("pull vanished"))
     }
 
     pub fn pull(&self, repo: &str, number: i64) -> Result<Option<Pull>> {
@@ -470,7 +480,18 @@ mod tests {
     fn opened(draft: bool) -> (Pulls, Pull) {
         let mut store = pulls();
         let pull = store
-            .open_pull("fpl/x", "refs/heads/alfalfa/b", "refs/heads/main", "t", "", "agent:s1", HEAD, BASE, draft, 10)
+            .open_pull(
+                "fpl/x",
+                "refs/heads/alfalfa/b",
+                "refs/heads/main",
+                "t",
+                "",
+                "agent:s1",
+                HEAD,
+                BASE,
+                draft,
+                10,
+            )
             .expect("open");
         (store, pull)
     }
@@ -493,8 +514,12 @@ mod tests {
     #[test]
     fn approval_plus_green_checks_is_ready_to_merge() {
         let (mut store, pull) = opened(false);
-        store.add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11).unwrap();
-        store.set_check("fpl/x", pull.number, "cargo-test", "success", 12).unwrap();
+        store
+            .add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11)
+            .unwrap();
+        store
+            .set_check("fpl/x", pull.number, "cargo-test", "success", 12)
+            .unwrap();
         let status = store.status(&pull, Some(HEAD), Some(BASE)).unwrap();
         assert_eq!(status.stage, Stage::Merge, "{}", status.reason);
     }
@@ -502,8 +527,12 @@ mod tests {
     #[test]
     fn failing_checks_block_the_merge_stage() {
         let (mut store, pull) = opened(false);
-        store.add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11).unwrap();
-        store.set_check("fpl/x", pull.number, "cargo-test", "failure", 12).unwrap();
+        store
+            .add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11)
+            .unwrap();
+        store
+            .set_check("fpl/x", pull.number, "cargo-test", "failure", 12)
+            .unwrap();
         let status = store.status(&pull, Some(HEAD), Some(BASE)).unwrap();
         assert_eq!(status.stage, Stage::Ci);
         assert!(status.reason.contains("cargo-test"));
@@ -512,11 +541,17 @@ mod tests {
     #[test]
     fn a_check_that_passes_later_stops_blocking() {
         let (mut store, pull) = opened(false);
-        store.add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11).unwrap();
-        store.set_check("fpl/x", pull.number, "cargo-test", "failure", 12).unwrap();
+        store
+            .add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11)
+            .unwrap();
+        store
+            .set_check("fpl/x", pull.number, "cargo-test", "failure", 12)
+            .unwrap();
         let failing = store.status(&pull, Some(HEAD), Some(BASE)).unwrap();
         assert_eq!(failing.stage, Stage::Ci);
-        store.set_check("fpl/x", pull.number, "cargo-test", "success", 13).unwrap();
+        store
+            .set_check("fpl/x", pull.number, "cargo-test", "success", 13)
+            .unwrap();
         let fixed = store.status(&pull, Some(HEAD), Some(BASE)).unwrap();
         assert_eq!(fixed.stage, Stage::Merge, "{}", fixed.reason);
     }
@@ -524,8 +559,19 @@ mod tests {
     #[test]
     fn changes_requested_outranks_an_approval() {
         let (mut store, pull) = opened(false);
-        store.add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11).unwrap();
-        store.add_review("fpl/x", pull.number, "user:avery", "changes_requested", "no", 12).unwrap();
+        store
+            .add_review("fpl/x", pull.number, "review:ocr", "approved", "", 11)
+            .unwrap();
+        store
+            .add_review(
+                "fpl/x",
+                pull.number,
+                "user:avery",
+                "changes_requested",
+                "no",
+                12,
+            )
+            .unwrap();
         let status = store.status(&pull, Some(HEAD), Some(BASE)).unwrap();
         assert_eq!(status.stage, Stage::Changes);
     }
@@ -550,7 +596,9 @@ mod tests {
     #[test]
     fn merged_is_terminal_and_says_by_whom() {
         let (mut store, pull) = opened(false);
-        store.mark_merged("fpl/x", pull.number, "user:avery", HEAD, 20).unwrap();
+        store
+            .mark_merged("fpl/x", pull.number, "user:avery", HEAD, 20)
+            .unwrap();
         let pull = store.pull("fpl/x", pull.number).unwrap().unwrap();
         let status = store.status(&pull, Some(HEAD), Some(BASE)).unwrap();
         assert_eq!(status.stage, Stage::Merged);
@@ -561,13 +609,46 @@ mod tests {
     fn numbers_are_per_repo_and_monotonic() {
         let mut store = pulls();
         let first = store
-            .open_pull("fpl/x", "refs/heads/a", "refs/heads/main", "1", "", "u", HEAD, BASE, false, 10)
+            .open_pull(
+                "fpl/x",
+                "refs/heads/a",
+                "refs/heads/main",
+                "1",
+                "",
+                "u",
+                HEAD,
+                BASE,
+                false,
+                10,
+            )
             .unwrap();
         let second = store
-            .open_pull("fpl/x", "refs/heads/b", "refs/heads/main", "2", "", "u", HEAD, BASE, false, 10)
+            .open_pull(
+                "fpl/x",
+                "refs/heads/b",
+                "refs/heads/main",
+                "2",
+                "",
+                "u",
+                HEAD,
+                BASE,
+                false,
+                10,
+            )
             .unwrap();
         let other = store
-            .open_pull("fpl/y", "refs/heads/a", "refs/heads/main", "3", "", "u", HEAD, BASE, false, 10)
+            .open_pull(
+                "fpl/y",
+                "refs/heads/a",
+                "refs/heads/main",
+                "3",
+                "",
+                "u",
+                HEAD,
+                BASE,
+                false,
+                10,
+            )
             .unwrap();
         assert_eq!((first.number, second.number, other.number), (1, 2, 1));
     }

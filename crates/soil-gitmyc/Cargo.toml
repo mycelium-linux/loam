@@ -33,3 +33,19 @@ tracing = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Ported from the legacy Soil lineage in PR #282. Keep the port reviewable
+# first; tightening these lints is a follow-up once the crate is on main.
+[lints.clippy]
+collapsible_if = "allow"
+double_ended_iterator_last = "allow"
+manual_is_multiple_of = "allow"
+manual_slice_fill = "allow"
+needless_borrow = "allow"
+needless_question_mark = "allow"
+ptr_arg = "allow"
+redundant_closure = "allow"
+result_large_err = "allow"
+to_string_in_format_args = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"

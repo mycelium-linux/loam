@@ -25,7 +25,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fungos_vfs::{ContentId, Hydrator, Hydration, Vfs, VfsError};
+use fungos_vfs::{ContentId, Hydration, Hydrator, Vfs, VfsError};
 use serde::{Deserialize, Serialize};
 
 use crate::project::{Forge, is_tree_path};
@@ -76,7 +76,13 @@ impl Manifest {
             // Text only: an index over a binary is noise, and the publisher is the
             // one paying for it.
             if crate::search::is_searchable(&media_type) {
-                trigrams.add(&content_id, &entry.path, &media_type, bytes.len() as u64, &bytes);
+                trigrams.add(
+                    &content_id,
+                    &entry.path,
+                    &media_type,
+                    bytes.len() as u64,
+                    &bytes,
+                );
             }
             manifest.push(ManifestEntry {
                 path: entry.path,
@@ -250,8 +256,16 @@ impl Hydrator for ForgeHydrator {
             relative,
             self.commit
         );
+        let authorization = if self.user.is_empty() {
+            format!("token {}", self.token)
+        } else {
+            use base64::Engine as _;
+            let credentials = base64::engine::general_purpose::STANDARD
+                .encode(format!("{}:{}", self.user, self.token));
+            format!("Basic {credentials}")
+        };
         let response = ureq::get(&url)
-            .set("Authorization", &format!("token {}", self.token))
+            .set("Authorization", &authorization)
             .call()
             .map_err(|error| match error {
                 ureq::Error::Status(404, _) => VfsError::NotFound(path.to_string()),
@@ -302,7 +316,10 @@ impl<P: PeerSource> Hydrator for MeshHydrator<P> {
 }
 
 /// Which parts of a fleet have a commit: very cheap to compute from manifests.
-pub fn coverage_report(manifests: &[Manifest], vfs: &Vfs) -> Result<BTreeMap<String, (usize, usize)>> {
+pub fn coverage_report(
+    manifests: &[Manifest],
+    vfs: &Vfs,
+) -> Result<BTreeMap<String, (usize, usize)>> {
     let mut report = BTreeMap::new();
     for manifest in manifests {
         report.insert(
@@ -426,14 +443,7 @@ mod tests {
         // which is the whole reason the order is peers-first.
         let mesh = MeshHydrator {
             peers: OnePeer(b"hello".to_vec()),
-            forge: ForgeHydrator::new(
-                "http://127.0.0.1:1/api/v1",
-                "",
-                "",
-                "fpl/x",
-                "a",
-                "p",
-            ),
+            forge: ForgeHydrator::new("http://127.0.0.1:1/api/v1", "", "", "fpl/x", "a", "p"),
         };
         let bytes = mesh
             .fetch("p/x", &ContentId::from_bytes(b"hello"), 5)

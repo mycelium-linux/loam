@@ -159,17 +159,27 @@ pub struct PolicyReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Denied {
     InvalidConfig(String),
-    CrossDesktop { config: String, request: String },
+    CrossDesktop {
+        config: String,
+        request: String,
+    },
     UnknownEndpoint(String),
     UnauthorizedRepository(String),
-    EndpointMismatch { configured: String, requested: String },
+    EndpointMismatch {
+        configured: String,
+        requested: String,
+    },
     ProtectedRef(String),
     ForcePush,
     Merge,
     Delete,
     InvalidRef(String),
     WrongCredentialPurpose(String),
-    LeaseTooLong { purpose: String, requested: u64, max: u64 },
+    LeaseTooLong {
+        purpose: String,
+        requested: u64,
+        max: u64,
+    },
 }
 
 impl std::fmt::Display for Denied {
@@ -177,14 +187,26 @@ impl std::fmt::Display for Denied {
         match self {
             Self::InvalidConfig(detail) => write!(f, "invalid forge config: {detail}"),
             Self::CrossDesktop { config, request } => {
-                write!(f, "desktop {request:?} cannot use config owned by {config:?}")
+                write!(
+                    f,
+                    "desktop {request:?} cannot use config owned by {config:?}"
+                )
             }
             Self::UnknownEndpoint(id) => write!(f, "endpoint {id:?} is not configured"),
             Self::UnauthorizedRepository(project) => {
-                write!(f, "repository {project:?} is not authorized for this Desktop")
+                write!(
+                    f,
+                    "repository {project:?} is not authorized for this Desktop"
+                )
             }
-            Self::EndpointMismatch { configured, requested } => {
-                write!(f, "repository uses endpoint {configured:?}, request named {requested:?}")
+            Self::EndpointMismatch {
+                configured,
+                requested,
+            } => {
+                write!(
+                    f,
+                    "repository uses endpoint {configured:?}, request named {requested:?}"
+                )
             }
             Self::ProtectedRef(reference) => {
                 write!(f, "protected ref {reference:?} cannot be moved by an agent")
@@ -194,9 +216,16 @@ impl std::fmt::Display for Denied {
             Self::Delete => write!(f, "branch deletion is denied by policy"),
             Self::InvalidRef(reference) => write!(f, "invalid topic ref {reference:?}"),
             Self::WrongCredentialPurpose(purpose) => {
-                write!(f, "credential purpose {purpose:?} is not allowed for this operation")
+                write!(
+                    f,
+                    "credential purpose {purpose:?} is not allowed for this operation"
+                )
             }
-            Self::LeaseTooLong { purpose, requested, max } => write!(
+            Self::LeaseTooLong {
+                purpose,
+                requested,
+                max,
+            } => write!(
                 f,
                 "lease for {purpose:?} is {requested}ms, above the {max}ms policy bound"
             ),
@@ -247,7 +276,11 @@ impl ForgeConfig {
                 .find(|endpoint| endpoint.id == repo.endpoint)
                 .ok_or_else(|| Denied::UnknownEndpoint(repo.endpoint.clone()))?;
             validate_clone_url(&repo.clone_url, endpoint, &repo.project)?;
-            validate_credential(&repo.fetch_credential, GIT_FETCH_PURPOSE, MAX_FETCH_LEASE_MS)?;
+            validate_credential(
+                &repo.fetch_credential,
+                GIT_FETCH_PURPOSE,
+                MAX_FETCH_LEASE_MS,
+            )?;
             validate_credential(&repo.push_credential, GIT_PUSH_PURPOSE, MAX_PUSH_LEASE_MS)?;
             for reference in &repo.protected_refs {
                 if !valid_ref(reference) {
@@ -337,11 +370,14 @@ impl ForgeConfig {
 
     /// Audit receipt for an allowed or denied operation. It carries references and
     /// purposes, never secret bytes.
-    pub fn receipt(&self, request: &PolicyRequest, result: &Result<Authorized, Denied>) -> PolicyReceipt {
-        let protected = request
-            .reference
-            .as_deref()
-            .is_some_and(|reference| is_protected(&self.protected_for(&request.project), reference));
+    pub fn receipt(
+        &self,
+        request: &PolicyRequest,
+        result: &Result<Authorized, Denied>,
+    ) -> PolicyReceipt {
+        let protected = request.reference.as_deref().is_some_and(|reference| {
+            is_protected(&self.protected_for(&request.project), reference)
+        });
         match result {
             Ok(authorized) => PolicyReceipt {
                 schema: RECEIPT_SCHEMA.into(),
@@ -395,9 +431,10 @@ fn expected_purpose(operation: Operation) -> &'static str {
 
 fn max_lease(operation: Operation) -> u64 {
     match operation {
-        Operation::PushTopic | Operation::ForcePush | Operation::Merge | Operation::DeleteBranch => {
-            MAX_PUSH_LEASE_MS
-        }
+        Operation::PushTopic
+        | Operation::ForcePush
+        | Operation::Merge
+        | Operation::DeleteBranch => MAX_PUSH_LEASE_MS,
         Operation::Clone | Operation::Fetch => MAX_FETCH_LEASE_MS,
     }
 }
@@ -586,17 +623,21 @@ mod tests {
         }
     }
 
-
     #[test]
     fn actual_boat_topic_branch_is_allowed_on_github() {
         let config = make_config(ForgeKind::GitHub, "ajmwagar/theseus", "github.com");
         let mut push = request(Operation::PushTopic);
         push.reference = Some("refs/heads/boat/ubuntu-runbook-20261208T053406Z".into());
-        let authorized = config.authorize(&push).expect("boat topic branch is allowed");
+        let authorized = config
+            .authorize(&push)
+            .expect("boat topic branch is allowed");
         let receipt = config.receipt(&push, &Ok(authorized));
         assert_eq!(receipt.decision, "allowed");
         assert_eq!(receipt.project, "ajmwagar/theseus");
-        assert_eq!(receipt.credential_purpose.as_deref(), Some(GIT_PUSH_PURPOSE));
+        assert_eq!(
+            receipt.credential_purpose.as_deref(),
+            Some(GIT_PUSH_PURPOSE)
+        );
         assert!(!receipt.protected);
     }
 
@@ -675,7 +716,8 @@ mod tests {
         assert!(matches!(config.validate(), Err(Denied::InvalidConfig(_))));
 
         let mut config = make_config(ForgeKind::GitHub, "ajmwagar/theseus", "github.com");
-        config.repositories[0].clone_url = "https://github.com/ajmwagar/theseus.git?token=bad".into();
+        config.repositories[0].clone_url =
+            "https://github.com/ajmwagar/theseus.git?token=bad".into();
         assert!(matches!(config.validate(), Err(Denied::InvalidConfig(_))));
 
         let mut config = make_config(ForgeKind::GitHub, "ajmwagar/theseus", "github.com");
@@ -703,8 +745,17 @@ mod tests {
         let receipt = config.receipt(&push, &allowed);
         let json = serde_json::to_string(&receipt).unwrap();
         assert_eq!(receipt.decision, "allowed");
-        assert_eq!(receipt.credential_purpose.as_deref(), Some(GIT_PUSH_PURPOSE));
-        assert!(receipt.credential_reference.as_deref().unwrap().starts_with("geode://"));
+        assert_eq!(
+            receipt.credential_purpose.as_deref(),
+            Some(GIT_PUSH_PURPOSE)
+        );
+        assert!(
+            receipt
+                .credential_reference
+                .as_deref()
+                .unwrap()
+                .starts_with("geode://")
+        );
         assert!(!json.contains("ghp_"));
         assert!(!json.contains("secret"));
     }

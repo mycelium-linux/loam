@@ -34,21 +34,21 @@
 
 pub mod askpass;
 pub mod capability;
-pub mod forge_policy;
 pub mod fleet_git;
+pub mod forge_policy;
 pub mod local;
 pub mod project;
 pub mod pulls;
-pub mod replicate;
 pub mod pullthrough;
-pub mod search;
 pub mod refs;
+pub mod replicate;
+pub mod search;
 pub mod serve;
 
 pub use capability::{CapError, Claims, MAX_READ_TTL_SECS, MAX_WRITE_TTL_SECS};
 pub use project::{Forge, Resolved};
 pub use pulls::{Check, Pull, PullStatus, Review, Stage};
-pub use replicate::{Report, Row, Target};
 pub use pullthrough::{ForgeHydrator, Manifest, ManifestEntry, MeshHydrator, PeerSource};
-pub use search::{Hit, scan};
 pub use refs::{AuditEntry, Outcome, Refs};
+pub use replicate::{Report, Row, Target};
+pub use search::{Hit, scan};

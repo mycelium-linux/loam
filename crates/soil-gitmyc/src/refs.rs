@@ -131,9 +131,9 @@ impl Refs {
 
     /// Every ref in a repo, in name order.
     pub fn list(&self, repo: &str) -> Result<Vec<RefValue>> {
-        let mut statement = self.conn.prepare(
-            "SELECT name, sha, updated_at FROM refs WHERE repo = ?1 ORDER BY name",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare("SELECT name, sha, updated_at FROM refs WHERE repo = ?1 ORDER BY name")?;
         let rows = statement.query_map(params![repo], |row| {
             Ok(RefValue {
                 name: row.get(0)?,
@@ -215,17 +215,15 @@ impl Refs {
             )
             .optional()?;
 
-        let record = |tx: &rusqlite::Transaction<'_>,
-                      outcome: &str,
-                      detail: Option<&str>|
-         -> Result<()> {
-            tx.execute(
-                "INSERT INTO audit(repo,name,old_sha,new_sha,subject,nonce,at,outcome,detail)
+        let record =
+            |tx: &rusqlite::Transaction<'_>, outcome: &str, detail: Option<&str>| -> Result<()> {
+                tx.execute(
+                    "INSERT INTO audit(repo,name,old_sha,new_sha,subject,nonce,at,outcome,detail)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![repo, name, old, new, subject, nonce, now, outcome, detail],
-            )?;
-            Ok(())
-        };
+                    params![repo, name, old, new, subject, nonce, now, outcome, detail],
+                )?;
+                Ok(())
+            };
 
         if let Err(detail) = policy(repo, name, subject) {
             record(&tx, "denied", Some(&detail))?;
@@ -385,12 +383,28 @@ mod tests {
     fn creating_a_ref_requires_expecting_absence() {
         let mut refs = refs();
         let created = refs
-            .update("fpl/x", "refs/heads/alfalfa/b1", None, "aaaa", "agent:s1", "n1", 10)
+            .update(
+                "fpl/x",
+                "refs/heads/alfalfa/b1",
+                None,
+                "aaaa",
+                "agent:s1",
+                "n1",
+                10,
+            )
             .unwrap();
         assert!(matches!(created, Outcome::Applied { old: None, .. }));
         // A second create with the same expectation is stale, not idempotent.
         let again = refs
-            .update("fpl/x", "refs/heads/alfalfa/b1", None, "bbbb", "agent:s1", "n2", 11)
+            .update(
+                "fpl/x",
+                "refs/heads/alfalfa/b1",
+                None,
+                "bbbb",
+                "agent:s1",
+                "n2",
+                11,
+            )
             .unwrap();
         assert!(matches!(again, Outcome::Stale { current: Some(ref sha), .. } if sha == "aaaa"));
     }
@@ -398,15 +412,39 @@ mod tests {
     #[test]
     fn moving_a_ref_is_a_compare_and_swap() {
         let mut refs = refs();
-        refs.update("fpl/x", "refs/heads/alfalfa/b1", None, "aaaa", "agent:s1", "n1", 10)
-            .unwrap();
+        refs.update(
+            "fpl/x",
+            "refs/heads/alfalfa/b1",
+            None,
+            "aaaa",
+            "agent:s1",
+            "n1",
+            10,
+        )
+        .unwrap();
         let moved = refs
-            .update("fpl/x", "refs/heads/alfalfa/b1", Some("aaaa"), "bbbb", "agent:s1", "n2", 11)
+            .update(
+                "fpl/x",
+                "refs/heads/alfalfa/b1",
+                Some("aaaa"),
+                "bbbb",
+                "agent:s1",
+                "n2",
+                11,
+            )
             .unwrap();
         assert!(matches!(moved, Outcome::Applied { .. }));
         // The old expectation is now a lie: this is the race, detected.
         let stale = refs
-            .update("fpl/x", "refs/heads/alfalfa/b1", Some("aaaa"), "cccc", "agent:s2", "n3", 12)
+            .update(
+                "fpl/x",
+                "refs/heads/alfalfa/b1",
+                Some("aaaa"),
+                "cccc",
+                "agent:s2",
+                "n3",
+                12,
+            )
             .unwrap();
         assert!(matches!(stale, Outcome::Stale { current: Some(ref sha), .. } if sha == "bbbb"));
     }
@@ -415,12 +453,28 @@ mod tests {
     fn an_agent_never_lands_a_protected_ref() {
         let mut refs = refs();
         let denied = refs
-            .update("fpl/x", "refs/heads/main", None, "aaaa", "agent:s1", "n1", 10)
+            .update(
+                "fpl/x",
+                "refs/heads/main",
+                None,
+                "aaaa",
+                "agent:s1",
+                "n1",
+                10,
+            )
             .unwrap();
         assert!(matches!(denied, Outcome::Denied { .. }));
         // A user subject may, and a capability cannot change that: policy is here.
         let allowed = refs
-            .update("fpl/x", "refs/heads/main", None, "aaaa", "user:avery", "n2", 11)
+            .update(
+                "fpl/x",
+                "refs/heads/main",
+                None,
+                "aaaa",
+                "user:avery",
+                "n2",
+                11,
+            )
             .unwrap();
         assert!(matches!(allowed, Outcome::Applied { .. }));
     }
@@ -439,16 +493,43 @@ mod tests {
     #[test]
     fn every_attempt_is_audited_including_the_refusals() {
         let mut refs = refs();
-        refs.update("fpl/x", "refs/heads/main", None, "aaaa", "agent:s1", "n1", 10)
-            .unwrap();
-        refs.update("fpl/x", "refs/heads/alfalfa/b1", None, "aaaa", "agent:s1", "n2", 11)
-            .unwrap();
-        refs.update("fpl/x", "refs/heads/alfalfa/b1", Some("ffff"), "bbbb", "agent:s1", "n3", 12)
-            .unwrap();
+        refs.update(
+            "fpl/x",
+            "refs/heads/main",
+            None,
+            "aaaa",
+            "agent:s1",
+            "n1",
+            10,
+        )
+        .unwrap();
+        refs.update(
+            "fpl/x",
+            "refs/heads/alfalfa/b1",
+            None,
+            "aaaa",
+            "agent:s1",
+            "n2",
+            11,
+        )
+        .unwrap();
+        refs.update(
+            "fpl/x",
+            "refs/heads/alfalfa/b1",
+            Some("ffff"),
+            "bbbb",
+            "agent:s1",
+            "n3",
+            12,
+        )
+        .unwrap();
         let audit = refs.audit("fpl/x", 10).unwrap();
         assert_eq!(audit.len(), 3);
         assert_eq!(
-            audit.iter().map(|entry| entry.outcome.as_str()).collect::<Vec<_>>(),
+            audit
+                .iter()
+                .map(|entry| entry.outcome.as_str())
+                .collect::<Vec<_>>(),
             vec!["denied", "applied", "stale"]
         );
         assert_eq!(audit[0].subject, "agent:s1");
@@ -461,10 +542,20 @@ mod tests {
     fn a_pushed_tip_is_recorded_and_audited_as_observed() {
         let mut refs = refs();
         refs.adopt("fpl/x", "refs/heads/main", "aaaa", 9).unwrap();
-        assert!(refs.record("fpl/x", "refs/heads/main", "bbbb", "agent:s1", "n1", 10).unwrap());
+        assert!(
+            refs.record("fpl/x", "refs/heads/main", "bbbb", "agent:s1", "n1", 10)
+                .unwrap()
+        );
         // Recording the same tip twice is not a second event.
-        assert!(!refs.record("fpl/x", "refs/heads/main", "bbbb", "agent:s1", "n2", 11).unwrap());
-        assert_eq!(refs.get("fpl/x", "refs/heads/main").unwrap().as_deref(), Some("bbbb"));
+        assert!(
+            !refs
+                .record("fpl/x", "refs/heads/main", "bbbb", "agent:s1", "n2", 11)
+                .unwrap()
+        );
+        assert_eq!(
+            refs.get("fpl/x", "refs/heads/main").unwrap().as_deref(),
+            Some("bbbb")
+        );
         let audit = refs.audit("fpl/x", 10).unwrap();
         let outcomes: Vec<&str> = audit.iter().map(|entry| entry.outcome.as_str()).collect();
         assert_eq!(outcomes, vec!["seeded", "pushed"]);
@@ -473,8 +564,16 @@ mod tests {
     #[test]
     fn refs_are_scoped_to_their_repo() {
         let mut refs = refs();
-        refs.update("fpl/a", "refs/heads/b", None, "aaaa", "user:avery", "n1", 10)
-            .unwrap();
+        refs.update(
+            "fpl/a",
+            "refs/heads/b",
+            None,
+            "aaaa",
+            "user:avery",
+            "n1",
+            10,
+        )
+        .unwrap();
         assert!(refs.get("fpl/b", "refs/heads/b").unwrap().is_none());
         assert_eq!(refs.list("fpl/a").unwrap().len(), 1);
     }

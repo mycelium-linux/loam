@@ -20,8 +20,10 @@ allowed = {
     "soil-inference",
     "soil-inference-host",
     "soil-scrub",
+    "soil-gitmyc",
+    "fungos-content",
 }
-allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-solidcraft"}
+allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-solidcraft", "gitmycd", "gitmyc-askpass"}
 forbidden = (
     "soil-lang", "soil-abi", "soil-ui", "soil-layout", "soil-scene",
     "soil-canvas", "soil-terminal", "soil-marbles", "soil-crm",

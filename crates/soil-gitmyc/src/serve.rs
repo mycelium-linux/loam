@@ -16,18 +16,18 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
+    Json, Router,
     body::Body,
     extract::{Path as AxumPath, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use fungos_vfs::ContentId;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::{
     capability::{
@@ -154,7 +154,11 @@ async fn mint(
             "minting is not enabled on this node",
         );
     };
-    if headers.get("x-gitmyc-admin").and_then(|value| value.to_str().ok()) != Some(admin) {
+    if headers
+        .get("x-gitmyc-admin")
+        .and_then(|value| value.to_str().ok())
+        != Some(admin)
+    {
         return error(StatusCode::UNAUTHORIZED, "admin token rejected");
     }
     if !is_repo(&request.repo) {
@@ -163,7 +167,11 @@ async fn mint(
     let kind = request
         .kind
         .as_deref()
-        .unwrap_or(if request.write.is_empty() { "read" } else { "write" });
+        .unwrap_or(if request.write.is_empty() {
+            "read"
+        } else {
+            "write"
+        });
     let ceiling = if request.write.is_empty() {
         MAX_READ_TTL_SECS
     } else {
@@ -259,19 +267,17 @@ async fn info_refs(
         return advertise(&state, &repo, &service, &push_claims).await;
     }
     if service != "git-upload-pack" {
-        return error(StatusCode::FORBIDDEN, "only git-upload-pack and git-receive-pack are served");
+        return error(
+            StatusCode::FORBIDDEN,
+            "only git-upload-pack and git-receive-pack are served",
+        );
     }
     advertise(&state, &repo, &service, &claims).await
 }
 
 /// Fetch the forge's advertisement, overlay our refs, filter by `claims` and return
 /// it as the response a git client expects.
-async fn advertise(
-    state: &ForgeState,
-    repo: &str,
-    service: &str,
-    claims: &Claims,
-) -> Response {
+async fn advertise(state: &ForgeState, repo: &str, service: &str, claims: &Claims) -> Response {
     let url = format!(
         "{}/{}.git/info/refs?service={service}",
         state.forge.base.trim_end_matches('/'),
@@ -306,13 +312,19 @@ async fn advertise(
         let body = response.text().await.unwrap_or_default();
         return error(
             StatusCode::BAD_GATEWAY,
-            &format!("upstream {status}: {}", body.chars().take(300).collect::<String>()),
+            &format!(
+                "upstream {status}: {}",
+                body.chars().take(300).collect::<String>()
+            ),
         );
     }
     let advertisement = match response.bytes().await {
         Ok(bytes) => bytes,
         Err(failure) => {
-            return error(StatusCode::BAD_GATEWAY, &format!("upstream body: {failure}"));
+            return error(
+                StatusCode::BAD_GATEWAY,
+                &format!("upstream body: {failure}"),
+            );
         }
     };
     let overlay: Vec<(String, String)> = {
@@ -406,7 +418,10 @@ async fn upload_pack(
         let body = response.text().await.unwrap_or_default();
         return error(
             StatusCode::BAD_GATEWAY,
-            &format!("upstream {status}: {}", body.chars().take(300).collect::<String>()),
+            &format!(
+                "upstream {status}: {}",
+                body.chars().take(300).collect::<String>()
+            ),
         );
     }
     let content_type = response
@@ -503,7 +518,10 @@ async fn receive_pack(
         let body = response.text().await.unwrap_or_default();
         return error(
             StatusCode::BAD_GATEWAY,
-            &format!("upstream {status}: {}", body.chars().take(300).collect::<String>()),
+            &format!(
+                "upstream {status}: {}",
+                body.chars().take(300).collect::<String>()
+            ),
         );
     }
     let content_type = response
@@ -576,11 +594,7 @@ pub fn push_commands(body: &[u8]) -> Option<Vec<(String, String, String)>> {
         if !crate::capability::is_plausible_ref(reference) {
             return None;
         }
-        commands.push((
-            old.to_string(),
-            new.to_string(),
-            reference.to_string(),
-        ));
+        commands.push((old.to_string(), new.to_string(), reference.to_string()));
     }
 }
 
@@ -762,7 +776,10 @@ async fn update_ref(
     if let Some(old) = &request.old
         && !is_commit(old)
     {
-        return error(StatusCode::BAD_REQUEST, "old must be a full commit id or null");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "old must be a full commit id or null",
+        );
     }
     // A ref may never point at content the forge cannot serve: every reader
     // would get a clone that cannot complete.
@@ -950,7 +967,9 @@ async fn review_pull(
         match pulls.pull(&repo, number) {
             Ok(Some(pull)) => pull.author,
             Ok(None) => return error(StatusCode::NOT_FOUND, "no such pull request"),
-            Err(failure) => return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{failure:#}")),
+            Err(failure) => {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{failure:#}"));
+            }
         }
     };
     if author == claims.sub {
@@ -1026,7 +1045,10 @@ async fn adopt_baseline(state: &ForgeState, repo: &str, name: &str) -> Result<()
             let mut refs = state.refs.lock().await;
             refs.adopt(repo, name, &tip, capability::now_secs())
                 .map_err(|failure| {
-                    error(StatusCode::INTERNAL_SERVER_ERROR, &format!("refs: {failure:#}"))
+                    error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("refs: {failure:#}"),
+                    )
                 })
                 .map(|_| ())
         }
@@ -1050,7 +1072,11 @@ async fn merge_pull(
         Ok(claims) => claims,
         Err(response) => return response,
     };
-    if !claims.write.iter().any(|pattern| pattern == "*" || pattern.starts_with("refs/heads/")) {
+    if !claims
+        .write
+        .iter()
+        .any(|pattern| pattern == "*" || pattern.starts_with("refs/heads/"))
+    {
         return error(StatusCode::FORBIDDEN, "this capability is read-only");
     }
     // The base may be forge-backed on the first landing.
@@ -1082,7 +1108,10 @@ async fn merge_pull(
     if pull.head_sha != request.head_sha {
         return error(
             StatusCode::CONFLICT,
-            &format!("pull request is about {}, not {}", pull.head_sha, request.head_sha),
+            &format!(
+                "pull request is about {}, not {}",
+                pull.head_sha, request.head_sha
+            ),
         );
     }
     // The landing is a ref update, so policy applies here too: an agent subject

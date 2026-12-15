@@ -436,12 +436,22 @@ impl LocalRepo {
                     .args(["-C", self.root.to_str().unwrap(), "merge", "--abort"])
                     .status();
                 let _ = Command::new("git")
-                    .args(["-C", self.root.to_str().unwrap(), "reset", "--hard", &target])
+                    .args([
+                        "-C",
+                        self.root.to_str().unwrap(),
+                        "reset",
+                        "--hard",
+                        &target,
+                    ])
                     .status();
                 bail!(
                     "join conflict at {resolved}: {}{}{}",
                     String::from_utf8_lossy(&output.stderr).trim(),
-                    if conflicts.is_empty() { "" } else { "; conflicts=" },
+                    if conflicts.is_empty() {
+                        ""
+                    } else {
+                        "; conflicts="
+                    },
                     conflicts
                 );
             }
@@ -627,13 +637,19 @@ mod tests {
         let b = local.head().unwrap();
 
         git(root, &["checkout", "-qB", "integration", &base]);
-        let joined = local.join(&[a.clone(), b.clone()], Some(&base), "join A+B").unwrap();
+        let joined = local
+            .join(&[a.clone(), b.clone()], Some(&base), "join A+B")
+            .unwrap();
         assert_ne!(joined, base);
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a\n");
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b\n");
 
         git(root, &["reset", "-q", "--hard", &base]);
-        let failed = local.join(&[a, b], Some("0000000000000000000000000000000000000000"), "join");
+        let failed = local.join(
+            &[a, b],
+            Some("0000000000000000000000000000000000000000"),
+            "join",
+        );
         assert!(failed.unwrap_err().to_string().contains("CAS mismatch"));
     }
 

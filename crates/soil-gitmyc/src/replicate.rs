@@ -56,7 +56,10 @@ pub struct Report {
 impl Report {
     #[must_use]
     pub fn drifted(&self) -> usize {
-        self.rows.iter().filter(|row| row.action != "unchanged").count()
+        self.rows
+            .iter()
+            .filter(|row| row.action != "unchanged")
+            .count()
     }
 }
 
@@ -101,13 +104,22 @@ pub fn replicate(
             // Bring the object, then move the ref. The fetch is what makes this work
             // for a commit the target has never seen.
             if !has_object(cache, &value.sha) {
-                if let Err(failure) = fetch_objects(cache, &targets[0].url, askpass, &targets[0].token) {
+                if let Err(failure) =
+                    fetch_objects(cache, &targets[0].url, askpass, &targets[0].token)
+                {
                     row.action = "missing-object".to_string();
                     row.detail = Some(format!("{failure:#}"));
                     continue;
                 }
             }
-            match push_ref(cache, &target.url, &value.sha, &value.name, askpass, &target.token) {
+            match push_ref(
+                cache,
+                &target.url,
+                &value.sha,
+                &value.name,
+                askpass,
+                &target.token,
+            ) {
                 Ok(()) => {
                     row.action = "pushed".to_string();
                     let after = ls_remote(&target.url, &value.name, askpass, &target.token)?;
@@ -132,7 +144,9 @@ fn ensure_bare(cache: &Path) -> Result<()> {
         return Ok(());
     }
     std::fs::create_dir_all(cache).with_context(|| format!("create {}", cache.display()))?;
-    run(Command::new("git").args(["init", "--bare", "-q"]).arg(cache))?;
+    run(Command::new("git")
+        .args(["init", "--bare", "-q"])
+        .arg(cache))?;
     Ok(())
 }
 
@@ -148,7 +162,13 @@ fn has_object(cache: &Path, sha: &str) -> bool {
 
 fn fetch_objects(cache: &Path, url: &str, askpass: &Path, token: &Option<String>) -> Result<()> {
     let mut command = git(cache, askpass, token);
-    command.args(["fetch", "--prune", "--quiet", url, "+refs/heads/*:refs/remotes/source/*"]);
+    command.args([
+        "fetch",
+        "--prune",
+        "--quiet",
+        url,
+        "+refs/heads/*:refs/remotes/source/*",
+    ]);
     run(&mut command)
 }
 
@@ -161,7 +181,13 @@ fn push_ref(
     token: &Option<String>,
 ) -> Result<()> {
     let mut command = git(cache, askpass, token);
-    command.args(["push", "--force", "--quiet", url, &format!("{sha}:{reference}")]);
+    command.args([
+        "push",
+        "--force",
+        "--quiet",
+        url,
+        &format!("{sha}:{reference}"),
+    ]);
     run(&mut command)
 }
 
@@ -260,7 +286,10 @@ mod tests {
         assert!(script.starts_with("#!/bin/sh"));
         assert!(script.contains("*sername*"));
         assert!(script.contains("GITMYC_MIRROR_TOKEN"));
-        assert!(!script.contains("token="), "no literal credential in the script");
+        assert!(
+            !script.contains("token="),
+            "no literal credential in the script"
+        );
     }
 
     #[test]

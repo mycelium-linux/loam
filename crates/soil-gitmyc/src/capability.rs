@@ -11,9 +11,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use axum::http::StatusCode;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 /// Token prefix: `gitmyc1.<payload>.<signature>`, both base64url (no padding).
@@ -128,7 +128,9 @@ impl Claims {
         let (Some(prefix), Some(payload), Some(signature), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
-            return Err(CapError::Shape("expected three dot-separated parts".to_string()));
+            return Err(CapError::Shape(
+                "expected three dot-separated parts".to_string(),
+            ));
         };
         if prefix != CAPABILITY_VERSION {
             return Err(CapError::Shape(format!("unknown prefix {prefix:?}")));
@@ -318,7 +320,11 @@ pub fn filter_ref_advertisement_with(
                 entry.0 = sha.clone();
                 entry.2 = format!("{sha} {name}").into_bytes();
             }
-            None => refs.push((sha.clone(), name.clone(), format!("{sha} {name}").into_bytes())),
+            None => refs.push((
+                sha.clone(),
+                name.clone(),
+                format!("{sha} {name}").into_bytes(),
+            )),
         }
     }
 
@@ -426,7 +432,6 @@ pub fn empty_advertisement(stream: &[u8]) -> Option<Vec<u8>> {
 pub fn filter_ref_advertisement(stream: &[u8], claims: &Claims) -> Option<Vec<u8>> {
     filter_ref_advertisement_with(stream, claims, &[]).map(|(_, _, filtered)| filtered)
 }
-
 
 /// Seconds since the epoch. A capability is a time-bounded grant, so the clock is
 /// part of the contract, not an implementation detail.
