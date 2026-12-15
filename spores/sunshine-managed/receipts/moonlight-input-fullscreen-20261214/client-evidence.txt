@@ -1,0 +1,30 @@
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] nal_unit_type: 33(SPS), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] nal_unit_type: 34(PPS), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] nal_unit_type: 21(CRA_NUT), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Decoding VPS
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Main profile bitstream
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Decoding SPS
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Main profile bitstream
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Decoding VUI
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Decoding PPS
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Format videotoolbox_vld chosen by get_format().
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Format videotoolbox_vld requires hwaccel hevc_videotoolbox initialisation.
+00:00:03 - FFmpeg: [hevc @ 0x13ef9c800] Output frame with POC 3.
+00:00:03 - SDL Info (0): Selected Metal device: Apple M1 Max
+00:00:03 - Qt Info: Found "vt_renderer.metal" at ":/data/vt_renderer.metal"
+00:00:03 - SDL Info (0): Using Metal renderer with hardware decoding
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] nal_unit_type: 32(VPS), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] nal_unit_type: 33(SPS), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] nal_unit_type: 34(PPS), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] nal_unit_type: 19(IDR_W_RADL), nuh_layer_id: 0, temporal_id: 0
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Decoding VPS
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Main profile bitstream
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Decoding SPS
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Main profile bitstream
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Decoding VUI
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Decoding PPS
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Format videotoolbox_vld chosen by get_format().
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Format videotoolbox_vld requires hwaccel hevc_videotoolbox initialisation.
+00:00:03 - FFmpeg: [hevc @ 0x116315ad0] Output frame with POC 0.
+00:00:04 - SDL Info (0): Received first audio packet after 1200 ms
+00:00:04 - SDL Info (0): Initial audio resync period: 500 milliseconds

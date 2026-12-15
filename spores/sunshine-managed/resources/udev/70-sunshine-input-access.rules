@@ -10,3 +10,11 @@ SUBSYSTEMS=="input", ATTRS{name}=="Sunshine X-Box One (virtual) pad*", OWNER="aj
 SUBSYSTEMS=="input", ATTRS{name}=="Sunshine gamepad (virtual) motion sensors*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
 SUBSYSTEMS=="input", ATTRS{name}=="Sunshine Nintendo (virtual) pad*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
 SUBSYSTEMS=="input", ATTRS{name}=="Sunshine PS5 (virtual) pad*", OWNER="ajmwagar", GROUP="sunshine-input", MODE="0660"
+
+# Sunshine's uinput passthrough keyboard/mouse. The managed XTEST bridge reads
+# these exact nodes so Moonlight input reaches the isolated :94 Xorg without
+# AutoAddDevices or a broad input-group membership. Physical devices are not
+# matched.
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{name}=="Keyboard passthrough", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{name}=="Mouse passthrough", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{name}=="Mouse passthrough (absolute)", GROUP="sunshine-input", MODE="0660", TAG-="uaccess"
