@@ -53,6 +53,8 @@ pub const DEFAULT_MAX_INSTANCES: usize = 8;
 pub enum Request {
     Ping,
     List,
+    /// Aggregate health for every instance this daemon owns, plus host facts.
+    Status,
     Inspect {
         id: String,
     },
@@ -271,6 +273,7 @@ pub fn serve(options: Options) -> Result<()> {
         records: options.records,
         bus: options.bus,
         max_instances: options.max_instances,
+        started_ms: now_millis(),
         streams,
         image_runtime: options.image_runtime,
         window_runtime: options.window_runtime,
@@ -904,6 +907,7 @@ struct Daemon {
     records: Option<RecordsBinding>,
     bus: Option<Arc<dyn Bus>>,
     max_instances: usize,
+    started_ms: u64,
     image_runtime: Option<PathBuf>,
     window_runtime: Option<PathBuf>,
     web: RwLock<Option<Arc<WebHost>>>,
@@ -1367,9 +1371,63 @@ fn instance_log(record: &InstanceRecord, result: &Result<RunOutput>) -> Vec<u8> 
 }
 
 impl Daemon {
+    /// One view of everything this supervisor owns: per-instance state and byte
+    /// totals, not just the raw list. This is what an operator or a monitor
+    /// polls to answer "is the host healthy?" without fanning out `list`/`inspect`.
+    fn status(&self) -> Value {
+        let now = now_millis();
+        let instances = self.instances.lock().expect("instance lock poisoned");
+        let (mut running, mut stopping, mut exited, mut failed, mut stopped) = (0u64, 0, 0, 0, 0);
+        let mut memory_limit_bytes = 0usize;
+        let mut stdout_bytes = 0usize;
+        let mut stderr_bytes = 0usize;
+        let mut uptime_max_ms = 0u64;
+        let mut items = Vec::with_capacity(instances.len());
+        for record in instances.values() {
+            match record.state {
+                State::Running => running += 1,
+                State::Stopping => stopping += 1,
+                State::Exited => exited += 1,
+                State::Failed => failed += 1,
+                State::Stopped => stopped += 1,
+            }
+            memory_limit_bytes += record.limits.max_memory_bytes;
+            if let Some(output) = &record.output {
+                stdout_bytes += output.stdout.len();
+                stderr_bytes += output.stderr.len();
+            }
+            uptime_max_ms = uptime_max_ms.max(now.saturating_sub(record.started_ms));
+            items.push(record.view());
+        }
+        let images = self.images.lock().expect("image lock poisoned").len();
+        let windows = self.windows.lock().expect("window lock poisoned").len();
+        ok(json!({
+            "pid": std::process::id(),
+            "started_ms": self.started_ms,
+            "uptime_ms": now.saturating_sub(self.started_ms),
+            "max_instances": self.max_instances,
+            "instances": {
+                "total": items.len(),
+                "running": running,
+                "stopping": stopping,
+                "exited": exited,
+                "failed": failed,
+                "stopped": stopped,
+                "uptime_max_ms": uptime_max_ms,
+                "max_memory_bytes_total": memory_limit_bytes,
+                "stdout_bytes_total": stdout_bytes,
+                "stderr_bytes_total": stderr_bytes,
+                "items": items,
+            },
+            "images": images,
+            "windows": windows,
+        }))
+    }
+
     fn handle(self: &Arc<Self>, request: Request) -> Value {
         match request {
             Request::Ping => ok(json!({"pong": true})),
+            Request::Status => self.status(),
             Request::List => {
                 let instances: Vec<_> = self
                     .instances
@@ -2585,6 +2643,31 @@ mod tests {
         let (left, right) = UnixStream::pair().unwrap();
         assert_eq!(peer_uid(&left).unwrap(), unsafe { libc::geteuid() });
         assert_eq!(peer_uid(&right).unwrap(), unsafe { libc::geteuid() });
+    }
+
+    #[test]
+    fn status_reports_aggregate_health() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("loamd.sock");
+        let mut options = Options::new(&socket, vec![dir.path().to_path_buf()]);
+        options.log_root = Some(dir.path().join("logs"));
+        let server = thread::spawn(move || serve(options));
+        for _ in 0..40 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let status = request(&socket, &Request::Status).unwrap();
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["data"]["instances"]["total"], 0);
+        assert_eq!(status["data"]["instances"]["running"], 0);
+        assert_eq!(status["data"]["max_instances"], DEFAULT_MAX_INSTANCES);
+        assert!(status["data"]["pid"].as_u64().is_some());
+        assert!(status["data"]["uptime_ms"].as_u64().is_some());
+        let shutdown = request(&socket, &Request::Shutdown).unwrap();
+        assert_eq!(shutdown["ok"], true);
+        server.join().unwrap().unwrap();
     }
 
     #[test]

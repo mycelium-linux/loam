@@ -28,6 +28,7 @@ fn usage() -> &'static str {
        loamd window start URL [--id ID] [--title TITLE] [--size WxH] [--socket PATH]
        loamd window list [--socket PATH]
        loamd window stop ID [--socket PATH]
+       loamd status [--socket PATH]
        loamd list|ping|inspect ID|logs ID|stop ID|reload|shutdown [--socket PATH]"#
 }
 
@@ -49,8 +50,8 @@ fn run() -> Result<()> {
     }
     let (operation, args) = match args.first().map(String::as_str) {
         Some(
-            operation @ ("serve" | "ping" | "list" | "inspect" | "logs" | "start" | "stop"
-            | "reload" | "shutdown" | "image" | "window" | "install"),
+            operation @ ("serve" | "ping" | "list" | "status" | "inspect" | "logs" | "start"
+            | "stop" | "reload" | "shutdown" | "image" | "window" | "install"),
         ) => (operation.to_string(), args[1..].to_vec()),
         _ => ("serve".to_string(), args),
     };
@@ -617,6 +618,7 @@ fn parse_client(operation: &str, args: &[String]) -> Result<(PathBuf, Request)> 
     let request = match operation {
         "ping" => Request::Ping,
         "list" => Request::List,
+        "status" => Request::Status,
         "inspect" => Request::Inspect {
             id: id.context("inspect needs ID")?,
         },
