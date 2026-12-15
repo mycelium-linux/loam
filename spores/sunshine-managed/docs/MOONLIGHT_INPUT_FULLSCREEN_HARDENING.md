@@ -97,9 +97,17 @@ Recorded in `receipts/moonlight-input-fullscreen-20261214/`:
 
 - bridge `--list` shows the Sunshine passthrough nodes as readable by
   `sunshine-input`;
-- a disposable Moonlight stream moves the host pointer through the bridge:
-  `DISPLAY=:94 xdotool getmouselocation` changes;
-- client captures over consecutive frames show a stable top edge and no macOS
-  menu bar over the stream;
-- Sunshine remains `active` with `hevc_nvenc`, Opus audio, and the same Steam
-  session; Xorg/Steam PIDs are unchanged.
+- synthetic uinput events on the exact Sunshine passthrough device names move
+  the host pointer through the bridge (`DISPLAY=:94 xdotool getmouselocation`):
+  relative `(1525,652) -> (1645,712)`, absolute `-> (1405,592)`, and Caps Lock
+  toggles `00000000 -> 00000001 -> 00000000`;
+- the fixed Moonlight fullscreen window is on WindowServer layer `2147483628`
+  at `0,0 1920x1200`, above the macOS `Menubar` layer `24`; the failing Spaces
+  fallback is on layer `0` at `219,155 1482x862`. The console was locked
+  (`CGSSessionScreenIsLocked=1`), so client-frame capture of the fixed top edge
+  was blocked and the top-edge result is qualified by the captured layer
+  ordering rather than by client frames;
+- during the disposable stream Sunshine delivered `hevc_nvenc` video with Opus
+  48 kHz stereo into `sink-sunshine-stereo` (`RUNNING`), while the existing
+  Steam session, Xorg, arcade Sunshine, and founder Sunshine PIDs stayed
+  unchanged.
