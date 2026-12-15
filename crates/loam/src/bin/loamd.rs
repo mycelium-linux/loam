@@ -59,7 +59,8 @@ fn run() -> Result<()> {
     let (operation, args) = match args.first().map(String::as_str) {
         Some(
             operation @ ("serve" | "ping" | "list" | "status" | "inspect" | "logs" | "start"
-            | "stop" | "reload" | "shutdown" | "image" | "window" | "install" | "surface"),
+            | "stop" | "reload" | "shutdown" | "image" | "window" | "install"
+            | "surface"),
         ) => (operation.to_string(), args[1..].to_vec()),
         _ => ("serve".to_string(), args),
     };
@@ -491,7 +492,6 @@ fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
     Ok((socket, request))
 }
 
-
 fn parse_surface(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut socket = daemon::default_socket();
     let mut title = "Loam surface".to_string();
@@ -611,7 +611,6 @@ fn parse_surface(args: &[String]) -> Result<(PathBuf, Request)> {
     };
     Ok((socket, request))
 }
-
 
 fn parse_window(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut socket = daemon::default_socket();
