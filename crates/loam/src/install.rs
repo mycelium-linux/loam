@@ -33,6 +33,8 @@ const TXN_MARKER: &str = ".loam-txn";
 const TXN_SCHEMA: &str = "loam-install-txn-v1";
 const PLAN_SCHEMA: &str = "loam.install.plan.v1";
 const UNINSTALL_SCHEMA: &str = "loam.install.uninstall.v1";
+const DOCTOR_SCHEMA: &str = "loam.install.doctor.v1";
+const REPAIR_SCHEMA: &str = "loam.install.repair.v1";
 
 /// Options for one local install.
 #[derive(Debug, Clone)]
@@ -71,6 +73,46 @@ pub struct UninstallReport {
     pub package: String,
     pub removed_link: bool,
     pub removed_generations: usize,
+    pub user_data_preserved: bool,
+}
+
+/// The exact generation identity that is safe to restore.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KnownGood {
+    pub generation: String,
+    pub version: String,
+    pub package_digest: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorIssue {
+    pub id: Option<String>,
+    pub kind: String,
+    pub detail: String,
+    pub repairable: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DoctorReport {
+    pub schema: String,
+    pub root: PathBuf,
+    pub ok: bool,
+    pub issues: Vec<DoctorIssue>,
+    pub abandoned_staging: Vec<String>,
+    pub stale_socket: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RepairReport {
+    pub schema: String,
+    pub root: PathBuf,
+    pub ok: bool,
+    pub actions: Vec<String>,
+    pub before: Vec<DoctorIssue>,
+    pub remaining: Vec<DoctorIssue>,
+    pub original_records: Vec<InstallRecord>,
+    pub repaired: Vec<KnownGood>,
+    pub receipt: Option<PathBuf>,
     pub user_data_preserved: bool,
 }
 
@@ -558,6 +600,431 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         warm,
         dev: record.dev,
         dependencies,
+    })
+}
+
+fn socket_is_stale(socket: &Path) -> bool {
+    if !socket.exists() {
+        return false;
+    }
+    #[cfg(feature = "wasi")]
+    {
+        match crate::daemon::request(socket, &crate::daemon::Request::Ping) {
+            Ok(_) => false,
+            Err(error) => error.chain().any(|cause| {
+                cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                    matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                    )
+                })
+            }),
+        }
+    }
+    #[cfg(not(feature = "wasi"))]
+    {
+        false
+    }
+}
+
+fn socket_inside_root(socket: &Path, root: &Path) -> bool {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let socket = match socket.canonicalize() {
+        Ok(path) => path,
+        Err(_) => match (
+            socket
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok()),
+            socket.file_name(),
+        ) {
+            (Some(parent), Some(name)) => parent.join(name),
+            _ => return false,
+        },
+    };
+    socket.starts_with(&root)
+}
+
+fn abandoned_staging_dirs(root: &Path) -> Result<Vec<PathBuf>> {
+    let staging = root.join(LOAM_DIR).join("staging");
+    if !staging.is_dir() {
+        return Ok(Vec::new());
+    }
+    let canonical_root = root
+        .canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())
+        .display()
+        .to_string();
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&staging).with_context(|| format!("read {}", staging.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        if let Some((schema, marker_root)) = read_txn_marker(&path)
+            && schema == TXN_SCHEMA
+            && marker_root == canonical_root
+        {
+            found.push(path);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Validate one generation structurally, against its lock, and (for image
+/// packages) through the existing live-image read-only probe.
+fn evaluate_generation(
+    root: &Path,
+    record: &InstallRecord,
+    generation: &str,
+) -> std::result::Result<KnownGood, (String, String)> {
+    let dir = generation_dir(root, &record.package, generation);
+    if !dir.is_dir() {
+        return Err((
+            "missing_payload".to_string(),
+            format!("generation missing: {}", dir.display()),
+        ));
+    }
+    let spore_manifest = if dir.join("spore.toml").is_file() || dir.join("spore.soil").is_file() {
+        match crate::spore::load_source(&dir) {
+            Ok(manifest) => Some(manifest),
+            Err(error) => {
+                return Err((
+                    "corrupt_payload".to_string(),
+                    format!("load manifest: {error:#}"),
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let (version, digest) = if let Some(manifest) = spore_manifest.as_ref() {
+        let lock = match crate::spore::check(&dir) {
+            Ok(lock) => lock,
+            Err(error) => {
+                let text = format!("{error:#}");
+                let kind = if text.starts_with("lock:")
+                    && (text.contains("digest") || text.contains("stale"))
+                {
+                    "digest_mismatch"
+                } else {
+                    "corrupt_payload"
+                };
+                return Err((kind.to_string(), text));
+            }
+        };
+        if manifest.spore.id != record.id {
+            return Err((
+                "identity_mismatch".to_string(),
+                format!(
+                    "generation manifest id {} does not match record {}",
+                    manifest.spore.id, record.id
+                ),
+            ));
+        }
+        (manifest.spore.version.clone(), lock.digest)
+    } else if dir.join("command.toml").is_file() {
+        let entries = match command::package_commands(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                return Err((
+                    "corrupt_payload".to_string(),
+                    format!("read command package: {error:#}"),
+                ));
+            }
+        };
+        let Some(entry) = entries.first() else {
+            return Err((
+                "corrupt_payload".to_string(),
+                "command package declares no commands".to_string(),
+            ));
+        };
+        let digest = match package_digest(&dir) {
+            Ok(digest) => digest,
+            Err(error) => {
+                return Err((
+                    "corrupt_payload".to_string(),
+                    format!("digest generation: {error:#}"),
+                ));
+            }
+        };
+        (entry.version.clone(), digest)
+    } else {
+        return Err((
+            "corrupt_payload".to_string(),
+            "generation has no spore.toml, spore.soil or command.toml".to_string(),
+        ));
+    };
+    if let Some(manifest) = spore_manifest.as_ref()
+        && let Err(error) = qualify_health(&dir, Some(manifest), record.dev, &[])
+    {
+        return Err(("health_failed".to_string(), format!("{error:#}")));
+    }
+    Ok(KnownGood {
+        generation: generation.to_string(),
+        version,
+        package_digest: digest,
+    })
+}
+
+/// Read-only lifecycle doctor. It never reads a remote catalog and never
+/// treats an unmanaged directory or absent local payload as a corrupt install.
+pub fn doctor(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<DoctorReport> {
+    let state = load_state(root)?;
+    let mut issues = Vec::new();
+    for record in state.installs.values() {
+        if id.is_some_and(|wanted| wanted != record.id) {
+            continue;
+        }
+        let link = root.join(&record.package);
+        match fs::symlink_metadata(&link) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let target = fs::read_link(&link).ok();
+                let expected = Path::new(LOAM_DIR)
+                    .join("generations")
+                    .join(&record.package)
+                    .join(&record.current);
+                if target.as_deref() != Some(expected.as_path()) {
+                    issues.push(DoctorIssue {
+                        id: Some(record.id.clone()),
+                        kind: "link_mismatch".to_string(),
+                        detail: format!(
+                            "{} points to {:?}, expected {}",
+                            link.display(),
+                            target,
+                            expected.display()
+                        ),
+                        repairable: true,
+                    });
+                }
+            }
+            Ok(_) => {
+                issues.push(DoctorIssue {
+                    id: Some(record.id.clone()),
+                    kind: "unmanaged_directory".to_string(),
+                    detail: format!("{} is not a managed symlink", link.display()),
+                    repairable: false,
+                });
+            }
+            Err(_) => {
+                issues.push(DoctorIssue {
+                    id: Some(record.id.clone()),
+                    kind: "missing_link".to_string(),
+                    detail: format!("managed link {} is missing", link.display()),
+                    repairable: true,
+                });
+            }
+        }
+        let previous_good = record
+            .previous
+            .as_deref()
+            .is_some_and(|previous| evaluate_generation(root, record, previous).is_ok());
+        match evaluate_generation(root, record, &record.current) {
+            Ok(known) => {
+                if known.version != record.version || known.package_digest != record.package_digest
+                {
+                    issues.push(DoctorIssue {
+                        id: Some(record.id.clone()),
+                        kind: "identity_mismatch".to_string(),
+                        detail: format!(
+                            "record says {} {}, generation says {} {}",
+                            record.version,
+                            record.package_digest,
+                            known.version,
+                            known.package_digest
+                        ),
+                        repairable: true,
+                    });
+                }
+            }
+            Err((kind, detail)) => {
+                issues.push(DoctorIssue {
+                    id: Some(record.id.clone()),
+                    kind,
+                    detail,
+                    repairable: previous_good,
+                });
+            }
+        }
+    }
+    let abandoned = abandoned_staging_dirs(root)?;
+    for path in &abandoned {
+        issues.push(DoctorIssue {
+            id: None,
+            kind: "abandoned_transaction".to_string(),
+            detail: path.display().to_string(),
+            repairable: true,
+        });
+    }
+    let stale_socket = socket.is_some_and(socket_is_stale);
+    Ok(DoctorReport {
+        schema: DOCTOR_SCHEMA.to_string(),
+        root: root.to_path_buf(),
+        ok: issues.is_empty(),
+        issues,
+        abandoned_staging: abandoned
+            .into_iter()
+            .map(|path| path.display().to_string())
+            .collect(),
+        stale_socket,
+    })
+}
+
+/// Explicit repair path. Only managed state/link/staging/socket paths are
+/// touched; unmanaged directories and user data are preserved, and a repair
+/// receipt records the exact before/after known-good identity.
+pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<RepairReport> {
+    let _lock = acquire_root_lock(root)?;
+    let before = doctor(root, id, socket)?;
+    let state_before = load_state(root)?;
+    let original_records = state_before
+        .installs
+        .values()
+        .filter(|record| id.is_none_or(|wanted| wanted == record.id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut actions = Vec::new();
+    let abandoned = abandoned_staging_dirs(root)?;
+    if !abandoned.is_empty() {
+        cleanup_abandoned_staging(root)?;
+        actions.push(format!("clean_abandoned_staging:{}", abandoned.len()));
+    }
+    let mut state = state_before;
+    let mut repaired = Vec::new();
+    let mut remaining = Vec::new();
+    let ids = state
+        .installs
+        .keys()
+        .filter(|key| id.is_none_or(|wanted| wanted == *key))
+        .cloned()
+        .collect::<Vec<_>>();
+    for install_id in ids {
+        let record = state.installs.get(&install_id).unwrap().clone();
+        let link = root.join(&record.package);
+        if let Ok(metadata) = fs::symlink_metadata(&link)
+            && !metadata.file_type().is_symlink()
+            && metadata.is_dir()
+        {
+            actions.push(format!("refuse_unmanaged_directory:{install_id}"));
+            remaining.push(DoctorIssue {
+                id: Some(install_id),
+                kind: "unmanaged_directory".to_string(),
+                detail: format!("{} is a real directory; not overwriting", link.display()),
+                repairable: false,
+            });
+            continue;
+        }
+        let link_ok = fs::symlink_metadata(&link)
+            .ok()
+            .filter(|metadata| metadata.file_type().is_symlink())
+            .and_then(|_| fs::read_link(&link).ok())
+            .is_some_and(|target| {
+                target
+                    == Path::new(LOAM_DIR)
+                        .join("generations")
+                        .join(&record.package)
+                        .join(&record.current)
+            });
+        match evaluate_generation(root, &record, &record.current) {
+            Ok(known) => {
+                if known.version != record.version || known.package_digest != record.package_digest
+                {
+                    if let Some(current) = state.installs.get_mut(&install_id) {
+                        current.version = known.version.clone();
+                        current.package_digest = known.package_digest.clone();
+                    }
+                    actions.push(format!(
+                        "update_identity:{install_id}:{}->{}",
+                        record.version, known.version
+                    ));
+                    repaired.push(known.clone());
+                }
+                if !link_ok {
+                    activate(root, &record.package, &record.current)?;
+                    actions.push(format!("relink_current:{install_id}:{}", record.current));
+                    if !repaired.contains(&known) {
+                        repaired.push(known);
+                    }
+                }
+            }
+            Err((kind, detail)) => {
+                let mut restored = false;
+                if let Some(previous) = record.previous.clone()
+                    && let Ok(known) = evaluate_generation(root, &record, &previous)
+                {
+                    activate(root, &record.package, &previous)?;
+                    if let Some(current) = state.installs.get_mut(&install_id) {
+                        current.current = previous.clone();
+                        current.previous = Some(record.current.clone());
+                        current.version = known.version.clone();
+                        current.package_digest = known.package_digest.clone();
+                        current.installed_at = now();
+                    }
+                    actions.push(format!(
+                        "restore_previous_known_good:{install_id}:{previous}"
+                    ));
+                    repaired.push(known);
+                    restored = true;
+                }
+                if !restored {
+                    actions.push(format!("no_known_good:{install_id}"));
+                    remaining.push(DoctorIssue {
+                        id: Some(install_id),
+                        kind,
+                        detail,
+                        repairable: false,
+                    });
+                }
+            }
+        }
+    }
+    save_state(root, &state)?;
+    let mut stale_socket = false;
+    if let Some(socket) = socket {
+        stale_socket = socket_is_stale(socket);
+        if stale_socket {
+            if socket_inside_root(socket, root) {
+                fs::remove_file(socket)
+                    .with_context(|| format!("remove stale socket {}", socket.display()))?;
+                actions.push(format!("remove_stale_socket:{}", socket.display()));
+            } else {
+                actions.push(format!("reported_stale_socket:{}", socket.display()));
+            }
+        }
+    }
+    let remaining_issues = doctor(root, id, socket)?.issues;
+    let receipt_dir = root.join(LOAM_DIR).join("receipts");
+    fs::create_dir_all(&receipt_dir)?;
+    let receipt = receipt_dir.join(format!("repair-{}.json", now()));
+    let receipt_doc = serde_json::json!({
+        "schema": REPAIR_SCHEMA,
+        "root": root,
+        "at_ms": now(),
+        "original_records": original_records,
+        "before": before.issues,
+        "actions": actions,
+        "repaired": repaired,
+        "remaining": remaining_issues,
+        "stale_socket": stale_socket,
+        "user_data_preserved": true,
+    });
+    fs::write(&receipt, serde_json::to_vec_pretty(&receipt_doc)?)
+        .with_context(|| format!("write repair receipt {}", receipt.display()))?;
+    Ok(RepairReport {
+        schema: REPAIR_SCHEMA.to_string(),
+        root: root.to_path_buf(),
+        ok: remaining_issues.is_empty(),
+        actions,
+        before: before.issues,
+        remaining: remaining_issues,
+        original_records,
+        repaired,
+        receipt: Some(receipt),
+        user_data_preserved: true,
     })
 }
 
@@ -2275,11 +2742,16 @@ mod tests {
         assert_eq!(after.installs[0].current, first.generation);
         assert_eq!(after.installs[0].version, "0.1.0");
         assert_eq!(after.installs[0].package_digest, first.package_digest);
-        assert!(fs::read_link(root.path().join("health"))
-            .unwrap()
-            .ends_with(&first.generation));
+        assert!(
+            fs::read_link(root.path().join("health"))
+                .unwrap()
+                .ends_with(&first.generation)
+        );
         assert_eq!(fs::read(&data).unwrap(), b"keep user data");
-        assert_eq!(fs::read(unmanaged.join("keep.txt")).unwrap(), b"keep unmanaged");
+        assert_eq!(
+            fs::read(unmanaged.join("keep.txt")).unwrap(),
+            b"keep unmanaged"
+        );
         let clean = doctor(root.path(), None, None).unwrap();
         assert!(clean.ok, "{clean:?}");
     }
@@ -2313,12 +2785,20 @@ mod tests {
 
         let report = doctor(root.path(), None, Some(&socket)).unwrap();
         assert!(report.stale_socket);
-        assert!(report.abandoned_staging.iter().any(|path| path.contains("owned-abandoned")));
+        assert!(
+            report
+                .abandoned_staging
+                .iter()
+                .any(|path| path.contains("owned-abandoned"))
+        );
         let repaired = repair(root.path(), None, Some(&socket)).unwrap();
         assert!(repaired.ok, "{repaired:?}");
         assert!(!owned.exists());
         assert_eq!(fs::read(foreign.join("keep.txt")).unwrap(), b"keep");
-        assert!(!socket.exists(), "in-root stale socket is removed by repair");
+        assert!(
+            !socket.exists(),
+            "in-root stale socket is removed by repair"
+        );
         assert!(repaired.receipt.is_some());
     }
 
@@ -2333,7 +2813,10 @@ mod tests {
         assert!(report.issues.is_empty(), "{report:?}");
         let repaired = repair(root.path(), None, None).unwrap();
         assert!(repaired.ok, "{repaired:?}");
-        assert_eq!(fs::read(unmanaged.join("keep.txt")).unwrap(), b"remote-less local dir");
+        assert_eq!(
+            fs::read(unmanaged.join("keep.txt")).unwrap(),
+            b"remote-less local dir"
+        );
     }
 
     #[test]
@@ -2367,7 +2850,10 @@ mod tests {
 
         let report = doctor(root.path(), None, None).unwrap();
         assert!(
-            report.issues.iter().any(|issue| issue.kind == "health_failed"),
+            report
+                .issues
+                .iter()
+                .any(|issue| issue.kind == "health_failed"),
             "{report:?}"
         );
         let repaired = repair(root.path(), None, None).unwrap();
@@ -2377,5 +2863,62 @@ mod tests {
         assert_eq!(after.installs[0].current, first.generation);
         assert_eq!(fs::read(&data).unwrap(), b"health repair data");
     }
-
+    #[test]
+    fn repair_handles_missing_payload_and_digest_mismatch_to_previous_known_good() {
+        for (label, mutate) in [("missing", "missing" as &str), ("digest", "digest")] {
+            let source = tempfile::tempdir().unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let marker = root.path().join("user-data.txt");
+            fs::write(&marker, format!("data-{label}")).unwrap();
+            let a = health_package(source.path(), "health-a", "0.1.0", true);
+            let first = install(options(&a, root.path(), true)).unwrap();
+            let b = health_package(source.path(), "health-b", "0.2.0", true);
+            let second = install(options(&b, root.path(), true)).unwrap();
+            let generation_path = generation_dir(root.path(), "health", &second.generation);
+            if mutate == "missing" {
+                fs::remove_dir_all(&generation_path).unwrap();
+            } else {
+                let lock = fs::read_to_string(generation_path.join("spore.lock")).unwrap();
+                let corrupt = lock
+                    .lines()
+                    .map(|line| {
+                        if line.starts_with("digest ") {
+                            "digest 0000000000000000000000000000000000000000000000000000000000000000"
+                        } else {
+                            line
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n";
+                fs::write(generation_path.join("spore.lock"), corrupt).unwrap();
+            }
+            let report = doctor(root.path(), None, None).unwrap();
+            let expected = if mutate == "missing" {
+                "missing_payload"
+            } else {
+                "digest_mismatch"
+            };
+            assert!(
+                report.issues.iter().any(|issue| issue.kind == expected),
+                "{label}: {report:?}"
+            );
+            let repaired = repair(root.path(), None, None).unwrap();
+            assert!(repaired.ok, "{label}: {repaired:?}");
+            assert_eq!(
+                repaired.repaired[0].generation, first.generation,
+                "{label}: {:?}",
+                repaired.repaired
+            );
+            assert_eq!(repaired.repaired[0].version, "0.1.0");
+            assert_eq!(repaired.repaired[0].package_digest, first.package_digest);
+            let after = status(root.path()).unwrap();
+            assert_eq!(after.installs[0].version, "0.1.0");
+            assert_eq!(after.installs[0].package_digest, first.package_digest);
+            assert_eq!(
+                fs::read(&marker).unwrap(),
+                format!("data-{label}").as_bytes()
+            );
+        }
+    }
 }

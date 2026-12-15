@@ -19,6 +19,8 @@ commands:
   plan PATH [--root DIR] [--json] typed read-only install/update/reinstall plan
   update PATH [--root DIR] [...]  update an already-installed package from PATH
   uninstall ID [--root DIR]       remove a managed install, preserving user data
+  doctor [--root DIR] [ID] [--json] read-only install/lifecycle diagnosis
+  repair [--root DIR] [ID] [--json] repair managed drift to known-good, preserving data
   status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
   image plan PATH [--root DIR]... [--json]
                                   build the granted WIT/provider host plan for an image Spore
@@ -115,13 +117,8 @@ fn run() -> Result<()> {
         "rollback" => rollback_cli(&args[1..]),
         "plugin" => soil::command::plugin::cli(&args[1..]),
         "edit" => std::process::exit(soil::edit::run(&args[1..])),
-        "doctor" => {
-            println!("loam {}", env!("CARGO_PKG_VERSION"));
-            for capability in soil::WASI_PROFILE {
-                println!("  {capability}");
-            }
-            Ok(())
-        }
+        "doctor" => doctor_cli(&args[1..]),
+        "repair" => repair_cli(&args[1..]),
         "help" | "--help" | "-h" => {
             println!("{}", usage());
             Ok(())
@@ -484,6 +481,110 @@ fn uninstall_cli(args: &[String]) -> Result<()> {
     let report = soil::install::uninstall(&root, &id)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     reload_daemon(&root).context("uninstalled package, but loamd did not reload")?;
+    Ok(())
+}
+
+fn parse_doctor_args(
+    args: &[String],
+) -> Result<(
+    Option<std::path::PathBuf>,
+    Option<String>,
+    Option<std::path::PathBuf>,
+    bool,
+)> {
+    let mut root = None;
+    let mut id = None;
+    let mut socket = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                root = Some(std::path::PathBuf::from(
+                    args.get(i + 1).context("--root DIR")?,
+                ));
+                i += 2;
+            }
+            "--socket" => {
+                socket = Some(std::path::PathBuf::from(
+                    args.get(i + 1).context("--socket PATH")?,
+                ));
+                i += 2;
+            }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            other if other.starts_with('-') => bail!("unknown doctor option {other}"),
+            other => {
+                if id.replace(other.to_string()).is_some() {
+                    bail!("doctor takes at most one install id");
+                }
+                i += 1;
+            }
+        }
+    }
+    Ok((root, id, socket, json))
+}
+
+fn doctor_cli(args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        println!("loam {}", env!("CARGO_PKG_VERSION"));
+        for capability in soil::WASI_PROFILE {
+            println!("  {capability}");
+        }
+        return Ok(());
+    }
+    let (root, id, socket, json) = parse_doctor_args(args)?;
+    let root = root.context("doctor needs --root DIR (or no arguments for capability profile)")?;
+    let default_socket = daemon_socket();
+    let socket = socket.as_deref().unwrap_or(&default_socket);
+    let report = soil::install::doctor(&root, id.as_deref(), Some(socket))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "ok={} issues={} stale_socket={}",
+            report.ok,
+            report.issues.len(),
+            report.stale_socket
+        );
+        for issue in &report.issues {
+            println!(
+                "  {} [{}] {} (repairable={})",
+                issue.id.as_deref().unwrap_or("-"),
+                issue.kind,
+                issue.detail,
+                issue.repairable
+            );
+        }
+    }
+    if !report.ok {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn repair_cli(args: &[String]) -> Result<()> {
+    let (root, id, socket, json) = parse_doctor_args(args)?;
+    let root = root.context("repair needs --root DIR")?;
+    let default_socket = daemon_socket();
+    let socket = socket.as_deref().unwrap_or(&default_socket);
+    let report = soil::install::repair(&root, id.as_deref(), Some(socket))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("ok={} actions={}", report.ok, report.actions.len());
+        for action in &report.actions {
+            println!("  {action}");
+        }
+        if let Some(receipt) = &report.receipt {
+            println!("receipt={}", receipt.display());
+        }
+    }
+    if !report.ok {
+        std::process::exit(1);
+    }
     Ok(())
 }
 
