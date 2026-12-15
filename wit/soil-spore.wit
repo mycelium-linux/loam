@@ -236,6 +236,58 @@ interface install {
   status: func(id: string) -> result<option<installed>, error>;
 }
 
+/// Store and Launcher host contract.
+///
+/// This is the native owner's boundary for an *external* catalog. The
+/// installed [`catalog`] interface is not a store: it lists what is already on
+/// this host. A store release is signed metadata that a native verifier must
+/// accept before Soil may select it.
+///
+/// `install-exact` is deliberately a named alias for the existing
+/// [`install.install`] operation (id + digest). It does not introduce a second
+/// installer, a second trust root, or a guest-supplied URL/path.
+interface store {
+  use install.{error, installed};
+
+  /// One release in a verified store catalog. `package` is an opaque
+  /// content-addressed locator; the guest never resolves it itself.
+  record release {
+    id: string,
+    version: string,
+    digest: string,
+    package-cid: string,
+    devices: list<string>,
+    publisher: option<string>,
+  }
+
+  record catalog {
+    source: string,
+    checkpoint: option<string>,
+    releases: list<release>,
+  }
+
+  /// Return a catalog only after native verification of the Store index,
+  /// checkpoint, delegations, entry signatures and revocations.
+  ///
+  /// `denied` means no approved store/source is configured; `unsupported`
+  /// means this host has no store client at all. A parsed-but-unverified index
+  /// is never returned.
+  verified-catalog: func(source: string, checkpoint: option<string>)
+    -> result<catalog, error>;
+
+  /// Install one exact verified revision through the existing native
+  /// verifier/installer. Consent and grant widening remain inside the host.
+  install-exact: func(id: string, digest: string) -> result<installed, error>;
+}
+
+world store-host {
+  import store;
+}
+
+world store-guest {
+  import store;
+}
+
 world spore-host {
   import catalog;
   import install;
