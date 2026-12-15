@@ -29,6 +29,14 @@ fn usage() -> &'static str {
        loamd window list [--socket PATH]
        loamd window stop ID [--socket PATH]
        loamd status [--socket PATH]
+       loamd surface list [--socket PATH]
+       loamd surface start ID [--title TITLE] [--size WxH] [--socket PATH]
+       loamd surface update ID --payload FILE [--socket PATH]
+       loamd surface events ID [--timeout-ms N] [--socket PATH]
+       loamd surface focus ID [--socket PATH]
+       loamd surface place ID [--display N] [--region REGION] [--margin N] [--socket PATH]
+       loamd surface close ID [--socket PATH]
+       loamd surface close-orphan ID [--socket PATH]
        loamd list|ping|inspect ID|logs ID|stop ID|reload|shutdown [--socket PATH]"#
 }
 
@@ -51,7 +59,7 @@ fn run() -> Result<()> {
     let (operation, args) = match args.first().map(String::as_str) {
         Some(
             operation @ ("serve" | "ping" | "list" | "status" | "inspect" | "logs" | "start"
-            | "stop" | "reload" | "shutdown" | "image" | "window" | "install"),
+            | "stop" | "reload" | "shutdown" | "image" | "window" | "install" | "surface"),
         ) => (operation.to_string(), args[1..].to_vec()),
         _ => ("serve".to_string(), args),
     };
@@ -91,6 +99,16 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    if operation == "surface" {
+        let (socket, request) = parse_surface(&args)?;
+        let response = daemon::request(&socket, &request)?;
+        println!("{}", serde_json::to_string_pretty(&response)?);
+        if response["ok"] == false {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     let (socket, request) = parse_client(&operation, &args)?;
     let response = daemon::request(&socket, &request)?;
     println!("{}", serde_json::to_string_pretty(&response)?);
@@ -115,6 +133,8 @@ fn parse_options(args: &[String]) -> Result<Options> {
     let mut web_listen = config.web_listen;
     let mut image_runtime = config.image_runtime;
     let mut window_runtime = config.window_runtime;
+    let mut canvas_ui_socket = config.canvas_ui_socket;
+    let mut canvas_control_socket = config.canvas_control_socket;
     let mut log_dir = config.log_root;
     let mut log_max_bytes = config.log_max_bytes.unwrap_or(soil::log::DEFAULT_MAX_BYTES);
     let mut log_keep = config.log_keep.unwrap_or(soil::log::DEFAULT_KEEP);
@@ -184,6 +204,18 @@ fn parse_options(args: &[String]) -> Result<Options> {
             "--window-runtime" => {
                 window_runtime = Some(PathBuf::from(
                     args.get(i + 1).context("--window-runtime PATH")?,
+                ));
+                i += 2;
+            }
+            "--canvas-ui-socket" => {
+                canvas_ui_socket = Some(PathBuf::from(
+                    args.get(i + 1).context("--canvas-ui-socket PATH")?,
+                ));
+                i += 2;
+            }
+            "--canvas-control-socket" => {
+                canvas_control_socket = Some(PathBuf::from(
+                    args.get(i + 1).context("--canvas-control-socket PATH")?,
                 ));
                 i += 2;
             }
@@ -260,6 +292,8 @@ fn parse_options(args: &[String]) -> Result<Options> {
         max_instances,
         image_runtime,
         window_runtime,
+        canvas_ui_socket,
+        canvas_control_socket,
         web_listen,
         log_root: log_dir,
         log_max_bytes,
@@ -456,6 +490,128 @@ fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
     };
     Ok((socket, request))
 }
+
+
+fn parse_surface(args: &[String]) -> Result<(PathBuf, Request)> {
+    let mut socket = daemon::default_socket();
+    let mut title = "Loam surface".to_string();
+    let mut size = (640, 420);
+    let mut payload = None;
+    let mut timeout_ms = 0_u64;
+    let mut display = 0_usize;
+    let mut region = "center".to_string();
+    let mut margin = 24_u16;
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--socket" => {
+                socket = PathBuf::from(args.get(i + 1).context("--socket PATH")?);
+                i += 2;
+            }
+            "--title" => {
+                title = args.get(i + 1).context("--title TITLE")?.clone();
+                i += 2;
+            }
+            "--size" => {
+                let value = args.get(i + 1).context("--size WxH")?;
+                let (width, height) = value.split_once('x').context("--size needs WxH")?;
+                size = (
+                    width.parse().context("--size width")?,
+                    height.parse().context("--size height")?,
+                );
+                i += 2;
+            }
+            "--payload" => {
+                payload = Some(PathBuf::from(args.get(i + 1).context("--payload FILE")?));
+                i += 2;
+            }
+            "--timeout-ms" => {
+                timeout_ms = args
+                    .get(i + 1)
+                    .context("--timeout-ms N")?
+                    .parse()
+                    .context("--timeout-ms N")?;
+                i += 2;
+            }
+            "--display" => {
+                display = args
+                    .get(i + 1)
+                    .context("--display N")?
+                    .parse()
+                    .context("--display N")?;
+                i += 2;
+            }
+            "--region" => {
+                region = args.get(i + 1).context("--region REGION")?.clone();
+                i += 2;
+            }
+            "--margin" => {
+                margin = args
+                    .get(i + 1)
+                    .context("--margin N")?
+                    .parse()
+                    .context("--margin N")?;
+                i += 2;
+            }
+            other if other.starts_with('-') => bail!("unknown surface option {other}"),
+            other => {
+                positional.push(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    let command = positional.first().map(String::as_str).unwrap_or("list");
+    let request = match command {
+        "list" => Request::SurfaceList,
+        "start" => Request::SurfaceStart {
+            id: positional.get(1).context("surface start needs ID")?.clone(),
+            title,
+            width: size.0,
+            height: size.1,
+        },
+        "update" => {
+            let id = positional
+                .get(1)
+                .context("surface update needs ID")?
+                .clone();
+            let path = payload.context("surface update needs --payload FILE")?;
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("read {}", path.display()))?;
+            let payload = serde_json::from_str(&text)
+                .with_context(|| format!("decode {}", path.display()))?;
+            Request::SurfaceUpdate { id, payload }
+        }
+        "events" => Request::SurfaceEvents {
+            id: positional
+                .get(1)
+                .context("surface events needs ID")?
+                .clone(),
+            timeout_ms,
+        },
+        "focus" => Request::SurfaceFocus {
+            id: positional.get(1).context("surface focus needs ID")?.clone(),
+        },
+        "place" => Request::SurfacePlace {
+            id: positional.get(1).context("surface place needs ID")?.clone(),
+            display_ordinal: display,
+            region,
+            margin,
+        },
+        "close" => Request::SurfaceClose {
+            id: positional.get(1).context("surface close needs ID")?.clone(),
+        },
+        "close-orphan" => Request::SurfaceCloseOrphan {
+            id: positional
+                .get(1)
+                .context("surface close-orphan needs ID")?
+                .clone(),
+        },
+        other => bail!("unknown surface operation {other}"),
+    };
+    Ok((socket, request))
+}
+
 
 fn parse_window(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut socket = daemon::default_socket();
