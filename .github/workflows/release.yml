@@ -35,7 +35,7 @@ jobs:
       - name: build
         run: |
           cargo build --release --target "${{ matrix.target }}" \
-            -p loam --features loam/surface -p loam-ble-host
+            -p loam --features loam/surface -p loam-ble-host -p soil-gitmyc
       - name: package
         run: |
           set -euo pipefail
@@ -45,6 +45,10 @@ jobs:
           cp "target/${TARGET}/release/loamd" "dist/$name/bin/"
           cp "target/${TARGET}/release/loam-ble-host" "dist/$name/bin/"
           cp "target/${TARGET}/release/loam-mcp" "dist/$name/bin/"
+          cp "target/${TARGET}/release/gitmycd" "dist/$name/bin/"
+          if [ -f "target/${TARGET}/release/gitmyc-askpass" ]; then
+            cp "target/${TARGET}/release/gitmyc-askpass" "dist/$name/bin/"
+          fi
           cp -R wit "dist/$name/share/loam/wit"
           cp docs/man/loam.1 docs/man/loamd.1 "dist/$name/share/man/man1/"
           cp README.md LICENSE-APACHE LICENSE-MIT "dist/$name/"
