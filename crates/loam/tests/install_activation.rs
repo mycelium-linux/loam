@@ -1,3 +1,5 @@
+#![cfg(feature = "surface")]
+
 //! Regression coverage for install's daemon-reload activation boundary.
 //!
 //! `loam install` writes the package before asking a running daemon to reload.

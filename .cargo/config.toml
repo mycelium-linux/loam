@@ -1,0 +1,7 @@
+[env]
+# audiopus_sys 0.2.2 vendors an Opus tree whose CMakeLists declares
+# cmake_minimum_required(VERSION 2.8/3.0). CMake >= 4.1 removed compatibility with
+# < 3.5, which breaks the macOS build. CMake's documented escape hatch is to raise the
+# policy floor; audio behaviour is unchanged (bundled Opus still builds). Applies to
+# local and CI builds so the two stay identical.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
