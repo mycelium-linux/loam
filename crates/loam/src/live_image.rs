@@ -215,6 +215,30 @@ impl LiveImage {
         vfs_root: Option<&std::path::Path>,
         policy: &LivePolicy,
     ) -> Result<Self> {
+        Self::start_inner(plan, records, bus, principal, vfs_root, policy, None)
+    }
+
+    pub fn start_with_vpn(
+        plan: &ImageHostPlan,
+        records: Option<RecordsBinding>,
+        bus: Option<Arc<dyn crate::unibus::Bus>>,
+        principal: Option<&str>,
+        vfs_root: Option<&std::path::Path>,
+        policy: &LivePolicy,
+        vpn: Option<crate::vpn_ipc::VpnLink>,
+    ) -> Result<Self> {
+        Self::start_inner(plan, records, bus, principal, vfs_root, policy, vpn)
+    }
+
+    fn start_inner(
+        plan: &ImageHostPlan,
+        records: Option<RecordsBinding>,
+        bus: Option<Arc<dyn crate::unibus::Bus>>,
+        principal: Option<&str>,
+        vfs_root: Option<&std::path::Path>,
+        policy: &LivePolicy,
+        vpn: Option<crate::vpn_ipc::VpnLink>,
+    ) -> Result<Self> {
         let Some(principal) = principal.filter(|actor| !actor.trim().is_empty()) else {
             bail!("a native image requires a named principal");
         };
@@ -255,6 +279,13 @@ impl LiveImage {
             .any(|interface| interface.starts_with("soil:unibus/"));
         if unibus_linked && bus.is_none() {
             bail!("native image imports soil:unibus but no unibus binding is configured");
+        }
+        let vpn_linked = plan
+            .host_interfaces()
+            .iter()
+            .any(|interface| interface.starts_with("soil:vpn/"));
+        if vpn_linked && vpn.is_none() {
+            bail!("native image imports soil:vpn but no vpn IPC binding is configured");
         }
 
         let mut config = crate::wasmtime_config();
@@ -327,6 +358,9 @@ impl LiveImage {
         if let Some(bus) = bus {
             builder = builder.bus(bus);
         }
+        if let Some(vpn) = vpn {
+            builder = builder.vpn_ipc(vpn);
+        }
 
         let mut linker = Linker::<WasiHost>::new(&engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
@@ -339,6 +373,9 @@ impl LiveImage {
         }
         if unibus_linked {
             crate::unibus::add_to_linker::<WasiHost>(&mut linker).context("link soil:unibus")?;
+        }
+        if vpn_linked {
+            crate::vpn_ipc::add_to_linker::<WasiHost>(&mut linker).context("link soil:vpn")?;
         }
         crate::image_handler::add_to_linker::<WasiHost>(&mut linker)
             .context("link loam:image/handler")?;
@@ -589,6 +626,24 @@ impl LiveImage {
             .call(&mut self.store, ())
             .map_err(anyhow::Error::from)
             .context("call live image probe")?;
+        Ok(value)
+    }
+
+    /// Call the optional test/qualification scalar control export
+    /// `control(op, arg, arg2) -> u64`. This does not widen the closed REPL
+    /// vocabulary; it is only for bounded native fixture qualification.
+    pub fn call_control(&mut self, op: u32, arg: u64, arg2: u64) -> Result<u64> {
+        self.store.set_epoch_deadline(1);
+        arm_deadline(&self.engine);
+        let control = self
+            .instance
+            .get_typed_func::<(u32, u64, u64), (u64,)>(&mut self.store, "control")
+            .map_err(anyhow::Error::from)
+            .context("live image has no control export")?;
+        let (value,) = control
+            .call(&mut self.store, (op, arg, arg2))
+            .map_err(anyhow::Error::from)
+            .context("call live image control")?;
         Ok(value)
     }
 

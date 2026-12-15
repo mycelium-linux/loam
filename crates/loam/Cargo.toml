@@ -23,6 +23,11 @@ name = "loamd"
 path = "src/bin/loamd.rs"
 required-features = ["wasi"]
 [[bin]]
+name = "loam-vpn-netns"
+path = "src/bin/loam-vpn-netns.rs"
+required-features = ["wasi"]
+
+[[bin]]
 name = "loam-solidcraft"
 path = "src/bin/loam-solidcraft.rs"
 required-features = ["vfs"]

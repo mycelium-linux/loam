@@ -104,6 +104,8 @@ pub struct WasiHostBuilder {
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
     /// `loam:plugin/ipc` backend for a live image provider sidecar.
     pub(crate) ipc: Option<Arc<Mutex<Box<dyn crate::command::plugin_ipc::Backend>>>>,
+    /// Host-attested `soil:vpn/ipc` link for a live image.
+    pub(crate) vpn_ipc: Option<crate::vpn_ipc::VpnHost>,
 }
 
 /// What a Spore's granted dependencies look like from the host, for `/readyz`.
@@ -260,6 +262,16 @@ impl WasiHostBuilder {
         self.ipc.is_some()
     }
 
+    /// Link `soil:vpn/ipc` to a host-attested broker endpoint for this image.
+    pub fn vpn_ipc(mut self, link: crate::vpn_ipc::VpnLink) -> Self {
+        self.vpn_ipc = Some(crate::vpn_ipc::VpnHost::new(link));
+        self
+    }
+
+    pub fn has_vpn_ipc(&self) -> bool {
+        self.vpn_ipc.is_some()
+    }
+
     /// Link `soil:http` for this host.
     ///
     /// The capability decides what may be reached and how; without it the
@@ -329,6 +341,7 @@ impl WasiHostBuilder {
             inference: self.inference.clone(),
             image_handler: self.image_handler.clone(),
             ipc: self.ipc.clone(),
+            vpn_ipc: self.vpn_ipc.clone(),
         })
     }
 
@@ -401,6 +414,8 @@ pub struct WasiHost {
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
     /// `loam:plugin/ipc` backend for a live image provider sidecar.
     ipc: Option<Arc<Mutex<Box<dyn crate::command::plugin_ipc::Backend>>>>,
+    /// Host-attested `soil:vpn/ipc` link for a live image.
+    pub(crate) vpn_ipc: Option<crate::vpn_ipc::VpnHost>,
 }
 
 impl vfs::Host for WasiHost {
