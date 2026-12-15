@@ -35,6 +35,7 @@ use wasmtime::Engine;
 
 use crate::{
     Bus,
+    canvas_surface::CanvasSurfaces,
     command::{
         CommandRegistry, CommandRunner, RecordsBinding, RunLimits, RunOutput, RunRequest,
         plugin::PluginRegistry,
@@ -161,6 +162,47 @@ pub enum Request {
         #[serde(default)]
         root: Option<String>,
     },
+    /// Enumerate the native Canvas surfaces this daemon knows plus Canvas's
+    /// retained workspace snapshot, over the existing loamd socket.
+    SurfaceList,
+    /// Create one native Canvas surface through Canvas's existing ui.sock.
+    SurfaceStart {
+        id: String,
+        title: String,
+        width: u32,
+        height: u32,
+    },
+    /// Update a surface with a `soil-scene` payload (scene, rgba or gpu_lease).
+    SurfaceUpdate {
+        id: String,
+        payload: Value,
+    },
+    /// Drain input Canvas delivered to this producer.
+    SurfaceEvents {
+        id: String,
+        #[serde(default = "default_surface_event_timeout")]
+        timeout_ms: u64,
+    },
+    /// Move focus through Canvas's existing control.sock.
+    SurfaceFocus {
+        id: String,
+    },
+    /// Place a surface in one Canvas display region.
+    SurfacePlace {
+        id: String,
+        display_ordinal: usize,
+        region: String,
+        #[serde(default = "default_surface_margin")]
+        margin: u16,
+    },
+    /// Close a surface created through this daemon.
+    SurfaceClose {
+        id: String,
+    },
+    /// Close a surface Canvas owns even when this daemon did not create it.
+    SurfaceCloseOrphan {
+        id: String,
+    },
     Reload,
     Shutdown,
 }
@@ -176,6 +218,10 @@ pub struct Options {
     pub image_runtime: Option<PathBuf>,
     /// The native webview host. `None` means use `loam-window` on PATH.
     pub window_runtime: Option<PathBuf>,
+    /// Canvas's producer socket. `None` uses the platform Canvas path.
+    pub canvas_ui_socket: Option<PathBuf>,
+    /// Canvas's owner-local control socket. `None` uses the platform path.
+    pub canvas_control_socket: Option<PathBuf>,
     /// Static web surface listener. `None` leaves manifest web surfaces unserved.
     pub web_listen: Option<String>,
     /// Durable instance logs. `None` uses the per-user state directory.
@@ -205,6 +251,8 @@ impl Options {
             max_instances: DEFAULT_MAX_INSTANCES,
             image_runtime: None,
             window_runtime: None,
+            canvas_ui_socket: None,
+            canvas_control_socket: None,
             web_listen: None,
             log_root: None,
             log_max_bytes: crate::log::DEFAULT_MAX_BYTES,
@@ -279,6 +327,7 @@ pub fn serve(options: Options) -> Result<()> {
         window_runtime: options.window_runtime,
         web: RwLock::new(None),
         launches: Mutex::new(BTreeMap::new()),
+        canvas: CanvasSurfaces::new(options.canvas_ui_socket, options.canvas_control_socket),
         logs: logs.clone(),
         instances: Mutex::new(BTreeMap::new()),
         images: Mutex::new(BTreeMap::new()),
@@ -303,6 +352,13 @@ pub fn serve(options: Options) -> Result<()> {
     while !daemon.shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, _)) => {
+                let stream = match prepare_control_stream(stream) {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        eprintln!("loamd: control connection setup: {error:#}");
+                        continue;
+                    }
+                };
                 let daemon = Arc::clone(&daemon);
                 thread::spawn(move || {
                     if let Err(error) = handle_client(stream, &daemon) {
@@ -839,6 +895,17 @@ fn bind_socket(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
+/// Accepted control sockets must block.
+///
+/// macOS inherits `O_NONBLOCK` from a nonblocking listener onto the accepted
+/// stream. `handle_client` then races the client's first write and can fail with
+/// `EAGAIN`/`WouldBlock`; the client sees a broken pipe when the daemon closes.
+/// Clear the flag at the accept boundary, once, before any read or write.
+fn prepare_control_stream(stream: UnixStream) -> std::io::Result<UnixStream> {
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 fn handle_client(stream: UnixStream, daemon: &Arc<Daemon>) -> Result<()> {
     let peer = peer_uid(&stream)?;
     let me = unsafe { libc::geteuid() };
@@ -912,6 +979,7 @@ struct Daemon {
     window_runtime: Option<PathBuf>,
     web: RwLock<Option<Arc<WebHost>>>,
     launches: Mutex<BTreeMap<String, SporeLaunch>>,
+    canvas: CanvasSurfaces,
     logs: LogStore,
     /// One queue for every Spore session this host accepts, from every
     /// transport. A Spore `accept`s by protocol, not by transport.
@@ -1532,6 +1600,24 @@ impl Daemon {
                 provider_roots,
             } => self.install_update(path, root, allow_unsigned_dev, provider_roots),
             Request::InstallUninstall { id, root } => self.install_uninstall(id, root),
+            Request::SurfaceList => self.surface_list(),
+            Request::SurfaceStart {
+                id,
+                title,
+                width,
+                height,
+            } => self.surface_start(id, title, width, height),
+            Request::SurfaceUpdate { id, payload } => self.surface_update(&id, payload),
+            Request::SurfaceEvents { id, timeout_ms } => self.surface_events(&id, timeout_ms),
+            Request::SurfaceFocus { id } => self.surface_focus(&id),
+            Request::SurfacePlace {
+                id,
+                display_ordinal,
+                region,
+                margin,
+            } => self.surface_place(&id, display_ordinal, &region, margin),
+            Request::SurfaceClose { id } => self.surface_close(&id),
+            Request::SurfaceCloseOrphan { id } => self.surface_close_orphan(&id),
             Request::Reload => self.reload_request(),
             Request::Shutdown => self.shutdown(),
         }
@@ -2091,6 +2177,62 @@ impl Daemon {
         ok(json!({"id": id, "state": "stopped"}))
     }
 
+    fn surface_list(&self) -> Value {
+        match self.canvas.list() {
+            Ok(list) => ok(list),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_start(&self, id: String, title: String, width: u32, height: u32) -> Value {
+        match self.canvas.create(&id, &title, width, height) {
+            Ok(surface) => ok(json!({"surface": surface})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_update(&self, id: &str, payload: Value) -> Value {
+        match self.canvas.update(id, payload) {
+            Ok(surface) => ok(json!({"surface": surface})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_events(&self, id: &str, timeout_ms: u64) -> Value {
+        match self.canvas.events(id, timeout_ms) {
+            Ok(events) => ok(json!({"id": id, "events": events})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_focus(&self, id: &str) -> Value {
+        match self.canvas.focus(id) {
+            Ok(receipt) => ok(json!({"id": id, "receipt": receipt})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_place(&self, id: &str, display_ordinal: usize, region: &str, margin: u16) -> Value {
+        match self.canvas.place(id, display_ordinal, region, margin) {
+            Ok(receipt) => ok(json!({"id": id, "receipt": receipt})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_close(&self, id: &str) -> Value {
+        match self.canvas.close(id) {
+            Ok(surface) => ok(json!({"surface": surface})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_close_orphan(&self, id: &str) -> Value {
+        match self.canvas.close_orphan(id) {
+            Ok(receipt) => ok(json!({"id": id, "receipt": receipt})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
     fn reload(&self) -> Result<()> {
         let registry = Arc::new(CommandRegistry::scan_roots(&self.roots)?);
         let plugins = PluginRegistry::scan_roots(&self.roots)?;
@@ -2624,6 +2766,14 @@ fn ok(data: Value) -> Value {
     json!({"ok": true, "data": data})
 }
 
+fn default_surface_event_timeout() -> u64 {
+    0
+}
+
+fn default_surface_margin() -> u16 {
+    24
+}
+
 fn error(message: impl Into<String>) -> Value {
     json!({"ok": false, "error": message.into()})
 }
@@ -2895,6 +3045,140 @@ kind = "web"
             0
         );
 
+        assert_eq!(request(&socket, &Request::Shutdown).unwrap()["ok"], true);
+        server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn accepted_control_stream_is_made_blocking() {
+        use std::os::fd::AsRawFd;
+        let (stream, peer) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let prepared = prepare_control_stream(stream).unwrap();
+        let flags = unsafe { libc::fcntl(prepared.as_raw_fd(), libc::F_GETFL) };
+        assert!(
+            flags >= 0,
+            "fcntl(F_GETFL): {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(
+            flags & libc::O_NONBLOCK,
+            0,
+            "accepted control stream stayed nonblocking"
+        );
+        drop(peer);
+    }
+
+    #[test]
+    fn supervises_a_canvas_surface_over_the_daemon_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("loamd.sock");
+        let ui_socket = dir.path().join("ui.sock");
+        let listener = UnixListener::bind(&ui_socket).unwrap();
+        let canvas = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let reader = BufReader::new(stream);
+            let mut generation = 0_u64;
+            for line in reader.lines() {
+                let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                match message["kind"].as_str() {
+                    Some("hello") => {
+                        generation += 1;
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                    }
+                    Some("present") => {
+                        generation += 1;
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"pointer","phase":"press","x":0.5,"y":0.5})
+                        )
+                        .unwrap();
+                        writer.flush().unwrap();
+                    }
+                    Some("close") => {
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                        writer.flush().unwrap();
+                        break;
+                    }
+                    _ => {}
+                }
+                writer.flush().unwrap();
+            }
+        });
+        let mut options = Options::new(&socket, vec![dir.path().to_path_buf()]);
+        options.log_root = Some(dir.path().join("logs"));
+        options.canvas_ui_socket = Some(ui_socket);
+        options.canvas_control_socket = Some(dir.path().join("control.sock"));
+        let server = thread::spawn(move || serve(options));
+        for _ in 0..40 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let started = request(
+            &socket,
+            &Request::SurfaceStart {
+                id: "probe".into(),
+                title: "Probe".into(),
+                width: 320,
+                height: 200,
+            },
+        )
+        .unwrap();
+        assert_eq!(started["ok"], true);
+        assert_eq!(started["data"]["surface"]["state"], "running");
+
+        let updated = request(
+            &socket,
+            &Request::SurfaceUpdate {
+                id: "probe".into(),
+                payload: json!({"kind":"rgba","width":1,"height":1,"pixels":[0,0,0,255]}),
+            },
+        )
+        .unwrap();
+        assert_eq!(updated["ok"], true);
+        assert_eq!(updated["data"]["surface"]["generation"], 2);
+
+        let events = request(
+            &socket,
+            &Request::SurfaceEvents {
+                id: "probe".into(),
+                timeout_ms: 500,
+            },
+        )
+        .unwrap();
+        assert_eq!(events["ok"], true);
+        assert_eq!(events["data"]["events"].as_array().unwrap().len(), 1);
+        assert_eq!(events["data"]["events"][0]["kind"], "pointer");
+
+        let listed = request(&socket, &Request::SurfaceList).unwrap();
+        assert_eq!(listed["ok"], true);
+        assert_eq!(listed["data"]["surfaces"].as_array().unwrap().len(), 1);
+
+        let closed = request(&socket, &Request::SurfaceClose { id: "probe".into() }).unwrap();
+        assert_eq!(closed["ok"], true);
+        assert_eq!(closed["data"]["surface"]["state"], "closed");
+        canvas.join().unwrap();
         assert_eq!(request(&socket, &Request::Shutdown).unwrap()["ok"], true);
         server.join().unwrap().unwrap();
     }

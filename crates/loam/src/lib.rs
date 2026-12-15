@@ -58,6 +58,8 @@ pub(crate) fn wasmtime_config() -> wasmtime::Config {
     config
 }
 
+#[cfg(all(unix, feature = "wasi"))]
+pub mod canvas_surface;
 #[cfg(feature = "wasi")]
 mod clock;
 #[cfg(feature = "wasi")]

@@ -183,6 +183,10 @@ loamd start mb --id mb-1 -- ready --json
 loamd list
 loamd logs mb-1
 loamd stop mb-1
+loamd surface list
+loamd surface start dashboard --title Dashboard --size 1200x840
+loamd surface update dashboard --payload scene.json
+loamd surface close dashboard
 ```
 
 It listens on `$XDG_RUNTIME_DIR/loam/loamd.sock` and accepts only peers with the
