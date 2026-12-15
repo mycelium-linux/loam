@@ -1542,4 +1542,210 @@ mod tests {
         file.read_to_string(&mut text).unwrap();
         assert!(text.contains("hello"));
     }
+    const HEALTH_PROBE: &str = r#"
+        (component
+          (core module $m
+            (func (export "probe") (result i32) i32.const 7)
+          )
+          (core instance $i (instantiate $m))
+          (func (export "probe") (result u32) (canon lift (core func $i "probe")))
+        )
+    "#;
+
+    fn health_package(source: &Path, dir: &str, version: &str, healthy: bool) -> PathBuf {
+        let package = source.join(dir);
+        fs::create_dir_all(&package).unwrap();
+        let module = if healthy {
+            wat::parse_str(HEALTH_PROBE).unwrap()
+        } else {
+            component_bytes()
+        };
+        fs::write(package.join("module.wasm"), module).unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            format!(
+                "schema = 1\n[spore]\nid = \"test.health\"\nname = \"health\"\nversion = \"{version}\"\nlicense = \"MIT\"\nsummary = \"health qualification fixture\"\n[engine]\nsoil = \">=0.1\"\ntarget = \"wasm32-wasip2\"\n[module]\npath = \"module.wasm\"\n[launch]\ndefault = \"native\"\nsurfaces = [\"native\"]\n[grants]\n\"loam:image\" = \"health probe\"\n"
+            ),
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        package
+    }
+
+    #[test]
+    fn idempotent_reinstall_preserves_the_previous_generation() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        let first = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(first.version, "0.1.0");
+
+        fs::write(
+            package.join("command.toml"),
+            "schema = 1\n[command]\nname = \"hello\"\nversion = \"0.2.0\"\nsummary = \"upgrade canary\"\nmodule = \"module.wasm\"\n",
+        )
+        .unwrap();
+        let second = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(second.version, "0.2.0");
+        assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
+
+        let again = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(again.generation, second.generation);
+        assert_eq!(again.previous.as_deref(), Some(first.generation.as_str()));
+        let current = status(root.path()).unwrap();
+        assert_eq!(current.installs[0].previous.as_deref(), Some(first.generation.as_str()));
+
+        let rolled = rollback(root.path(), &first.id).unwrap();
+        assert_eq!(rolled.version, "0.1.0");
+        assert_eq!(rolled.generation, first.generation);
+        assert_eq!(rolled.package_digest, first.package_digest);
+    }
+
+    #[test]
+    fn abandoned_owned_staging_is_cleaned_only_with_a_matching_txn_marker() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        let staging = root.path().join(LOAM_DIR).join("staging");
+        let owned = staging.join("owned-abandoned");
+        fs::create_dir_all(owned.join("pkg")).unwrap();
+        fs::write(owned.join("pkg/partial"), b"partial").unwrap();
+        fs::write(
+            owned.join(TXN_MARKER),
+            format!(
+                "schema={TXN_SCHEMA}\nroot={}\npid=999999\nstarted_at_ms=1\n",
+                root.path().canonicalize().unwrap().display()
+            ),
+        )
+        .unwrap();
+        let foreign = staging.join("foreign-do-not-touch");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(foreign.join("keep.txt"), b"keep").unwrap();
+        let other_root = staging.join("other-root-owned");
+        fs::create_dir_all(&other_root).unwrap();
+        fs::write(
+            other_root.join(TXN_MARKER),
+            format!(
+                "schema={TXN_SCHEMA}\nroot=/some/other/root\npid=999999\nstarted_at_ms=1\n"
+            ),
+        )
+        .unwrap();
+
+        install(options(&package, root.path(), true)).unwrap();
+        assert!(!owned.exists(), "owned abandoned staging should be cleaned");
+        assert_eq!(fs::read(foreign.join("keep.txt")).unwrap(), b"keep");
+        assert!(other_root.exists(), "staging for a different root must be preserved");
+    }
+
+    #[test]
+    fn concurrent_install_is_refused_while_the_root_lock_is_held() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        let lock = acquire_root_lock(root.path()).unwrap();
+        let error = install(options(&package, root.path(), true))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("another loam transaction is already running")
+                || error.contains("install already in progress"),
+            "{error}"
+        );
+        drop(lock);
+        install(options(&package, root.path(), true)).unwrap();
+    }
+
+    #[test]
+    fn failed_health_activation_rolls_back_to_known_good_and_preserves_data() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("user-data.txt");
+        fs::write(&data, b"synthetic user data").unwrap();
+
+        let a = health_package(source.path(), "health-a", "0.1.0", true);
+        let first = install(options(&a, root.path(), true)).unwrap();
+        let b = health_package(source.path(), "health-b", "0.2.0", true);
+        let second = install(options(&b, root.path(), true)).unwrap();
+        assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
+
+        let c = health_package(source.path(), "health-c", "0.3.0", false);
+        let error = install(options(&c, root.path(), true)).unwrap_err().to_string();
+        assert!(error.contains("health"), "{error}");
+        let after = status(root.path()).unwrap();
+        assert_eq!(after.installs[0].version, "0.2.0");
+        assert_eq!(after.installs[0].current, second.generation);
+        assert_eq!(after.installs[0].previous.as_deref(), Some(first.generation.as_str()));
+        let link = fs::read_link(root.path().join("health")).unwrap();
+        assert!(link.ends_with(&second.generation));
+        assert_eq!(fs::read(&data).unwrap(), b"synthetic user data");
+
+        let rolled = rollback(root.path(), "test.health").unwrap();
+        assert_eq!(rolled.version, "0.1.0");
+        assert_eq!(rolled.generation, first.generation);
+        assert_eq!(fs::read(&data).unwrap(), b"synthetic user data");
+    }
+
+    #[test]
+    fn plan_is_typed_read_only_and_update_requires_existing_install() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let a = health_package(source.path(), "plan-a", "0.1.0", true);
+        let b = health_package(source.path(), "plan-b", "0.2.0", true);
+        let plan = plan(&options(&a, root.path(), true)).unwrap();
+        assert_eq!(plan.action, "install");
+        assert!(!root.path().join(LOAM_DIR).join(STATE_FILE).exists());
+        let error = update(options(&b, root.path(), true)).unwrap_err().to_string();
+        assert!(error.contains("not installed"), "{error}");
+        install(options(&a, root.path(), true)).unwrap();
+        let plan_b = plan(&options(&b, root.path(), true)).unwrap();
+        assert_eq!(plan_b.action, "update");
+        assert_eq!(plan_b.current_version.as_deref(), Some("0.1.0"));
+        assert_eq!(plan_b.health, "image-probe");
+        let updated = update(options(&b, root.path(), true)).unwrap();
+        assert_eq!(updated.version, "0.2.0");
+        assert_eq!(status(root.path()).unwrap().installs[0].version, "0.2.0");
+    }
+
+    #[test]
+    fn uninstall_preserves_user_data_and_refuses_unmanaged_real_directories() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        let report = install(options(&package, root.path(), true)).unwrap();
+        let data = root.path().join("user-data.txt");
+        fs::write(&data, b"keep me").unwrap();
+        let removed = uninstall(root.path(), &report.id).unwrap();
+        assert_eq!(removed.id, report.id);
+        assert!(removed.removed_link);
+        assert!(!root.path().join("hello").exists());
+        assert!(!root
+            .path()
+            .join(LOAM_DIR)
+            .join("generations")
+            .join("hello")
+            .exists());
+        assert_eq!(fs::read(&data).unwrap(), b"keep me");
+        assert!(status(root.path()).unwrap().installs.is_empty());
+
+        let unmanaged = root.path().join("real-package");
+        fs::create_dir_all(&unmanaged).unwrap();
+        fs::write(unmanaged.join("keep.txt"), b"do not delete").unwrap();
+        let error = uninstall(root.path(), "real-package").unwrap_err().to_string();
+        assert!(error.contains("unknown install"), "{error}");
+        assert_eq!(fs::read(unmanaged.join("keep.txt")).unwrap(), b"do not delete");
+
+        let report = install(options(&package, root.path(), true)).unwrap();
+        fs::remove_file(root.path().join("hello")).unwrap();
+        fs::create_dir_all(root.path().join("hello")).unwrap();
+        fs::write(root.path().join("hello/keep.txt"), b"real").unwrap();
+        let error = uninstall(root.path(), &report.id).unwrap_err().to_string();
+        assert!(
+            error.contains("real directory") || error.contains("unmanaged"),
+            "{error}"
+        );
+        assert_eq!(fs::read(root.path().join("hello/keep.txt")).unwrap(), b"real");
+    }
+
 }
