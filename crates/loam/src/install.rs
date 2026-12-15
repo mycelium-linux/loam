@@ -2223,4 +2223,159 @@ mod tests {
             b"real"
         );
     }
+    #[test]
+    fn doctor_and_repair_restore_previous_known_good_and_preserve_unmanaged_data() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("user-data.txt");
+        fs::write(&data, b"keep user data").unwrap();
+        let unmanaged = root.path().join("real-package");
+        fs::create_dir_all(&unmanaged).unwrap();
+        fs::write(unmanaged.join("keep.txt"), b"keep unmanaged").unwrap();
+
+        let a = health_package(source.path(), "health-a", "0.1.0", true);
+        let first = install(options(&a, root.path(), true)).unwrap();
+        let b = health_package(source.path(), "health-b", "0.2.0", true);
+        let second = install(options(&b, root.path(), true)).unwrap();
+        let corrupt = generation_dir(root.path(), "health", &second.generation);
+        fs::write(corrupt.join("module.wasm"), b"not wasm").unwrap();
+
+        let report = doctor(root.path(), None, None).unwrap();
+        assert!(!report.ok, "{report:?}");
+        assert!(
+            report.issues.iter().any(|issue| {
+                matches!(issue.kind.as_str(), "corrupt_payload" | "digest_mismatch")
+            }),
+            "{report:?}"
+        );
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|issue| issue.id.as_deref() == Some("real-package")),
+            "unmanaged directories must not be treated as corrupt installs: {report:?}"
+        );
+
+        let repaired = repair(root.path(), None, None).unwrap();
+        assert!(repaired.ok, "{repaired:?}");
+        assert!(
+            repaired.repaired.iter().any(|known| {
+                known.generation == first.generation
+                    && known.version == "0.1.0"
+                    && known.package_digest == first.package_digest
+            }),
+            "{repaired:?}"
+        );
+        let receipt = repaired.receipt.expect("repair writes a receipt");
+        assert!(receipt.is_file());
+        let receipt_text = fs::read_to_string(&receipt).unwrap();
+        assert!(receipt_text.contains(&first.generation));
+        assert!(receipt_text.contains("keep user data") == false);
+        let after = status(root.path()).unwrap();
+        assert_eq!(after.installs[0].current, first.generation);
+        assert_eq!(after.installs[0].version, "0.1.0");
+        assert_eq!(after.installs[0].package_digest, first.package_digest);
+        assert!(fs::read_link(root.path().join("health"))
+            .unwrap()
+            .ends_with(&first.generation));
+        assert_eq!(fs::read(&data).unwrap(), b"keep user data");
+        assert_eq!(fs::read(unmanaged.join("keep.txt")).unwrap(), b"keep unmanaged");
+        let clean = doctor(root.path(), None, None).unwrap();
+        assert!(clean.ok, "{clean:?}");
+    }
+
+    #[test]
+    fn doctor_and_repair_clean_owned_staging_and_remove_in_root_stale_socket() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        install(options(&package, root.path(), true)).unwrap();
+        let staging = root.path().join(LOAM_DIR).join("staging");
+        let owned = staging.join("owned-abandoned");
+        fs::create_dir_all(&owned).unwrap();
+        fs::write(
+            owned.join(TXN_MARKER),
+            format!(
+                "schema={TXN_SCHEMA}\nroot={}\npid=999999\nstarted_at_ms=1\n",
+                root.path().canonicalize().unwrap().display()
+            ),
+        )
+        .unwrap();
+        let foreign = staging.join("foreign");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(foreign.join("keep.txt"), b"keep").unwrap();
+        let socket = root.path().join("stale.sock");
+        {
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            drop(listener);
+        }
+        assert!(socket.exists());
+
+        let report = doctor(root.path(), None, Some(&socket)).unwrap();
+        assert!(report.stale_socket);
+        assert!(report.abandoned_staging.iter().any(|path| path.contains("owned-abandoned")));
+        let repaired = repair(root.path(), None, Some(&socket)).unwrap();
+        assert!(repaired.ok, "{repaired:?}");
+        assert!(!owned.exists());
+        assert_eq!(fs::read(foreign.join("keep.txt")).unwrap(), b"keep");
+        assert!(!socket.exists(), "in-root stale socket is removed by repair");
+        assert!(repaired.receipt.is_some());
+    }
+
+    #[test]
+    fn doctor_does_not_equate_unmanaged_or_remote_only_with_corrupt_install() {
+        let root = tempfile::tempdir().unwrap();
+        let unmanaged = root.path().join("store");
+        fs::create_dir_all(&unmanaged).unwrap();
+        fs::write(unmanaged.join("keep.txt"), b"remote-less local dir").unwrap();
+        let report = doctor(root.path(), None, None).unwrap();
+        assert!(report.ok, "{report:?}");
+        assert!(report.issues.is_empty(), "{report:?}");
+        let repaired = repair(root.path(), None, None).unwrap();
+        assert!(repaired.ok, "{repaired:?}");
+        assert_eq!(fs::read(unmanaged.join("keep.txt")).unwrap(), b"remote-less local dir");
+    }
+
+    #[test]
+    fn doctor_detects_failed_health_and_repair_restores_known_good() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("user-data.txt");
+        fs::write(&data, b"health repair data").unwrap();
+        let a = health_package(source.path(), "health-a", "0.1.0", true);
+        let first = install(options(&a, root.path(), true)).unwrap();
+
+        let bad = health_package(source.path(), "health-c", "0.2.0", false);
+        let manifest = crate::spore::Manifest::load(&bad).unwrap();
+        let (_, bad_version, bad_digest, package_dir) =
+            identity(&bad, Some(&manifest), &[]).unwrap();
+        let bad_generation = generation_key(&bad_digest, None);
+        let dest = generation_dir(root.path(), &package_dir, &bad_generation);
+        fs::create_dir_all(&dest).unwrap();
+        for name in ["module.wasm", "spore.toml", "spore.lock"] {
+            fs::copy(bad.join(name), dest.join(name)).unwrap();
+        }
+        let mut state = load_state(root.path()).unwrap();
+        let mut record = state.installs.get("test.health").unwrap().clone();
+        record.version = bad_version;
+        record.package_digest = bad_digest;
+        record.current = bad_generation.clone();
+        record.previous = Some(first.generation.clone());
+        state.installs.insert("test.health".into(), record);
+        save_state(root.path(), &state).unwrap();
+        activate(root.path(), &package_dir, &bad_generation).unwrap();
+
+        let report = doctor(root.path(), None, None).unwrap();
+        assert!(
+            report.issues.iter().any(|issue| issue.kind == "health_failed"),
+            "{report:?}"
+        );
+        let repaired = repair(root.path(), None, None).unwrap();
+        assert!(repaired.ok, "{repaired:?}");
+        let after = status(root.path()).unwrap();
+        assert_eq!(after.installs[0].version, "0.1.0");
+        assert_eq!(after.installs[0].current, first.generation);
+        assert_eq!(fs::read(&data).unwrap(), b"health repair data");
+    }
+
 }
