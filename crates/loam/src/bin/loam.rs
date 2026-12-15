@@ -484,47 +484,49 @@ fn uninstall_cli(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn parse_doctor_args(
-    args: &[String],
-) -> Result<(
-    Option<std::path::PathBuf>,
-    Option<String>,
-    Option<std::path::PathBuf>,
-    bool,
-)> {
-    let mut root = None;
-    let mut id = None;
-    let mut socket = None;
-    let mut json = false;
+struct DoctorArgs {
+    root: Option<std::path::PathBuf>,
+    id: Option<String>,
+    socket: Option<std::path::PathBuf>,
+    json: bool,
+}
+
+fn parse_doctor_args(args: &[String]) -> Result<DoctorArgs> {
+    let mut parsed = DoctorArgs {
+        root: None,
+        id: None,
+        socket: None,
+        json: false,
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--root" => {
-                root = Some(std::path::PathBuf::from(
+                parsed.root = Some(std::path::PathBuf::from(
                     args.get(i + 1).context("--root DIR")?,
                 ));
                 i += 2;
             }
             "--socket" => {
-                socket = Some(std::path::PathBuf::from(
+                parsed.socket = Some(std::path::PathBuf::from(
                     args.get(i + 1).context("--socket PATH")?,
                 ));
                 i += 2;
             }
             "--json" => {
-                json = true;
+                parsed.json = true;
                 i += 1;
             }
             other if other.starts_with('-') => bail!("unknown doctor option {other}"),
             other => {
-                if id.replace(other.to_string()).is_some() {
+                if parsed.id.replace(other.to_string()).is_some() {
                     bail!("doctor takes at most one install id");
                 }
                 i += 1;
             }
         }
     }
-    Ok((root, id, socket, json))
+    Ok(parsed)
 }
 
 fn doctor_cli(args: &[String]) -> Result<()> {
@@ -535,12 +537,14 @@ fn doctor_cli(args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
-    let (root, id, socket, json) = parse_doctor_args(args)?;
-    let root = root.context("doctor needs --root DIR (or no arguments for capability profile)")?;
+    let parsed = parse_doctor_args(args)?;
+    let root = parsed
+        .root
+        .context("doctor needs --root DIR (or no arguments for capability profile)")?;
     let default_socket = daemon_socket();
-    let socket = socket.as_deref().unwrap_or(&default_socket);
-    let report = soil::install::doctor(&root, id.as_deref(), Some(socket))?;
-    if json {
+    let socket = parsed.socket.as_deref().unwrap_or(&default_socket);
+    let report = soil::install::doctor(&root, parsed.id.as_deref(), Some(socket))?;
+    if parsed.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!(
@@ -566,12 +570,12 @@ fn doctor_cli(args: &[String]) -> Result<()> {
 }
 
 fn repair_cli(args: &[String]) -> Result<()> {
-    let (root, id, socket, json) = parse_doctor_args(args)?;
-    let root = root.context("repair needs --root DIR")?;
+    let parsed = parse_doctor_args(args)?;
+    let root = parsed.root.context("repair needs --root DIR")?;
     let default_socket = daemon_socket();
-    let socket = socket.as_deref().unwrap_or(&default_socket);
-    let report = soil::install::repair(&root, id.as_deref(), Some(socket))?;
-    if json {
+    let socket = parsed.socket.as_deref().unwrap_or(&default_socket);
+    let report = soil::install::repair(&root, parsed.id.as_deref(), Some(socket))?;
+    if parsed.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("ok={} actions={}", report.ok, report.actions.len());

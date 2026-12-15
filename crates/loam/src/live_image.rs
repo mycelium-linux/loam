@@ -265,12 +265,8 @@ impl LiveImage {
             .context("compile live image component")?;
 
         let providers = plan.provider_registry();
-        let sidecar = match multi_sidecar(&engine, &plan.providers)? {
-            Some(sidecar) => {
-                Some(Box::new(sidecar) as Box<dyn crate::command::plugin_ipc::Backend>)
-            }
-            None => None,
-        };
+        let sidecar = multi_sidecar(&engine, &plan.providers)?
+            .map(|sidecar| Box::new(sidecar) as Box<dyn crate::command::plugin_ipc::Backend>);
         let handler: ImageHandler = Arc::new(Mutex::new(ImageHandlerState::default()));
         let mut activation_store = vfs_root
             .map(|root| {
@@ -711,7 +707,6 @@ impl LiveImage {
 
     fn source_interface(&self) -> Result<wasmtime::component::ComponentExportIndex> {
         self.source
-            .clone()
             .context("live image does not export loam:image/source")
     }
 
@@ -1096,22 +1091,11 @@ fn parse_repl(source: &str) -> Result<Repl> {
             name: (*name).to_string(),
             value: value.parse().context("patch value must be a u32")?,
         }),
-        (head, _)
-            if matches!(
-                head,
-                "inspect"
-                    | "call"
-                    | "checkpoint"
-                    | "restore"
-                    | "attach"
-                    | "clear"
-                    | "activate"
-                    | "rollback"
-                    | "rollback-artifact"
-                    | "replace"
-                    | "patch"
-            ) =>
-        {
+        (
+            "inspect" | "call" | "checkpoint" | "restore" | "attach" | "clear" | "activate"
+            | "rollback" | "rollback-artifact" | "replace" | "patch",
+            _,
+        ) => {
             bail!(
                 "unsupported image admin command; use (inspect), (call), (checkpoint), (restore HEX), (attach), (clear), (activate), (rollback), (rollback-artifact), (replace PATH SHA256), or (patch NAME VALUE)"
             )

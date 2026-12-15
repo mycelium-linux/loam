@@ -247,6 +247,7 @@ pub(crate) fn acquire_root_lock(root: &Path) -> Result<RootLock> {
     let path = loam_dir.join(LOCK_FILE);
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&path)
@@ -443,7 +444,9 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
     fs::create_dir_all(&staging_pkg)
         .with_context(|| format!("create {}", staging_pkg.display()))?;
 
-    let result = (|| -> Result<(String, Option<String>, bool, Vec<DependencyPin>, bool)> {
+    type StagedInstall = (String, Option<String>, bool, Vec<DependencyPin>, bool);
+
+    let result = (|| -> Result<StagedInstall> {
         copy_package(&inspected.source, &staging_pkg, inspected.is_spore)?;
         copy_signatures(&inspected.source, &staging_pkg)?;
         let staged_entries = command::package_commands(&staging_pkg)?;
@@ -2737,7 +2740,7 @@ mod tests {
         assert!(receipt.is_file());
         let receipt_text = fs::read_to_string(&receipt).unwrap();
         assert!(receipt_text.contains(&first.generation));
-        assert!(receipt_text.contains("keep user data") == false);
+        assert!(!receipt_text.contains("keep user data"));
         let after = status(root.path()).unwrap();
         assert_eq!(after.installs[0].current, first.generation);
         assert_eq!(after.installs[0].version, "0.1.0");
