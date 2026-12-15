@@ -6,7 +6,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -28,6 +28,11 @@ use crate::{
 const LOAM_DIR: &str = ".loam";
 const STATE_FILE: &str = "state.json";
 const CACHE_DIR: &str = "compositions";
+const LOCK_FILE: &str = "install.lock";
+const TXN_MARKER: &str = ".loam-txn";
+const TXN_SCHEMA: &str = "loam-install-txn-v1";
+const PLAN_SCHEMA: &str = "loam.install.plan.v1";
+const UNINSTALL_SCHEMA: &str = "loam.install.uninstall.v1";
 
 /// Options for one local install.
 #[derive(Debug, Clone)]
@@ -37,6 +42,42 @@ pub struct InstallOptions {
     pub allow_unsigned_dev: bool,
     pub provider_roots: Vec<PathBuf>,
     pub composition_cache: Option<PathBuf>,
+}
+
+/// A read-only, typed package lifecycle plan.
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallPlan {
+    pub schema: String,
+    pub id: String,
+    pub package: String,
+    pub root: PathBuf,
+    pub version: String,
+    pub package_digest: String,
+    pub action: String,
+    pub current_version: Option<String>,
+    pub current_digest: Option<String>,
+    pub current_generation: Option<String>,
+    pub previous_generation: Option<String>,
+    pub health: String,
+    pub dependencies: Vec<DependencyPin>,
+}
+
+/// What an uninstall removed, without touching user data.
+#[derive(Debug, Clone, Serialize)]
+pub struct UninstallReport {
+    pub schema: String,
+    pub id: String,
+    pub root: PathBuf,
+    pub package: String,
+    pub removed_link: bool,
+    pub removed_generations: usize,
+    pub user_data_preserved: bool,
+}
+
+/// Held for the duration of one root-mutating transaction. The OS releases the
+/// lock on process exit, so a crash cannot leave a stale lock behind.
+pub(crate) struct RootLock {
+    _file: File,
 }
 
 /// One exact installed dependency pin read back from the provider registry.
@@ -106,8 +147,18 @@ struct State {
     installs: BTreeMap<String, InstallRecord>,
 }
 
-/// Install a package directory into `root`.
-pub fn install(options: InstallOptions) -> Result<InstallReport> {
+struct InspectedPackage {
+    source: PathBuf,
+    is_spore: bool,
+    manifest: Option<Manifest>,
+    id: String,
+    version: String,
+    package_digest: String,
+    package_dir: String,
+    dev: bool,
+}
+
+fn inspect_source(options: &InstallOptions) -> Result<InspectedPackage> {
     if !options.path.is_dir() {
         bail!("{} is not a package directory", options.path.display());
     }
@@ -115,9 +166,6 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
         .path
         .canonicalize()
         .with_context(|| format!("resolve {}", options.path.display()))?;
-    fs::create_dir_all(&options.root)
-        .with_context(|| format!("create install root {}", options.root.display()))?;
-
     let is_spore = source.join("spore.toml").is_file() || source.join("spore.soil").is_file();
     let is_command = source.join("command.toml").is_file();
     if !is_spore && !is_command {
@@ -139,16 +187,223 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
     let (id, version, package_digest, package_dir) =
         identity(&source, manifest.as_ref(), &entries)?;
     let dev = verify_source(&source, is_spore, options.allow_unsigned_dev)?;
+    Ok(InspectedPackage {
+        source,
+        is_spore,
+        manifest,
+        id,
+        version,
+        package_digest,
+        package_dir,
+        dev,
+    })
+}
+
+pub(crate) fn acquire_root_lock(root: &Path) -> Result<RootLock> {
+    let loam_dir = root.join(LOAM_DIR);
+    fs::create_dir_all(&loam_dir).with_context(|| format!("create {}", loam_dir.display()))?;
+    let path = loam_dir.join(LOCK_FILE);
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("open transaction lock {}", path.display()))?;
+    file.try_lock().map_err(|_| {
+        anyhow::anyhow!(
+            "another loam transaction is already running for {}",
+            root.display()
+        )
+    })?;
+    Ok(RootLock { _file: file })
+}
+
+fn write_txn_marker(staging_root: &Path, root: &Path) -> Result<()> {
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let marker = format!(
+        "schema={TXN_SCHEMA}\nroot={}\npid={}\nstarted_at_ms={}\n",
+        canonical_root.display(),
+        std::process::id(),
+        now()
+    );
+    fs::write(staging_root.join(TXN_MARKER), marker)
+        .with_context(|| format!("write transaction marker in {}", staging_root.display()))
+}
+
+fn read_txn_marker(dir: &Path) -> Option<(String, String)> {
+    let metadata = fs::symlink_metadata(dir.join(TXN_MARKER)).ok()?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(dir.join(TXN_MARKER)).ok()?;
+    let mut schema = None;
+    let mut root = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("schema=") {
+            schema = Some(value.to_string());
+        } else if let Some(value) = line.strip_prefix("root=") {
+            root = Some(value.to_string());
+        }
+    }
+    Some((schema?, root?))
+}
+
+/// Remove only staging directories that carry a valid transaction marker for
+/// this exact root. Foreign directories and other roots' staging are left
+/// untouched. Caller holds the root transaction lock, so a marked directory
+/// cannot belong to a live transaction in this root.
+fn cleanup_abandoned_staging(root: &Path) -> Result<()> {
+    let staging = root.join(LOAM_DIR).join("staging");
+    if !staging.is_dir() {
+        return Ok(());
+    }
+    let canonical_root = root
+        .canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())
+        .display()
+        .to_string();
+    for entry in fs::read_dir(&staging).with_context(|| format!("read {}", staging.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        let Some((schema, marker_root)) = read_txn_marker(&path) else {
+            continue;
+        };
+        if schema == TXN_SCHEMA && marker_root == canonical_root {
+            fs::remove_dir_all(&path)
+                .with_context(|| format!("clean abandoned staging {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_managed_link(root: &Path, package: &str) -> Result<()> {
+    let link = root.join(package);
+    let Ok(metadata) = fs::symlink_metadata(&link) else {
+        return Ok(());
+    };
+    if metadata.file_type().is_symlink() {
+        let target = fs::read_link(&link)?;
+        let expected = Path::new(LOAM_DIR).join("generations").join(package);
+        if target.starts_with(&expected) {
+            fs::remove_file(&link)
+                .with_context(|| format!("remove managed link {}", link.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "wasi")]
+fn qualify_health(
+    package: &Path,
+    manifest: Option<&Manifest>,
+    allow_unsigned_dev: bool,
+    provider_roots: &[PathBuf],
+) -> Result<()> {
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
+    if !manifest.grants.contains_key("loam:image") {
+        return Ok(());
+    }
+    let providers = if provider_roots.is_empty() {
+        PluginRegistry::scan_roots_dev(&default_provider_roots(), allow_unsigned_dev)?
+    } else {
+        PluginRegistry::scan_roots_dev(provider_roots, allow_unsigned_dev)?
+    };
+    let plan = crate::image::ImageHostPlan::build(package, &providers)
+        .context("build health image plan")?;
+    if !plan.refused.is_empty() {
+        let refused = plan
+            .refused
+            .iter()
+            .map(|item| format!("{} ({})", item.interface, item.reason))
+            .collect::<Vec<_>>()
+            .join(", ");
+        bail!("health qualification refused imports: {refused}");
+    }
+    // Packages that need host state the installer does not own are qualified
+    // structurally/compositionally instead of starting a fabricated binding.
+    let host = plan.host_interfaces();
+    if host.iter().any(|interface| {
+        interface.starts_with("soil:records") || interface.starts_with("soil:unibus")
+    }) {
+        return Ok(());
+    }
+    let actor = "loam-install-health@localhost";
+    let mut image = crate::live_image::LiveImage::start(
+        &plan,
+        None,
+        None,
+        Some(actor),
+        None,
+        &crate::live_image::LivePolicy::read_only(),
+    )
+    .context("health qualification: start native image")?;
+    let result = image
+        .repl("(call)", Some(actor), None)
+        .context("health qualification: probe call failed")?;
+    if result
+        .get("probe")
+        .and_then(serde_json::Value::as_u64)
+        .is_none()
+    {
+        bail!("health qualification: probe returned no value");
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "wasi"))]
+fn qualify_health(
+    _package: &Path,
+    _manifest: Option<&Manifest>,
+    _allow_unsigned_dev: bool,
+    _provider_roots: &[PathBuf],
+) -> Result<()> {
+    Ok(())
+}
+
+/// Install a package directory into `root`.
+pub fn install(options: InstallOptions) -> Result<InstallReport> {
+    install_with_mode(options, false)
+}
+
+/// Update an already-installed package from an explicit package path.
+pub fn update(options: InstallOptions) -> Result<InstallReport> {
+    install_with_mode(options, true)
+}
+
+fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<InstallReport> {
+    let inspected = inspect_source(&options)?;
+    let _lock = acquire_root_lock(&options.root)?;
+    cleanup_abandoned_staging(&options.root)?;
+    let state_before = load_state(&options.root)?;
+    if require_existing && !state_before.installs.contains_key(&inspected.id) {
+        bail!(
+            "{} {} is not installed in {}; use apply/install for a new package",
+            inspected.id,
+            inspected.version,
+            options.root.display()
+        );
+    }
 
     let txn = fresh_txn(&options.root);
     let staging_root = options.root.join(LOAM_DIR).join("staging").join(&txn);
+    fs::create_dir_all(&staging_root)
+        .with_context(|| format!("create {}", staging_root.display()))?;
+    write_txn_marker(&staging_root, &options.root)?;
     let staging_pkg = staging_root.join("pkg");
     fs::create_dir_all(&staging_pkg)
         .with_context(|| format!("create {}", staging_pkg.display()))?;
 
-    let result = (|| -> Result<(String, Option<String>, bool, Vec<DependencyPin>)> {
-        copy_package(&source, &staging_pkg, is_spore)?;
-        copy_signatures(&source, &staging_pkg)?;
+    let result = (|| -> Result<(String, Option<String>, bool, Vec<DependencyPin>, bool)> {
+        copy_package(&inspected.source, &staging_pkg, inspected.is_spore)?;
+        copy_signatures(&inspected.source, &staging_pkg)?;
         let staged_entries = command::package_commands(&staging_pkg)?;
         let providers = if options.provider_roots.is_empty() {
             PluginRegistry::scan_roots_dev(&default_provider_roots(), options.allow_unsigned_dev)?
@@ -159,7 +414,7 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
             .composition_cache
             .clone()
             .unwrap_or_else(|| options.root.join(LOAM_DIR).join(CACHE_DIR));
-        let dependencies = match &manifest {
+        let dependencies = match &inspected.manifest {
             Some(manifest) => resolve_dependencies(manifest, &providers)?,
             None => Vec::new(),
         };
@@ -168,39 +423,41 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
             &staged_entries,
             &providers,
             &cache,
-            manifest.as_ref().map(|manifest| &manifest.deps),
+            inspected.manifest.as_ref().map(|manifest| &manifest.deps),
         )?;
 
-        let final_package = options.root.join(&package_dir);
+        let final_package = options.root.join(&inspected.package_dir);
         for entry in &staged_entries {
             command::warm_entry(entry, &final_package)
                 .with_context(|| format!("warm command {}", entry.name))?;
         }
-        let generation = generation_key(&package_digest, composition_key.as_deref());
+        let generation = generation_key(&inspected.package_digest, composition_key.as_deref());
         let destination = options
             .root
             .join(LOAM_DIR)
             .join("generations")
-            .join(&package_dir)
+            .join(&inspected.package_dir)
             .join(&generation);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
-        if destination.exists() {
-            fs::remove_dir_all(&staging_pkg)?;
-        } else {
+        let created = !destination.exists();
+        if created {
             fs::rename(&staging_pkg, &destination)
                 .with_context(|| format!("move staged package to {}", destination.display()))?;
+        } else {
+            fs::remove_dir_all(&staging_pkg)?;
         }
         Ok((
             generation,
             composition_key,
             !staged_entries.is_empty(),
             dependencies,
+            created,
         ))
     })();
 
-    let (generation, composition_key, warm, dependencies) = match result {
+    let (generation, composition_key, warm, dependencies, created_generation) = match result {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_dir_all(&staging_root);
@@ -209,41 +466,233 @@ pub fn install(options: InstallOptions) -> Result<InstallReport> {
     };
     let _ = fs::remove_dir_all(&staging_root);
 
-    let mut state = load_state(&options.root)?;
-    let previous = state.installs.get(&id).map(|record| record.current.clone());
+    let existing = state_before.installs.get(&inspected.id).cloned();
+    let previous = match &existing {
+        Some(record) if record.current == generation => record.previous.clone(),
+        Some(record) => Some(record.current.clone()),
+        None => None,
+    };
     let record = InstallRecord {
-        id: id.clone(),
+        id: inspected.id.clone(),
         root: options.root.clone(),
-        version,
-        package: package_dir.clone(),
-        package_digest,
+        version: inspected.version.clone(),
+        package: inspected.package_dir.clone(),
+        package_digest: inspected.package_digest.clone(),
         current: generation.clone(),
         previous,
         composition_key: composition_key.clone(),
         warm,
-        dev,
+        dev: inspected.dev,
         dependencies: dependencies.clone(),
         installed_at: now(),
         drift: None,
     };
-    activate(&options.root, &package_dir, &generation)?;
-    state.installs.insert(id.clone(), record.clone());
+    if let Err(error) = activate(&options.root, &inspected.package_dir, &generation) {
+        if created_generation {
+            let _ = fs::remove_dir_all(generation_dir(
+                &options.root,
+                &inspected.package_dir,
+                &generation,
+            ));
+        }
+        return Err(error);
+    }
+    let health = qualify_health(
+        &options.root.join(&inspected.package_dir),
+        inspected.manifest.as_ref(),
+        options.allow_unsigned_dev,
+        &options.provider_roots,
+    );
+    if let Err(error) = health {
+        let restore = match &existing {
+            Some(old) => activate(&options.root, &inspected.package_dir, &old.current),
+            None => remove_managed_link(&options.root, &inspected.package_dir),
+        };
+        if created_generation {
+            let _ = fs::remove_dir_all(generation_dir(
+                &options.root,
+                &inspected.package_dir,
+                &generation,
+            ));
+        }
+        return match restore {
+            Ok(()) => Err(error).with_context(|| {
+                format!(
+                    "health qualification failed for {} {}; restored prior generation",
+                    inspected.id, inspected.version
+                )
+            }),
+            Err(restore_error) => Err(error).context(format!(
+                "health qualification failed for {} {} and prior-generation restore failed: {restore_error:#}",
+                inspected.id, inspected.version
+            )),
+        };
+    }
+    let mut state = state_before;
+    state.installs.insert(inspected.id.clone(), record.clone());
     if let Err(error) = save_state(&options.root, &state) {
+        let restore = match &existing {
+            Some(old) => activate(&options.root, &inspected.package_dir, &old.current),
+            None => remove_managed_link(&options.root, &inspected.package_dir),
+        };
+        if created_generation {
+            let _ = fs::remove_dir_all(generation_dir(
+                &options.root,
+                &inspected.package_dir,
+                &generation,
+            ));
+        }
+        let _ = restore;
         return Err(error).with_context(|| "state write failed after activating generation");
     }
 
     Ok(InstallReport {
-        id,
+        id: inspected.id,
         root: record.root,
         version: record.version,
-        package: package_dir,
+        package: inspected.package_dir,
         package_digest: record.package_digest,
         generation,
         previous: record.previous,
         composition_key,
         warm,
-        dev,
+        dev: record.dev,
         dependencies,
+    })
+}
+
+fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    let parse = |value: &str| -> Option<Vec<u64>> {
+        value
+            .split('.')
+            .map(|part| part.parse::<u64>().ok())
+            .collect()
+    };
+    let mut left = parse(left)?;
+    let mut right = parse(right)?;
+    let length = left.len().max(right.len());
+    left.resize(length, 0);
+    right.resize(length, 0);
+    Some(left.cmp(&right))
+}
+
+/// Build a typed, read-only lifecycle plan from the source and current state.
+pub fn plan(options: &InstallOptions) -> Result<InstallPlan> {
+    let inspected = inspect_source(options)?;
+    let providers = if options.provider_roots.is_empty() {
+        PluginRegistry::scan_roots_dev(&default_provider_roots(), options.allow_unsigned_dev)?
+    } else {
+        PluginRegistry::scan_roots_dev(&options.provider_roots, options.allow_unsigned_dev)?
+    };
+    let dependencies = match &inspected.manifest {
+        Some(manifest) => resolve_dependencies(manifest, &providers)?,
+        None => Vec::new(),
+    };
+    let state = load_state(&options.root)?;
+    let existing = state.installs.get(&inspected.id);
+    let action = match existing {
+        None => "install",
+        Some(record) if record.package_digest == inspected.package_digest => "reinstall",
+        Some(record) => match compare_versions(&inspected.version, &record.version) {
+            Some(std::cmp::Ordering::Less) => "downgrade",
+            _ => "update",
+        },
+    };
+    let health = if inspected
+        .manifest
+        .as_ref()
+        .is_some_and(|manifest| manifest.grants.contains_key("loam:image"))
+    {
+        "image-probe"
+    } else {
+        "stage-validation"
+    };
+    Ok(InstallPlan {
+        schema: PLAN_SCHEMA.to_string(),
+        id: inspected.id,
+        package: inspected.package_dir,
+        root: options.root.clone(),
+        version: inspected.version,
+        package_digest: inspected.package_digest,
+        action: action.to_string(),
+        current_version: existing.map(|record| record.version.clone()),
+        current_digest: existing.map(|record| record.package_digest.clone()),
+        current_generation: existing.map(|record| record.current.clone()),
+        previous_generation: existing.and_then(|record| record.previous.clone()),
+        health: health.to_string(),
+        dependencies,
+    })
+}
+
+/// Remove a managed install and its managed generations while preserving all
+/// other root data. Unmanaged real directories are never deleted.
+pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
+    let _lock = acquire_root_lock(root)?;
+    let mut state = load_state(root)?;
+    let record = state
+        .installs
+        .get(id)
+        .cloned()
+        .with_context(|| format!("unknown install {id:?}"))?;
+    let link = root.join(&record.package);
+    let mut removed_link = false;
+    if let Ok(metadata) = fs::symlink_metadata(&link) {
+        if metadata.file_type().is_symlink() {
+            let target = fs::read_link(&link)?;
+            let expected = Path::new(LOAM_DIR)
+                .join("generations")
+                .join(&record.package);
+            if !target.starts_with(&expected) {
+                bail!(
+                    "refusing to uninstall {}: managed link {} points to unmanaged target {}",
+                    record.id,
+                    link.display(),
+                    target.display()
+                );
+            }
+            fs::remove_file(&link)
+                .with_context(|| format!("remove managed link {}", link.display()))?;
+            removed_link = true;
+        } else if metadata.is_dir() {
+            bail!(
+                "{} is a real directory; refusing to uninstall unmanaged package",
+                link.display()
+            );
+        } else {
+            bail!(
+                "{} is not a managed package link; refusing to remove it",
+                link.display()
+            );
+        }
+    }
+    let generations = root
+        .join(LOAM_DIR)
+        .join("generations")
+        .join(&record.package);
+    let mut removed_generations = 0;
+    if let Ok(metadata) = fs::symlink_metadata(&generations) {
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            bail!(
+                "refusing to remove unmanaged generation path {}",
+                generations.display()
+            );
+        }
+        removed_generations = fs::read_dir(&generations)
+            .map(|entries| entries.flatten().count())
+            .unwrap_or(0);
+        fs::remove_dir_all(&generations)
+            .with_context(|| format!("remove generations {}", generations.display()))?;
+    }
+    state.installs.remove(id);
+    save_state(root, &state)?;
+    Ok(UninstallReport {
+        schema: UNINSTALL_SCHEMA.to_string(),
+        id: record.id,
+        root: root.to_path_buf(),
+        package: record.package,
+        removed_link,
+        removed_generations,
+        user_data_preserved: true,
     })
 }
 
@@ -285,6 +734,7 @@ pub fn status_roots(roots: &[PathBuf]) -> Result<StatusReport> {
 
 /// Switch an install back to its previous generation.
 pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
+    let _lock = acquire_root_lock(root)?;
     let mut state = load_state(root)?;
     let record = state
         .installs
@@ -931,6 +1381,11 @@ mod tests {
         let status = status(root.path()).unwrap();
         assert_eq!(status.installs[0].current, first.generation);
 
+        fs::write(
+            package.join("command.toml"),
+            "schema = 1\n[command]\nname = \"hello\"\nversion = \"0.2.0\"\nsummary = \"upgrade canary\"\nmodule = \"module.wasm\"\n",
+        )
+        .unwrap();
         let second = install(options(&package, root.path(), true)).unwrap();
         assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
         let rolled = rollback(root.path(), &first.id).unwrap();
@@ -1595,7 +2050,10 @@ mod tests {
         assert_eq!(again.generation, second.generation);
         assert_eq!(again.previous.as_deref(), Some(first.generation.as_str()));
         let current = status(root.path()).unwrap();
-        assert_eq!(current.installs[0].previous.as_deref(), Some(first.generation.as_str()));
+        assert_eq!(
+            current.installs[0].previous.as_deref(),
+            Some(first.generation.as_str())
+        );
 
         let rolled = rollback(root.path(), &first.id).unwrap();
         assert_eq!(rolled.version, "0.1.0");
@@ -1627,16 +2085,17 @@ mod tests {
         fs::create_dir_all(&other_root).unwrap();
         fs::write(
             other_root.join(TXN_MARKER),
-            format!(
-                "schema={TXN_SCHEMA}\nroot=/some/other/root\npid=999999\nstarted_at_ms=1\n"
-            ),
+            format!("schema={TXN_SCHEMA}\nroot=/some/other/root\npid=999999\nstarted_at_ms=1\n"),
         )
         .unwrap();
 
         install(options(&package, root.path(), true)).unwrap();
         assert!(!owned.exists(), "owned abandoned staging should be cleaned");
         assert_eq!(fs::read(foreign.join("keep.txt")).unwrap(), b"keep");
-        assert!(other_root.exists(), "staging for a different root must be preserved");
+        assert!(
+            other_root.exists(),
+            "staging for a different root must be preserved"
+        );
     }
 
     #[test]
@@ -1671,12 +2130,17 @@ mod tests {
         assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
 
         let c = health_package(source.path(), "health-c", "0.3.0", false);
-        let error = install(options(&c, root.path(), true)).unwrap_err().to_string();
+        let error = install(options(&c, root.path(), true))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("health"), "{error}");
         let after = status(root.path()).unwrap();
         assert_eq!(after.installs[0].version, "0.2.0");
         assert_eq!(after.installs[0].current, second.generation);
-        assert_eq!(after.installs[0].previous.as_deref(), Some(first.generation.as_str()));
+        assert_eq!(
+            after.installs[0].previous.as_deref(),
+            Some(first.generation.as_str())
+        );
         let link = fs::read_link(root.path().join("health")).unwrap();
         assert!(link.ends_with(&second.generation));
         assert_eq!(fs::read(&data).unwrap(), b"synthetic user data");
@@ -1693,10 +2157,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let a = health_package(source.path(), "plan-a", "0.1.0", true);
         let b = health_package(source.path(), "plan-b", "0.2.0", true);
-        let plan = plan(&options(&a, root.path(), true)).unwrap();
-        assert_eq!(plan.action, "install");
+        let plan_a = plan(&options(&a, root.path(), true)).unwrap();
+        assert_eq!(plan_a.action, "install");
         assert!(!root.path().join(LOAM_DIR).join(STATE_FILE).exists());
-        let error = update(options(&b, root.path(), true)).unwrap_err().to_string();
+        let error = update(options(&b, root.path(), true))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("not installed"), "{error}");
         install(options(&a, root.path(), true)).unwrap();
         let plan_b = plan(&options(&b, root.path(), true)).unwrap();
@@ -1720,21 +2186,28 @@ mod tests {
         assert_eq!(removed.id, report.id);
         assert!(removed.removed_link);
         assert!(!root.path().join("hello").exists());
-        assert!(!root
-            .path()
-            .join(LOAM_DIR)
-            .join("generations")
-            .join("hello")
-            .exists());
+        assert!(
+            !root
+                .path()
+                .join(LOAM_DIR)
+                .join("generations")
+                .join("hello")
+                .exists()
+        );
         assert_eq!(fs::read(&data).unwrap(), b"keep me");
         assert!(status(root.path()).unwrap().installs.is_empty());
 
         let unmanaged = root.path().join("real-package");
         fs::create_dir_all(&unmanaged).unwrap();
         fs::write(unmanaged.join("keep.txt"), b"do not delete").unwrap();
-        let error = uninstall(root.path(), "real-package").unwrap_err().to_string();
+        let error = uninstall(root.path(), "real-package")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("unknown install"), "{error}");
-        assert_eq!(fs::read(unmanaged.join("keep.txt")).unwrap(), b"do not delete");
+        assert_eq!(
+            fs::read(unmanaged.join("keep.txt")).unwrap(),
+            b"do not delete"
+        );
 
         let report = install(options(&package, root.path(), true)).unwrap();
         fs::remove_file(root.path().join("hello")).unwrap();
@@ -1745,7 +2218,9 @@ mod tests {
             error.contains("real directory") || error.contains("unmanaged"),
             "{error}"
         );
-        assert_eq!(fs::read(root.path().join("hello/keep.txt")).unwrap(), b"real");
+        assert_eq!(
+            fs::read(root.path().join("hello/keep.txt")).unwrap(),
+            b"real"
+        );
     }
-
 }
