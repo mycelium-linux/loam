@@ -121,7 +121,7 @@ fn a_refused_daemon_reload_is_a_nonzero_activation_failure() {
         BufReader::new(stream.try_clone().unwrap())
             .read_line(&mut line)
             .unwrap();
-        assert!(line.contains("Reload"), "unexpected request: {line}");
+        assert!(line.contains("reload"), "unexpected request: {line}");
         stream
             .write_all(b"{\"ok\":false,\"error\":\"reload refused: fixture\"}\n")
             .unwrap();
@@ -162,9 +162,7 @@ fn a_custom_root_not_managed_by_the_daemon_does_not_fail_install() {
                 contacted_by_server.store(true, std::sync::atomic::Ordering::SeqCst);
                 let mut line = String::new();
                 let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
-                let _ = stream.write_all(
-                    b"{\"ok\":false,\"error\":\"reload refused: fixture\"}\n",
-                );
+                let _ = stream.write_all(b"{\"ok\":false,\"error\":\"reload refused: fixture\"}\n");
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));

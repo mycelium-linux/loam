@@ -340,27 +340,78 @@ fn install_cli(args: &[String]) -> Result<()> {
     let root = root.unwrap_or_else(|| default_install_root(&path));
     let report = soil::install::install(soil::install::InstallOptions {
         path,
-        root,
+        root: root.clone(),
         allow_unsigned_dev,
         provider_roots,
         composition_cache,
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    if let Err(error) = reload_daemon() {
-        eprintln!("loam: installed, but loamd reload failed: {error:#}");
-    }
+    reload_daemon(&root).context("installed package, but loamd did not reload")?;
     Ok(())
 }
 
-fn reload_daemon() -> Result<()> {
-    let socket = soil::config::Config::default_path()
+fn daemon_roots() -> Vec<std::path::PathBuf> {
+    let config = soil::config::Config::default_path()
+        .and_then(|path| soil::config::Config::load(&path).ok());
+    if let Some(config) = config
+        && !config.roots.is_empty()
+    {
+        return config.roots;
+    }
+    default_roots()
+}
+
+fn daemon_socket() -> std::path::PathBuf {
+    soil::config::Config::default_path()
         .and_then(|path| soil::config::Config::load(&path).ok())
         .and_then(|config| config.socket)
-        .unwrap_or_else(soil::daemon::default_socket);
-    if !socket.exists() {
+        .unwrap_or_else(soil::daemon::default_socket)
+}
+
+fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn daemon_manages(root: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    roots.iter().any(|managed| same_path(root, managed))
+}
+
+fn daemon_not_running(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
+}
+
+/// Tell a running daemon to rescan its managed roots after an install.
+///
+/// The package bytes are already durable, but a refused or failed reload means
+/// the running host did not activate them: that is an error, not a warning.
+/// An explicit `--root` outside the daemon's roots is never its concern, and a
+/// stale socket with no listener is not a running daemon.
+fn reload_daemon_at(
+    socket: &std::path::Path,
+    root: &std::path::Path,
+    roots: &[std::path::PathBuf],
+) -> Result<()> {
+    if !daemon_manages(root, roots) || !socket.exists() {
         return Ok(());
     }
-    let response = soil::daemon::request(&socket, &soil::daemon::Request::Reload)?;
+    let response = match soil::daemon::request(socket, &soil::daemon::Request::Reload) {
+        Ok(response) => response,
+        Err(error) if daemon_not_running(&error) => return Ok(()),
+        Err(error) => return Err(error).context("request reload from running loamd"),
+    };
     if response["ok"] == false {
         bail!(
             "{}",
@@ -368,6 +419,10 @@ fn reload_daemon() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn reload_daemon(root: &std::path::Path) -> Result<()> {
+    reload_daemon_at(&daemon_socket(), root, &daemon_roots())
 }
 
 fn image_cli(args: &[String]) -> Result<()> {
