@@ -108,6 +108,9 @@ pub enum Request {
         /// Optimistic concurrency check for a patch or clear.
         #[serde(default)]
         expected_generation: Option<u64>,
+        /// Optional client-supplied frame id, echoed by the response.
+        #[serde(default)]
+        request_id: Option<String>,
     },
     ImageStatus {
         id: String,
@@ -990,6 +993,8 @@ struct ExecutionContextConfig {
     #[serde(default)]
     image_scopes: Option<Vec<String>>,
     #[serde(default)]
+    image_imports: Option<Vec<String>>,
+    #[serde(default)]
     image_signing_key: Option<String>,
     #[serde(default)]
     image_patch_keys: Vec<String>,
@@ -1005,6 +1010,7 @@ struct ExecutionContext {
     principal_actor: Option<String>,
     principal_kind: Option<String>,
     image_scopes: Option<Vec<String>>,
+    image_imports: Option<Vec<String>>,
     image_signing_key: Option<String>,
     image_patch_keys: Vec<String>,
 }
@@ -1087,6 +1093,7 @@ fn read_execution_context_from(dir: &Path, id: &str) -> Result<ExecutionContext>
             .principal_kind
             .filter(|value| !value.trim().is_empty()),
         image_scopes: config.image_scopes,
+        image_imports: config.image_imports,
         image_signing_key: config
             .image_signing_key
             .filter(|value| !value.trim().is_empty()),
@@ -1455,7 +1462,14 @@ impl Daemon {
                 source,
                 actor,
                 expected_generation,
-            } => self.image_eval(&id, &source, actor.as_deref(), expected_generation),
+                request_id,
+            } => self.image_eval(
+                &id,
+                &source,
+                actor.as_deref(),
+                expected_generation,
+                request_id,
+            ),
             Request::ImageStatus { id } => self.image_status(&id),
             Request::ImageStop { id } => self.image_stop(&id),
             Request::WindowList => self.window_list(),
@@ -1631,13 +1645,28 @@ impl Daemon {
         }))
     }
 
-    fn plan_for(&self, spore: &str) -> Result<crate::image::ImageHostPlan> {
+    fn plan_for(
+        &self,
+        spore: &str,
+        principal_imports: Option<&[String]>,
+    ) -> Result<crate::image::ImageHostPlan> {
+        let manifest = crate::spore::load_source(Path::new(spore))?;
+        let tend_lock = manifest
+            .image
+            .as_ref()
+            .and_then(|image| image.tend_lock.as_deref())
+            .map(Path::new);
         let plugins = self.plugins.read().expect("plugin lock poisoned");
-        crate::image::ImageHostPlan::build(Path::new(spore), &plugins)
+        crate::image::ImageHostPlan::build_with(
+            Path::new(spore),
+            &plugins,
+            principal_imports,
+            tend_lock,
+        )
     }
 
     fn image_plan(&self, spore: &str) -> Value {
-        match self.plan_for(spore) {
+        match self.plan_for(spore, None) {
             Ok(plan) => match serde_json::to_value(plan) {
                 Ok(plan) => ok(plan),
                 Err(failure) => error(format!("serialize image plan: {failure}")),
@@ -1666,7 +1695,10 @@ impl Daemon {
             .as_ref()
             .and_then(|execution| execution.records_book.clone())
             .or_else(|| std::env::var("LOAM_IMAGE_BOOK").ok());
-        let typed_plan = match self.plan_for(&spore) {
+        let principal_imports = execution
+            .as_ref()
+            .and_then(|execution| execution.image_imports.as_deref());
+        let typed_plan = match self.plan_for(&spore, principal_imports) {
             Ok(plan) => plan,
             Err(failure) => return error(format!("{failure:#}")),
         };
@@ -1681,7 +1713,12 @@ impl Daemon {
                     .as_array()
                     .map(|refused| refused
                         .iter()
-                        .filter_map(|item| item["interface"].as_str())
+                        .map(|item| {
+                            let interface = item["interface"].as_str().unwrap_or("?");
+                            let kind = item["kind"].as_str().unwrap_or("refused");
+                            let reason = item["reason"].as_str().unwrap_or("");
+                            format!("{interface} ({kind}: {reason})")
+                        })
                         .collect::<Vec<_>>()
                         .join(", "))
                     .unwrap_or_default()
@@ -1860,19 +1897,26 @@ impl Daemon {
         source: &str,
         actor: Option<&str>,
         expected_generation: Option<u64>,
+        request_id: Option<String>,
     ) -> Value {
         let mut images = self.images.lock().expect("image lock poisoned");
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
-        if let Some(native) = image.native.as_mut() {
-            return match native.repl(source, actor, expected_generation) {
-                Ok(response) => ok(response),
-                Err(failure) => error(format!("{failure:#}")),
-            };
-        }
-        match image.request(json!({"op": "eval", "source": source})) {
-            Ok(response) => ok(response),
+        let response = if let Some(native) = image.native.as_mut() {
+            native.repl(source, actor, expected_generation)
+        } else {
+            image.request(json!({"op": "eval", "source": source}))
+        };
+        match response {
+            Ok(mut response) => {
+                if let Some(request_id) = request_id
+                    && let Some(object) = response.as_object_mut()
+                {
+                    object.insert("request_id".into(), json!(request_id));
+                }
+                ok(response)
+            }
             Err(failure) => error(format!("{failure:#}")),
         }
     }

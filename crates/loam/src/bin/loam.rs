@@ -18,6 +18,7 @@ commands:
   status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
   image plan PATH [--root DIR]... [--json]
                                   build the granted WIT/provider host plan for an image Spore
+  package detect|plan|install ... platform package-provider detection/plan (typed argv)
   rollback ID [--root DIR]        switch an install back one generation
   surface FILE [--size WxH] [--capture FILE.rgba]
                                   open a native surface or capture one frame
@@ -102,6 +103,7 @@ fn run() -> Result<()> {
         }
         "install" => install_cli(&args[1..]),
         "image" => image_cli(&args[1..]),
+        "package" => soil::packages::cli(&args[1..]),
         "status" => status_cli(&args[1..]),
         "rollback" => rollback_cli(&args[1..]),
         "plugin" => soil::command::plugin::cli(&args[1..]),

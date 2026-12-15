@@ -19,7 +19,7 @@ fn usage() -> &'static str {
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
        loamd image plan SPORE [--socket PATH]
        loamd image start SPORE [--id ID] [--context ID] [--socket PATH]
-       loamd image eval ID SOURCE [--actor NAME] [--expect GENERATION] [--socket PATH]
+       loamd image eval ID SOURCE [--actor NAME] [--expect GENERATION] [--request-id ID] [--socket PATH]
        loamd image status ID [--socket PATH]
        loamd image stop ID [--socket PATH]
        loamd image list [--socket PATH]
@@ -287,6 +287,7 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut context = None;
     let mut actor = None;
     let mut expected_generation = None;
+    let mut request_id = None;
     let mut positional = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -314,6 +315,10 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
                         .parse()
                         .context("--expect GENERATION")?,
                 );
+                i += 2;
+            }
+            "--request-id" => {
+                request_id = Some(args.get(i + 1).context("--request-id ID")?.clone());
                 i += 2;
             }
             other if other.starts_with('-') => bail!("unknown image option {other}"),
@@ -353,6 +358,7 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
                 source,
                 actor,
                 expected_generation,
+                request_id,
             }
         }
         "status" => Request::ImageStatus {

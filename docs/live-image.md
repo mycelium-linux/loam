@@ -111,6 +111,59 @@ surface plus the existing host handler; no new WIT or grant is added. The
 `replace` scope is explicit in the execution context alongside `patch`,
 `activate` and `rollback`.
 
+## Source images
+
+A native image module may export `loam:image/source@0.1.0` instead of the
+bounded `probe` surface. The module owns the evaluator; Loam owns the Store,
+the principal check, the deadline and the admin scopes. Loam does not parse or
+evaluate Soil source and does not add a second evaluator.
+
+```wit
+interface source {
+  record limits { max-source-bytes: u32, timeout-ms: u32 }
+  eval: func(session: string, source: string, limits: limits) -> result<string, string>;
+  checkpoint: func(session: string) -> result<string, string>;
+  restore: func(session: string, checkpoint: string) -> result<string, string>;
+  attach: func(session: string) -> result<string, string>;
+}
+```
+
+`image eval` dispatches:
+
+- `eval` when the source is not one of the reserved admin forms. Definitions
+  and macros persist in the same Store until stop, explicit restore, or a
+  replacement instance.
+- `checkpoint`, `restore HEX`, and `attach` are separate scopes. `attach`
+  reconnects without replaying cells; `restore` is the only operation that
+  replays a checkpoint and is admin-authorized.
+- `inspect`, `call`, `clear`, `patch`, `activate`, `rollback`, `replace` remain
+  the bounded lifecycle/admin vocabulary.
+
+Source errors are returned to the caller and do not discard definitions already
+accepted by the image. A source call gets the same epoch deadline as `(call)`.
+
+## Import plan and ACLs
+
+`loam image plan` builds one deterministic plan from the module's actual WIT
+imports, the image manifest's `[image] imports`, the manifest `[deps]` pins, and
+the optional pinned Tend lock. Each provider entry records the interface,
+provider id, version, module/lock digests and sidecar identity.
+
+The plan intersects:
+
+- the manifest `[grants]` (a declared import without a covering grant is
+  `no-grant`);
+- the execution context's optional `image_imports` (a principal ACL that can
+  only narrow the manifest; refusal is `principal-denied`);
+- installed providers and their exact `[deps]` version pins (`missing-provider`
+  and `incompatible-version`);
+- manifest `[denied]` entries.
+
+`image start` fails closed on any refusal. There is no silent fallback to a
+different provider version or to ambient authority. Two native-sidecar
+providers in one image are routed by their exported function names; a method
+claimed by two providers is refused as ambiguous.
+
 ## Control surface
 
 ```sh
@@ -128,10 +181,11 @@ loamd image eval live '(rollback)' \
   --actor person@example.test --expect 3 --socket SOCK
 ```
 
-`image eval` is a closed vocabulary: `(inspect)`, `(call)`, `(clear)`,
-`(activate)`, `(rollback)`, `(rollback-artifact)`, `(replace PATH SHA256)`,
-and `(patch record-count N)`. It is not a Soil reader, does not accept
-arbitrary source, and cannot call a capability. The
+`image eval` accepts either the bounded lifecycle vocabulary (`(inspect)`,
+`(call)`, `(clear)`, `(activate)`, `(rollback)`, `(rollback-artifact)`,
+`(replace PATH SHA256)`, `(patch record-count N)`) or, for a source image,
+general Soil source plus `(checkpoint)`, `(restore HEX)` and `(attach)`.
+Lifecycle/admin scopes are checked separately from the `eval` scope. The
 actor must equal the image context's principal. `--expect` is the optimistic
 CAS generation; a stale value is refused before the handler changes.
 
