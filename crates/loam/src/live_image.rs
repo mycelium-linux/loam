@@ -1095,11 +1095,9 @@ fn parse_repl(source: &str) -> Result<Repl> {
             "inspect" | "call" | "checkpoint" | "restore" | "attach" | "clear" | "activate"
             | "rollback" | "rollback-artifact" | "replace" | "patch",
             _,
-        ) => {
-            bail!(
-                "unsupported image admin command; use (inspect), (call), (checkpoint), (restore HEX), (attach), (clear), (activate), (rollback), (rollback-artifact), (replace PATH SHA256), or (patch NAME VALUE)"
-            )
-        }
+        ) => bail!(
+            "unsupported image admin command; use (inspect), (call), (checkpoint), (restore HEX), (attach), (clear), (activate), (rollback), (rollback-artifact), (replace PATH SHA256), or (patch NAME VALUE)"
+        ),
         _ => Ok(Repl::Eval(source.to_string())),
     }
 }
