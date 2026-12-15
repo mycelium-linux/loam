@@ -1,6 +1,6 @@
 # Plugins 101
 
-See also [`plugin-package.md`](plugin-package.md), [`plugin-ipc.md`](plugin-ipc.md), [`plugin-compat.md`](plugin-compat.md), and [`loamd.md`](loamd.md).
+See also [`plugin-package.md`](plugin-package.md), [`plugin-ipc.md`](plugin-ipc.md), [`plugin-compat.md`](plugin-compat.md), [`hardware-placement.md`](hardware-placement.md), and [`loamd.md`](loamd.md).
 
 ```text
 A plugin is a Spore that exports non-WASI WIT.

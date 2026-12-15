@@ -774,3 +774,150 @@ fn handles_must_be_a_media_type_or_an_extension_glob() {
         "a Spore that opens nothing is honest, not invalid"
     );
 }
+
+#[test]
+fn placement_accepts_typed_hardware_without_widening_authority() {
+    use soil::placement::{
+        AudioDirection, BleAccess, DisplaySurface, GpuBackend, HardwareRequirement,
+        NetworkTransport,
+    };
+
+    let typed = format!(
+        r#"{MANIFEST}
+[placement]
+devices = ["desktop", "tablet"]
+
+[[placement.hardware]]
+kind = "gpu"
+backend = "cuda"
+min_memory_bytes = 8589934592
+
+[[placement.hardware]]
+kind = "audio"
+direction = "capture"
+channels = 2
+min_sample_rate_hz = 48000
+max_sample_rate_hz = 96000
+
+[[placement.hardware]]
+kind = "ble"
+service = "0000180d-0000-1000-8000-00805f9b34fb"
+characteristic = "00002a37-0000-1000-8000-00805f9b34fb"
+access = "notify"
+
+[[placement.hardware]]
+kind = "usb"
+class = 3
+subclass = 1
+protocol = 2
+
+[[placement.hardware]]
+kind = "display"
+surface = "canvas"
+min_width = 1280
+min_height = 720
+min_scale = 1.5
+
+[[placement.hardware]]
+kind = "network"
+transport = "wifi"
+isochrone = true
+max_latency_ms = 10
+"#
+    );
+    let manifest = Manifest::parse(&typed).expect("typed hardware parses");
+    let placement = manifest.placement.as_ref().expect("placement");
+    assert_eq!(placement.hardware.len(), 6);
+    assert!(matches!(
+        placement.hardware[0],
+        HardwareRequirement::Gpu {
+            backend: Some(GpuBackend::Cuda),
+            min_memory_bytes: Some(8_589_934_592)
+        }
+    ));
+    assert!(matches!(
+        placement.hardware[1],
+        HardwareRequirement::Audio {
+            direction: AudioDirection::Capture,
+            channels: Some(2),
+            min_sample_rate_hz: Some(48_000),
+            max_sample_rate_hz: Some(96_000)
+        }
+    ));
+    assert!(matches!(
+        placement.hardware[2],
+        HardwareRequirement::Ble {
+            access: Some(BleAccess::Notify),
+            ..
+        }
+    ));
+    assert!(matches!(
+        placement.hardware[4],
+        HardwareRequirement::Display {
+            surface: DisplaySurface::Canvas,
+            min_width: Some(1280),
+            min_height: Some(720),
+            ..
+        }
+    ));
+    assert!(matches!(
+        placement.hardware[5],
+        HardwareRequirement::Network {
+            transport: NetworkTransport::Wifi,
+            isochrone: true,
+            max_latency_ms: Some(10)
+        }
+    ));
+
+    // A requirement is a request. It does not become a grant, an observation,
+    // a lease, or owner consent by being present in the manifest.
+    assert!(
+        !manifest.grants.contains_key("soil:ble"),
+        "the typed requirement must not synthesize a BLE grant"
+    );
+}
+
+#[test]
+fn malformed_typed_hardware_fails_before_placement() {
+    for (needle, extra) in [
+        (
+            "channels",
+            "[[placement.hardware]]\nkind = \"audio\"\ndirection = \"capture\"\nchannels = 0\n",
+        ),
+        (
+            "min_sample_rate_hz",
+            "[[placement.hardware]]\nkind = \"audio\"\ndirection = \"playback\"\nmin_sample_rate_hz = 48000\nmax_sample_rate_hz = 44100\n",
+        ),
+        (
+            "service",
+            "[[placement.hardware]]\nkind = \"ble\"\nservice = \"not-a-uuid\"\n",
+        ),
+        (
+            "min_width",
+            "[[placement.hardware]]\nkind = \"display\"\nsurface = \"canvas\"\nmin_width = 0\n",
+        ),
+        (
+            "min_scale",
+            "[[placement.hardware]]\nkind = \"display\"\nsurface = \"canvas\"\nmin_scale = 0.0\n",
+        ),
+        (
+            "max_latency_ms",
+            "[[placement.hardware]]\nkind = \"network\"\ntransport = \"wifi\"\nmax_latency_ms = 0\n",
+        ),
+    ] {
+        let source = format!("{MANIFEST}\n[placement]\n{extra}");
+        let error = Manifest::parse(&source).expect_err("invalid typed hardware");
+        assert!(
+            error.to_string().contains(needle),
+            "expected {needle:?} in {error}"
+        );
+    }
+
+    let unknown = format!(
+        "{MANIFEST}\n[placement]\n[[placement.hardware]]\nkind = \"gpu\"\nbackend = \"directx\"\n"
+    );
+    assert!(
+        Manifest::parse(&unknown).is_err(),
+        "a backend outside the closed vocabulary is a typo, not a new backend"
+    );
+}
