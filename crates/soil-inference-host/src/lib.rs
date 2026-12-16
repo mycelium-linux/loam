@@ -5,6 +5,11 @@
 //! stream; it never sees a provider route or credential.
 
 use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -28,12 +33,167 @@ pub mod api {
 pub use wasmtime::component::Resource;
 
 const MAX_CHUNK: usize = 16 * 1024;
+const STREAM_READ_SLICE: Duration = Duration::from_secs(5);
+const STREAM_CANCEL_POLL: Duration = Duration::from_millis(25);
 const BASE64_STANDARD: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::STANDARD;
+
+fn stream_agent(read_timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_read(read_timeout)
+        .timeout_write(Duration::from_secs(30))
+        .timeout_connect(Duration::from_secs(30))
+        .build()
+}
+
+enum StreamOutcome {
+    Data(Vec<u8>),
+    Eof,
+    Error,
+}
+
+pub struct CompletionStream {
+    rx: Option<Receiver<StreamOutcome>>,
+    cancelled: Arc<AtomicBool>,
+    done: bool,
+}
+
+impl CompletionStream {
+    fn spawn(reader: Box<dyn Read + Send + Sync>) -> Result<Self, api::Error> {
+        let (tx, rx) = mpsc::sync_channel::<StreamOutcome>(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancelled.clone();
+        thread::Builder::new()
+            .name("soil-inference-stream".into())
+            .spawn(move || {
+                let mut reader = reader;
+                let mut buffer = vec![0u8; MAX_CHUNK];
+                loop {
+                    if worker_cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match reader.read(&mut buffer) {
+                        Ok(0) => {
+                            if !worker_cancel.load(Ordering::Acquire) {
+                                let _ = tx.send(StreamOutcome::Eof);
+                            }
+                            break;
+                        }
+                        Ok(read) => {
+                            if worker_cancel.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let chunk = buffer[..read].to_vec();
+                            if tx.send(StreamOutcome::Data(chunk)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => {
+                            if !worker_cancel.load(Ordering::Acquire) {
+                                let _ = tx.send(StreamOutcome::Error);
+                            }
+                            break;
+                        }
+                    }
+                }
+                // reader is dropped here, closing the upstream stream promptly.
+                drop(reader);
+            })
+            .map_err(|_| api::Error::Io)?;
+        Ok(Self {
+            rx: Some(rx),
+            cancelled,
+            done: false,
+        })
+    }
+
+    fn cancel_inner(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.done = true;
+        // Dropping the receiver unblocks a worker waiting to send and lets the
+        // reader thread exit on its next bounded socket read slice.
+        self.rx.take();
+    }
+
+    fn next_chunk(&mut self, timeout_ms: u32) -> Result<Option<api::Chunk>, api::Error> {
+        if self.cancelled.load(Ordering::Acquire) {
+            self.done = true;
+            self.rx.take();
+            return Err(api::Error::Io);
+        }
+        if self.done || self.rx.is_none() {
+            self.done = true;
+            self.rx.take();
+            return Ok(Some(api::Chunk {
+                data: Vec::new(),
+                done: true,
+            }));
+        }
+        let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms.max(1)));
+        loop {
+            if self.cancelled.load(Ordering::Acquire) {
+                self.done = true;
+                self.rx.take();
+                return Err(api::Error::Io);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(None);
+            }
+            let wait = (deadline - now).min(STREAM_CANCEL_POLL);
+            let Some(rx) = self.rx.as_ref() else {
+                self.done = true;
+                return Ok(Some(api::Chunk {
+                    data: Vec::new(),
+                    done: true,
+                }));
+            };
+            match rx.recv_timeout(wait) {
+                Ok(StreamOutcome::Data(data)) => {
+                    return Ok(Some(api::Chunk { data, done: false }));
+                }
+                Ok(StreamOutcome::Eof) => {
+                    self.done = true;
+                    self.rx.take();
+                    return Ok(Some(api::Chunk {
+                        data: Vec::new(),
+                        done: true,
+                    }));
+                }
+                Ok(StreamOutcome::Error) => {
+                    self.done = true;
+                    self.rx.take();
+                    return Err(api::Error::Io);
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.done = true;
+                    self.rx.take();
+                    return Err(api::Error::Io);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn cancel_flag(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+}
 
 pub struct InferenceHost {
     table: ResourceTable,
     agent: ureq::Agent,
+    stream_agent: ureq::Agent,
     base_url: String,
     voice_url: Option<String>,
     stt_url: Option<String>,
@@ -48,11 +208,6 @@ pub struct InferenceHost {
     /// the transcript is read back. Any failure falls back to the request's own
     /// messages, so the normal full-messages path is always available.
     context_store: Option<(String, Option<String>)>,
-}
-
-pub struct CompletionStream {
-    reader: Box<dyn Read + Send + Sync>,
-    done: bool,
 }
 
 impl InferenceHost {
@@ -106,6 +261,7 @@ impl InferenceHost {
         Self {
             table: ResourceTable::new(),
             agent: ureq::AgentBuilder::new().build(),
+            stream_agent: stream_agent(STREAM_READ_SLICE),
             base_url: base_url.into(),
             voice_url: None,
             stt_url: None,
@@ -285,8 +441,8 @@ impl InferenceHost {
         }
     }
 
-    fn request(&self, method: &str, url: &str) -> ureq::Request {
-        let mut request = self.agent.request(method, url);
+    fn request_with(&self, agent: &ureq::Agent, method: &str, url: &str) -> ureq::Request {
+        let mut request = agent.request(method, url);
         if let Some(key) = &self.api_key {
             request = request.set("authorization", &format!("Bearer {key}"));
         }
@@ -294,6 +450,16 @@ impl InferenceHost {
             request = request.set("x-opencode-session", session);
         }
         request
+    }
+
+    fn request(&self, method: &str, url: &str) -> ureq::Request {
+        self.request_with(&self.agent, method, url)
+    }
+
+    #[cfg(test)]
+    fn with_stream_read_timeout(mut self, timeout: Duration) -> Self {
+        self.stream_agent = stream_agent(timeout);
+        self
     }
 
     fn body(&mut self, request: &api::Request, stream: bool) -> Result<Value, api::Error> {
@@ -899,18 +1065,21 @@ impl api::Host for InferenceHost {
         request: api::Request,
     ) -> Result<Resource<CompletionStream>, api::Error> {
         let body = self.body(&request, true)?;
+        // Streaming uses a dedicated agent with a bounded socket read slice so
+        // cancel/cleanup can wake a blocked reader; non-stream calls keep the
+        // existing main agent and its timeout behavior.
         let response = self
-            .request("POST", &self.url("/v1/chat/completions"))
+            .request_with(
+                &self.stream_agent,
+                "POST",
+                &self.url("/v1/chat/completions"),
+            )
             .set("content-type", "application/json")
             .set("accept", "text/event-stream")
             .send_json(body)
             .map_err(Self::error)?;
-        self.table
-            .push(CompletionStream {
-                reader: response.into_reader(),
-                done: false,
-            })
-            .map_err(|_| api::Error::OverBudget)
+        let stream = CompletionStream::spawn(response.into_reader())?;
+        self.table.push(stream).map_err(|_| api::Error::OverBudget)
     }
 
     fn state(&mut self) -> Result<api::InferenceState, api::Error> {
@@ -926,51 +1095,24 @@ impl api::HostCompletionStream for InferenceHost {
     fn next(
         &mut self,
         stream: Resource<CompletionStream>,
-        _timeout_ms: u32,
+        timeout_ms: u32,
     ) -> Result<Option<api::Chunk>, api::Error> {
         let stream = self
             .table
             .get_mut(&stream)
             .map_err(|_| api::Error::Invalid)?;
-        if stream.done {
-            return Ok(Some(api::Chunk {
-                data: Vec::new(),
-                done: true,
-            }));
-        }
-        let mut buffer = vec![0u8; MAX_CHUNK];
-        match stream.reader.read(&mut buffer) {
-            Ok(0) => {
-                stream.done = true;
-                Ok(Some(api::Chunk {
-                    data: Vec::new(),
-                    done: true,
-                }))
-            }
-            Ok(read) => {
-                buffer.truncate(read);
-                Ok(Some(api::Chunk {
-                    data: buffer,
-                    done: false,
-                }))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Ok(None),
-            Err(_) => Err(api::Error::Io),
-        }
+        stream.next_chunk(timeout_ms)
     }
 
     fn cancel(&mut self, stream: Resource<CompletionStream>) -> Result<(), api::Error> {
-        let stream = self
-            .table
-            .get_mut(&stream)
-            .map_err(|_| api::Error::Invalid)?;
-        stream.done = true;
+        let mut stream = self.table.delete(stream).map_err(|_| api::Error::Invalid)?;
+        stream.cancel_inner();
         Ok(())
     }
 
     fn drop(&mut self, stream: Resource<CompletionStream>) -> Result<(), wasmtime::Error> {
         if let Ok(mut stream) = self.table.delete(stream) {
-            stream.done = true;
+            stream.cancel_inner();
         }
         Ok(())
     }
@@ -1029,7 +1171,275 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::sync::{Condvar, Mutex};
     use std::thread;
+
+    fn fixture_request() -> api::Request {
+        api::Request {
+            model: "fixture-field".into(),
+            messages: Vec::new(),
+            tools: Vec::new(),
+            max_output_tokens: None,
+            temperature: None,
+            prompt_cache_key: None,
+        }
+    }
+
+    fn read_fixture_request(stream: &mut TcpStream) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 512];
+        let header_end;
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(read) => {
+                    buf.extend_from_slice(&chunk[..read]);
+                    if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+                        header_end = pos + 4;
+                        break;
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+        let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+        let content_length = head
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                if name.eq_ignore_ascii_case("content-length") {
+                    value.trim().parse::<usize>().ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        let mut have = buf.len().saturating_sub(header_end);
+        while have < content_length {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => have += read,
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn fixture_server<F>(script: F) -> (String, thread::JoinHandle<()>)
+    where
+        F: FnOnce(TcpStream) + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_fixture_request(&mut stream);
+            script(stream);
+        });
+        (format!("http://{address}"), worker)
+    }
+
+    fn write_sse_headers(stream: &mut TcpStream) {
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+        stream.flush().unwrap();
+    }
+
+    fn fixture_stream_host(url: String) -> InferenceHost {
+        InferenceHost::new(url, None, "fixture", "fixture-field")
+            .with_stream_read_timeout(Duration::from_millis(20))
+    }
+
+    fn wait_for_close(stream: &mut TcpStream) -> bool {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut byte = [0u8; 1];
+        for _ in 0..8 {
+            match stream.read(&mut byte) {
+                Ok(0) => return true,
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => return true,
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn next_times_out_before_content_and_cancel_cleans_up() {
+        let (url, worker) = fixture_server(|mut stream| {
+            write_sse_headers(&mut stream);
+            assert!(
+                wait_for_close(&mut stream),
+                "cancelled stream did not close upstream fixture socket"
+            );
+        });
+        let mut host = fixture_stream_host(url);
+        let stream = api::Host::open_stream(&mut host, fixture_request()).unwrap();
+        let rep = stream.rep();
+        let started = Instant::now();
+        let outcome = api::HostCompletionStream::next(&mut host, stream, 90).unwrap();
+        let elapsed = started.elapsed();
+        assert!(outcome.is_none(), "empty stalled stream must time out");
+        assert!(
+            elapsed >= Duration::from_millis(65),
+            "returned too early: {elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "timeout blocked too long: {elapsed:?}"
+        );
+        api::HostCompletionStream::cancel(&mut host, Resource::new_own(rep)).unwrap();
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn next_times_out_after_content_and_resumes_without_loss() {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (url, worker) = fixture_server(move |mut stream| {
+            write_sse_headers(&mut stream);
+            stream
+                .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+                .unwrap();
+            stream.flush().unwrap();
+            let _ = release_rx.recv();
+            stream
+                .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"second\"}}]}\n\n")
+                .unwrap();
+            stream.flush().unwrap();
+            let _ = stream.shutdown(Shutdown::Both);
+        });
+        let mut host = fixture_stream_host(url);
+        let stream = api::Host::open_stream(&mut host, fixture_request()).unwrap();
+        let rep = stream.rep();
+        let first = api::HostCompletionStream::next(&mut host, stream, 1000)
+            .unwrap()
+            .unwrap();
+        assert!(!first.done);
+        assert!(String::from_utf8_lossy(&first.data).contains("first"));
+
+        let stream = Resource::new_own(rep);
+        let started = Instant::now();
+        let stalled = api::HostCompletionStream::next(&mut host, stream, 90).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            stalled.is_none(),
+            "partial stream must report timeout, not block"
+        );
+        assert!(elapsed >= Duration::from_millis(65));
+        assert!(elapsed < Duration::from_millis(1500));
+
+        release_tx.send(()).unwrap();
+        let stream = Resource::new_own(rep);
+        let second = api::HostCompletionStream::next(&mut host, stream, 1000)
+            .unwrap()
+            .unwrap();
+        assert!(!second.done);
+        assert!(String::from_utf8_lossy(&second.data).contains("second"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn cancel_during_blocked_read_is_bounded_and_closes_reader() {
+        let (url, worker) = fixture_server(|mut stream| {
+            write_sse_headers(&mut stream);
+            assert!(
+                wait_for_close(&mut stream),
+                "cancelled blocked read did not close upstream fixture socket"
+            );
+        });
+        let mut host = fixture_stream_host(url);
+        let stream = api::Host::open_stream(&mut host, fixture_request()).unwrap();
+        let flag = host.table.get_mut(&stream).unwrap().cancel_flag();
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            flag.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let result = api::HostCompletionStream::next(&mut host, stream, 5000);
+        let elapsed = started.elapsed();
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(api::Error::Io)));
+        assert!(
+            elapsed < Duration::from_millis(1000),
+            "cancel blocked: {elapsed:?}"
+        );
+        worker.join().unwrap();
+    }
+
+    struct GateReader {
+        gate: Arc<(Mutex<bool>, Condvar)>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Read for GateReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            let (lock, wake) = &*self.gate;
+            let mut open = lock.lock().unwrap();
+            while !*open {
+                open = wake.wait(open).unwrap();
+            }
+            Ok(0)
+        }
+    }
+
+    impl Drop for GateReader {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn completion_stream_deadline_and_drop_cleanup_fixture() {
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let dropped = Arc::new(AtomicBool::new(false));
+        let reader = GateReader {
+            gate: gate.clone(),
+            dropped: dropped.clone(),
+        };
+        let mut stream = CompletionStream::spawn(Box::new(reader)).unwrap();
+        let flag = stream.cancel_flag();
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            flag.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let result = stream.next_chunk(5000);
+        let elapsed = started.elapsed();
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(api::Error::Io)));
+        assert!(elapsed < Duration::from_millis(1000));
+        stream.cancel_inner();
+        let (lock, wake) = &*gate;
+        {
+            let mut open = lock.lock().unwrap();
+            *open = true;
+            wake.notify_all();
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !dropped.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            dropped.load(Ordering::Acquire),
+            "blocked reader was not dropped during cleanup"
+        );
+    }
 
     #[test]
     fn context_store_appends_only_the_suffix_and_falls_back() {
