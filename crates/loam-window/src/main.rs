@@ -4,26 +4,31 @@
 //! boundary between them; no component handle, filesystem path or credential
 //! crosses it.
 
-use std::process::ExitCode;
+use std::{process::ExitCode, thread, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use tao::{
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
 use wry::WebViewBuilder;
 
 #[derive(Debug)]
+enum UserEvent {
+    Reload,
+}
+
 struct Args {
     url: String,
     title: String,
     size: (u32, u32),
     devtools: bool,
+    reload_ms: Option<u64>,
 }
 
 fn usage() -> &'static str {
-    "usage: loam-window --url URL [--title TITLE] [--size WxH] [--devtools]"
+    "usage: loam-window --url URL [--title TITLE] [--size WxH] [--devtools] [--reload-ms N]"
 }
 
 fn parse_args() -> Result<Args> {
@@ -31,6 +36,7 @@ fn parse_args() -> Result<Args> {
     let mut title = "Loam".to_string();
     let mut size = (1000, 700);
     let mut devtools = false;
+    let mut reload_ms = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -45,6 +51,17 @@ fn parse_args() -> Result<Args> {
                 );
             }
             "--devtools" => devtools = true,
+            "--reload-ms" => {
+                let value: u64 = args
+                    .next()
+                    .context("--reload-ms needs milliseconds")?
+                    .parse()
+                    .context("--reload-ms milliseconds")?;
+                if value < 100 {
+                    bail!("--reload-ms must be at least 100");
+                }
+                reload_ms = Some(value);
+            }
             "-h" | "--help" => {
                 println!("{}", usage());
                 std::process::exit(0);
@@ -57,11 +74,21 @@ fn parse_args() -> Result<Args> {
         title,
         size,
         devtools,
+        reload_ms,
     })
 }
 
 fn run(args: Args) -> Result<()> {
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    if let Some(interval) = args.reload_ms {
+        let proxy = event_loop.create_proxy();
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(interval));
+            if proxy.send_event(UserEvent::Reload).is_err() {
+                break;
+            }
+        });
+    }
     let window = WindowBuilder::new()
         .with_title(args.title)
         .with_inner_size(tao::dpi::LogicalSize::new(args.size.0, args.size.1))
@@ -83,12 +110,15 @@ fn run(args: Args) -> Result<()> {
     let _ = &webview;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(UserEvent::Reload) => {
+                let _ = webview.reload();
+            }
+            _ => {}
         }
     });
 }
