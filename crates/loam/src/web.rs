@@ -11,16 +11,18 @@
 //! resolves under the declared root.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
+#[cfg(all(feature = "vfs", feature = "principal"))]
+use crate::principal_host::{MyceliumCliVerifier, OidcVerifier, Principal, PrincipalKind};
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::spore::{Anycast, Surface, SurfaceKind, Ui, Web};
@@ -323,6 +325,140 @@ fn spore_api(
     respond(stream, status, "application/json", &body, origin)
 }
 
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct FilesAcl {
+    owner: String,
+    #[serde(default)]
+    editors: BTreeSet<String>,
+    #[serde(default)]
+    readers: BTreeSet<String>,
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    audit: Vec<FilesAclAudit>,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct FilesAclAudit {
+    schema: String,
+    id: String,
+    actor: String,
+    action: String,
+    target: String,
+    role: String,
+    at_ms: i64,
+    acl_revision_before: u64,
+    acl_revision_after: u64,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+static FILES_ACL_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilesAction {
+    Read,
+    Write,
+    Share,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+impl FilesAcl {
+    fn permits(&self, principal: &Principal, action: FilesAction) -> bool {
+        match action {
+            FilesAction::Share => principal.actor == self.owner,
+            FilesAction::Write => {
+                principal.actor == self.owner || self.editors.contains(&principal.actor)
+            }
+            FilesAction::Read => {
+                principal.actor == self.owner
+                    || self.editors.contains(&principal.actor)
+                    || self.readers.contains(&principal.actor)
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_acl_path(desktop_root: &str) -> String {
+    format!("{desktop_root}/files-acl.json")
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_acl_path_visible(path: &str, acl_path: &str, is_owner: bool) -> bool {
+    is_owner || path != acl_path
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_oidc_enabled() -> bool {
+    std::env::var("LOAM_FILES_OIDC")
+        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_principal(request: &Request) -> std::result::Result<Principal, (u16, String)> {
+    let token = request
+        .headers
+        .get("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or((401, "bearer identity required".to_owned()))?;
+    let bin = std::env::var("MYCELIUM_BIN").unwrap_or_else(|_| "mycelium".into());
+    let issuer = std::env::var("LOAM_FILES_OIDC_ISSUER").unwrap_or_default();
+    let audience = std::env::var("LOAM_FILES_OIDC_AUDIENCE").unwrap_or_default();
+    if issuer.is_empty() || audience.is_empty() {
+        return Err((503, "OIDC issuer/audience not configured".to_owned()));
+    }
+    let verifier = MyceliumCliVerifier::new(&bin);
+    let verified = verifier
+        .verify(token, &issuer, &audience)
+        .map_err(|error| (403, format!("identity rejected: {error:?}")))?;
+    Ok(Principal {
+        actor: verified.principal,
+        kind: PrincipalKind::Human,
+        display_name: verified.email,
+        device: None,
+        teams: verified.groups,
+        roles: Vec::new(),
+        generation: verified.expires_at,
+    })
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+fn files_action(method: &str, path: &str) -> FilesAction {
+    match (method, path) {
+        ("POST", "/api/vfs/share") => FilesAction::Share,
+        (
+            "GET" | "HEAD",
+            "/api/vfs/list" | "/api/vfs/read" | "/api/vfs/raw" | "/api/vfs/roots"
+            | "/api/vfs/desktops",
+        ) => FilesAction::Read,
+        _ => FilesAction::Write,
+    }
+}
+
+#[derive(Deserialize)]
+#[cfg(all(feature = "vfs", feature = "principal"))]
+struct ShareRequest {
+    actor: String,
+    role: String,
+}
+
+#[cfg(all(feature = "vfs", feature = "principal"))]
+impl ShareRequest {
+    fn action(&self) -> &'static str {
+        if self.role == "none" {
+            "revoke"
+        } else {
+            "share"
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn vfs_api(
     site: &StaticSurface,
@@ -358,6 +494,24 @@ fn vfs_api(
         if method == "OPTIONS" {
             return respond(stream, 204, "text/plain", b"", origin);
         }
+        // One canary process serializes ACL and file operations so a revoke
+        // cannot interleave between an authorization check and its write.
+        // Multi-process coordination is a separate follow-up.
+        let _files_acl_guard = if files_oidc_enabled() {
+            match FILES_ACL_LOCK.lock() {
+                Ok(guard) => Some(guard),
+                Err(_) => {
+                    return json_response(
+                        stream,
+                        503,
+                        &json!({"error": "files ACL lock poisoned"}),
+                        origin,
+                    );
+                }
+            }
+        } else {
+            None
+        };
         if path == "/api/vfs/roots" {
             return json_response(
                 stream,
@@ -409,6 +563,51 @@ fn vfs_api(
         {
             return json_response(stream, 400, &json!({"error": "unknown desktop"}), origin);
         }
+        let mut files_principal_value: Option<Principal> = None;
+        let mut files_acl_value: Option<FilesAcl> = None;
+        if files_oidc_enabled() {
+            let principal = match files_principal(request) {
+                Ok(principal) => principal,
+                Err((status, error)) => {
+                    return json_response(stream, status, &json!({"error": error}), origin);
+                }
+            };
+            let acl_path = files_acl_path(&desktop_root);
+            let acl = match vfs.get(&acl_path) {
+                Ok(bytes) => match serde_json::from_slice::<FilesAcl>(&bytes) {
+                    Ok(acl) => acl,
+                    Err(error) => {
+                        return json_response(
+                            stream,
+                            500,
+                            &json!({"error": format!("invalid files ACL: {error}")}),
+                            origin,
+                        );
+                    }
+                },
+                Err(_) => {
+                    return json_response(stream, 403, &json!({"error": "no files ACL"}), origin);
+                }
+            };
+            let action = files_action(method, path);
+            if !acl.permits(&principal, action) {
+                return json_response(
+                    stream,
+                    403,
+                    &json!({"error": "principal may not perform this files action"}),
+                    origin,
+                );
+            }
+            files_principal_value = Some(principal);
+            files_acl_value = Some(acl);
+        }
+        let files_acl_path_value = files_acl_path(&desktop_root);
+        let files_is_owner = files_principal_value
+            .as_ref()
+            .zip(files_acl_value.as_ref())
+            .map(|(principal, acl)| principal.actor == acl.owner)
+            .unwrap_or(false);
+        let files_acl_protected = files_oidc_enabled();
         let Some(vfs_path) = scoped_path(&desktop_root, &requested) else {
             return json_response(
                 stream,
@@ -417,7 +616,130 @@ fn vfs_api(
                 origin,
             );
         };
+        if files_acl_protected && vfs_path == files_acl_path_value {
+            if matches!(method, "GET" | "HEAD") {
+                if !files_is_owner {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL audit is owner-only"}),
+                        origin,
+                    );
+                }
+            } else {
+                return json_response(
+                    stream,
+                    403,
+                    &json!({"error": "files ACL is managed by the share endpoint"}),
+                    origin,
+                );
+            }
+        }
         match (method, path) {
+            ("POST", "/api/vfs/share") if site.writable => {
+                let (Some(principal), Some(mut acl)) =
+                    (files_principal_value.clone(), files_acl_value.clone())
+                else {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files sharing requires OIDC and an owner ACL"}),
+                        origin,
+                    );
+                };
+                if principal.actor != acl.owner {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "only the owner may share"}),
+                        origin,
+                    );
+                }
+                let share: ShareRequest = match serde_json::from_slice(&request.body) {
+                    Ok(share) => share,
+                    Err(error) => {
+                        return json_response(
+                            stream,
+                            400,
+                            &json!({"error": format!("invalid share body: {error}")}),
+                            origin,
+                        );
+                    }
+                };
+                if share.actor.trim().is_empty() {
+                    return json_response(
+                        stream,
+                        400,
+                        &json!({"error": "share actor is required"}),
+                        origin,
+                    );
+                }
+                match share.role.as_str() {
+                    "reader" => {
+                        acl.readers.insert(share.actor.clone());
+                        acl.editors.remove(&share.actor);
+                    }
+                    "writer" => {
+                        acl.editors.insert(share.actor.clone());
+                        acl.readers.remove(&share.actor);
+                    }
+                    "none" => {
+                        acl.readers.remove(&share.actor);
+                        acl.editors.remove(&share.actor);
+                    }
+                    _ => {
+                        return json_response(
+                            stream,
+                            400,
+                            &json!({"error": "share role must be reader, writer or none"}),
+                            origin,
+                        );
+                    }
+                }
+                let acl_path = files_acl_path(&desktop_root);
+                let Some(current) = vfs.file(&acl_path).ok().flatten() else {
+                    return json_response(stream, 403, &json!({"error": "no files ACL"}), origin);
+                };
+                let before = acl.revision;
+                let after = before.saturating_add(1);
+                acl.revision = after;
+                let at_ms = now_ms();
+                let audit_id = format!("{}-{at_ms}", share.action());
+                acl.audit.push(FilesAclAudit {
+                    schema: "fungos.files.acl.audit.v1".into(),
+                    id: audit_id.clone(),
+                    actor: principal.actor.clone(),
+                    action: share.action().into(),
+                    target: share.actor.clone(),
+                    role: share.role.clone(),
+                    at_ms,
+                    acl_revision_before: before,
+                    acl_revision_after: after,
+                });
+                match vfs.put(
+                    &acl_path,
+                    &serde_json::to_vec_pretty(&acl)?,
+                    "application/json",
+                    Expect::Version(current.version),
+                ) {
+                    Ok(entry) => json_response(
+                        stream,
+                        200,
+                        &json!({
+                            "shared": share.actor,
+                            "role": share.role,
+                            "version": entry.version,
+                            "revision": acl.revision,
+                            "audit": audit_id,
+                            "audit_path": acl_path,
+                        }),
+                        origin,
+                    ),
+                    Err(error) => {
+                        json_response(stream, 409, &json!({"error": error.to_string()}), origin)
+                    }
+                }
+            }
             ("GET", "/api/vfs/list") => {
                 if !vfs_path.is_empty() && !vfs.is_directory(&vfs_path).unwrap_or(false) {
                     return json_response(
@@ -427,12 +749,23 @@ fn vfs_api(
                         origin,
                     );
                 }
-                let (entries, truncated) = match vfs_children(&vfs, &vfs_path, &desktop_root) {
+                let (mut entries, truncated) = match vfs_children(&vfs, &vfs_path, &desktop_root) {
                     Ok(children) => children,
                     Err(error) => {
                         return json_response(stream, 500, &json!({"error": error}), origin);
                     }
                 };
+                if files_acl_protected {
+                    entries.retain(|entry| {
+                        entry
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .map(|path| {
+                                files_acl_path_visible(path, &files_acl_path_value, files_is_owner)
+                            })
+                            .unwrap_or(true)
+                    });
+                }
                 json_response(
                     stream,
                     200,
@@ -535,6 +868,22 @@ fn vfs_api(
                         stream,
                         400,
                         &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                if files_acl_protected && to_path == files_acl_path_value {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL is managed by the share endpoint"}),
+                        origin,
+                    );
+                }
+                if files_acl_protected && from_path == files_acl_path_value {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL audit is owner-only"}),
                         origin,
                     );
                 }
@@ -649,6 +998,14 @@ fn vfs_api(
                         results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "source and target are required"}));
                         continue;
                     }
+                    if files_acl_protected && to_path == files_acl_path_value {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "files ACL is managed by the share endpoint"}));
+                        continue;
+                    }
+                    if files_acl_protected && from_path == files_acl_path_value {
+                        results.push(json!({"ok": false, "kind": kind, "from": from, "to": to, "error": "files ACL audit is owner-only"}));
+                        continue;
+                    }
                     let result = match kind {
                         "move" => vfs_move(&mut vfs, &from_path, &to_path, policy).map(|entry| json!({
                             "ok": true, "kind": kind, "from": from, "to": to,
@@ -733,6 +1090,16 @@ fn vfs_api(
                         stream,
                         400,
                         &json!({"error": "source and target file paths are required"}),
+                        origin,
+                    );
+                }
+                if files_acl_protected
+                    && (from_path == files_acl_path_value || to_path == files_acl_path_value)
+                {
+                    return json_response(
+                        stream,
+                        403,
+                        &json!({"error": "files ACL is managed by the share endpoint"}),
                         origin,
                     );
                 }
@@ -1576,6 +1943,45 @@ mod tests {
         assert_eq!(vfs.get("personal/b.txt").unwrap(), b"b");
         assert_eq!(vfs.get("personal/b (1).txt").unwrap(), b"a");
         assert!(vfs.file("personal/a.txt").unwrap().is_none());
+    }
+
+    #[cfg(all(feature = "vfs", feature = "principal"))]
+    #[test]
+    fn files_acl_path_is_owner_only_for_read_visibility() {
+        let acl = "personal/files-acl.json";
+        assert!(!files_acl_path_visible(acl, acl, false));
+        assert!(files_acl_path_visible(acl, acl, true));
+        assert!(files_acl_path_visible("personal/other.txt", acl, false));
+    }
+
+    #[cfg(all(feature = "vfs", feature = "principal"))]
+    #[test]
+    fn files_acl_is_owner_only_for_share_and_denies_by_default() {
+        let principal = |actor: &str| Principal {
+            actor: actor.into(),
+            kind: PrincipalKind::Human,
+            display_name: None,
+            device: None,
+            teams: Vec::new(),
+            roles: Vec::new(),
+            generation: 1,
+        };
+        let alice = principal("oidc:sso#alice");
+        let bob = principal("oidc:sso#bob");
+        let mallory = principal("oidc:sso#mallory");
+        let mut acl = FilesAcl {
+            owner: alice.actor.clone(),
+            ..FilesAcl::default()
+        };
+        assert!(acl.permits(&alice, FilesAction::Share));
+        assert!(!acl.permits(&bob, FilesAction::Read));
+        acl.readers.insert(bob.actor.clone());
+        assert!(acl.permits(&bob, FilesAction::Read));
+        assert!(!acl.permits(&bob, FilesAction::Write));
+        assert!(!acl.permits(&bob, FilesAction::Share));
+        assert!(!acl.permits(&mallory, FilesAction::Read));
+        acl.readers.remove(&bob.actor);
+        assert!(!acl.permits(&bob, FilesAction::Read));
     }
 
     #[cfg(feature = "vfs")]
