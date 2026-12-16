@@ -28,7 +28,8 @@
 //! ```
 
 use super::{
-    Anycast, Error, MAX_LEASE_SECS, Result, SporeCommand, Surface, SurfaceKind, default_lease_secs,
+    Anycast, Error, MAX_LEASE_SECS, Plugin, Result, SporeCommand, Surface, SurfaceKind,
+    default_lease_secs,
 };
 use std::collections::BTreeSet;
 
@@ -52,6 +53,13 @@ pub struct SoilManifest {
     pub homepage: Option<String>,
     pub description: Option<String>,
     pub module: Option<String>,
+    /// The source declaration of the surface a bare launch opens, plus its
+    /// optional presentation overrides. When absent, the reader derives the
+    /// same conservative default from `surfaces` that it used before launch
+    /// declarations were carried.
+    pub launch: Option<SoilLaunch>,
+    /// The native sidecar behind a wasm adapter, if the package ships one.
+    pub plugin: Option<Plugin>,
     pub anycast: Option<Anycast>,
     pub surfaces: Vec<Surface>,
     /// Declared grants: the request half of consent. The host decides.
@@ -60,6 +68,16 @@ pub struct SoilManifest {
     pub web: Option<crate::spore::Web>,
     /// Commands this Spore installs into a shell's virtual PATH.
     pub commands: Vec<SporeCommand>,
+}
+
+/// A `(launch ...)` form. All fields are optional so an older source manifest
+/// keeps its derived default; a declared field is never silently discarded.
+#[derive(Debug, Clone, Default)]
+pub struct SoilLaunch {
+    pub default: Option<String>,
+    pub surfaces: Vec<String>,
+    pub canvas_module: Option<String>,
+    pub native: Option<String>,
 }
 
 impl SoilManifest {
@@ -87,6 +105,8 @@ impl SoilManifest {
         let mut homepage = None;
         let mut description = None;
         let mut module = None;
+        let mut launch = None;
+        let mut plugin = None;
         let mut anycast = None;
         let mut surfaces = Vec::new();
         let mut grants = std::collections::BTreeMap::new();
@@ -105,6 +125,15 @@ impl SoilManifest {
             }
             match key.as_str() {
                 "schema" => schema = Some(number(items.get(1), "schema")?),
+                "kind" => {
+                    let kind = string(items.get(1))
+                        .ok_or_else(|| Error::Invalid("spore kind needs a value".into()))?;
+                    if kind != "spore" {
+                        return Err(Error::Invalid(format!(
+                            "spore.soil kind {kind:?} is not \"spore\""
+                        )));
+                    }
+                }
                 "id" => id = string(items.get(1)),
                 "name" => name = string(items.get(1)),
                 "version" => version = string(items.get(1)),
@@ -112,7 +141,29 @@ impl SoilManifest {
                 "summary" => summary = string(items.get(1)),
                 "homepage" => homepage = string(items.get(1)),
                 "description" => description = string(items.get(1)),
-                "module" => module = string(items.get(1)),
+                "module" => {
+                    module =
+                        match items.get(1) {
+                            Some(Sexp::List(inner)) => {
+                                if string(inner.first()).as_deref() != Some("path") {
+                                    return Err(Error::Invalid(
+                                        "module list must be (path \"...\")".into(),
+                                    ));
+                                }
+                                Some(string(inner.get(1)).ok_or_else(|| {
+                                    Error::Invalid("module path needs a value".into())
+                                })?)
+                            }
+                            Some(other) => Some(string(Some(other)).ok_or_else(|| {
+                                Error::Invalid("module needs a path string".into())
+                            })?),
+                            None => {
+                                return Err(Error::Invalid("module needs a path".into()));
+                            }
+                        }
+                }
+                "launch" => launch = Some(parse_launch(items)?),
+                "plugin" => plugin = Some(parse_plugin(items)?),
                 "anycast" => anycast = parse_anycast(items)?,
                 "surfaces" => surfaces = parse_surfaces(items)?,
                 // (commands (command (name "say") (summary "…") (module "bin/say.wasm")) ...)
@@ -199,6 +250,8 @@ impl SoilManifest {
             homepage,
             description,
             module,
+            launch,
+            plugin,
             anycast,
             surfaces,
             grants,
@@ -206,6 +259,73 @@ impl SoilManifest {
             commands,
         })
     }
+}
+
+fn parse_plugin(items: &[Sexp]) -> Result<Plugin> {
+    let Some(Sexp::List(inner)) = items.get(1) else {
+        return Err(Error::Invalid(
+            "plugin must be (plugin (sidecar \"...\"))".into(),
+        ));
+    };
+    if items.len() != 2 || string(inner.first()).as_deref() != Some("sidecar") {
+        return Err(Error::Invalid(
+            "plugin must contain exactly one (sidecar \"...\") form".into(),
+        ));
+    }
+    let sidecar = string(inner.get(1))
+        .ok_or_else(|| Error::Invalid("plugin sidecar needs a value".into()))?;
+    if sidecar.trim().is_empty() {
+        return Err(Error::Invalid("plugin sidecar must not be empty".into()));
+    }
+    Ok(Plugin {
+        sidecar: Some(sidecar),
+    })
+}
+
+fn parse_launch(items: &[Sexp]) -> Result<SoilLaunch> {
+    let mut launch = SoilLaunch::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for field in items.iter().skip(1) {
+        let Sexp::List(pair) = field else {
+            return Err(Error::Invalid(
+                "launch fields must be (key value) forms".into(),
+            ));
+        };
+        let Some(Sexp::Atom(key)) = pair.first() else {
+            return Err(Error::Invalid("launch field has no key".into()));
+        };
+        if !seen.insert(key.clone()) {
+            return Err(Error::Invalid(format!(
+                "launch field {key:?} is declared twice"
+            )));
+        }
+        let value = |name: &str| {
+            string(pair.get(1))
+                .ok_or_else(|| Error::Invalid(format!("launch {name} needs a value")))
+        };
+        match key.as_str() {
+            "default" => launch.default = Some(value("default")?),
+            "surfaces" => {
+                let surfaces = strings(pair.get(1));
+                if surfaces.is_empty() {
+                    return Err(Error::Invalid(
+                        "launch surfaces needs at least one value".into(),
+                    ));
+                }
+                launch.surfaces = surfaces;
+            }
+            "canvas-module" | "canvas_module" => {
+                launch.canvas_module = Some(value("canvas-module")?);
+            }
+            "native" => launch.native = Some(value("native")?),
+            other => {
+                return Err(Error::Invalid(format!(
+                    "launch has unknown field {other:?}"
+                )));
+            }
+        }
+    }
+    Ok(launch)
 }
 
 /// A package name derived from an id when the manifest does not spell one out.
@@ -638,6 +758,68 @@ mod tests {
         assert_eq!(manifest.surfaces[0].kind, SurfaceKind::Web);
         assert!(manifest.grants.contains_key("soil:vfs"));
         assert!(manifest.grants.contains_key("soil:vfs-mut"));
+    }
+
+    #[test]
+    fn reads_declared_launch_and_plugin_without_dropping_them() {
+        let manifest = SoilManifest::parse(
+            r#"(spore
+                 (id "fpl.demo") (name "demo") (version "0.1.0")
+                 (license "MIT") (summary "demo")
+                 (module (path "module.wasm"))
+                 (plugin (sidecar "sidecar/demo"))
+                 (surfaces (surface "canvas" (kind "canvas") (entry "ui/main.lua")))
+                 (launch (default "canvas") (surfaces "canvas")))"#,
+        )
+        .expect("a soil manifest");
+        let launch = manifest.launch.expect("declared launch");
+        assert_eq!(launch.default.as_deref(), Some("canvas"));
+        assert_eq!(launch.surfaces, vec!["canvas"]);
+        assert_eq!(
+            manifest.plugin.expect("declared plugin").sidecar.as_deref(),
+            Some("sidecar/demo")
+        );
+    }
+
+    #[test]
+    fn accepts_the_legacy_spore_kind_marker() {
+        let manifest = SoilManifest::parse(
+            r#"(spore (schema 1) (kind "spore") (id "fpl.studio") (version "0.1.0")
+                 (license "MIT") (summary "studio"))"#,
+        )
+        .expect("the existing source marker is accepted");
+        assert_eq!(manifest.id, "fpl.studio");
+        assert!(
+            SoilManifest::parse(
+                r#"(spore (kind "not-a-spore") (id "fpl.studio") (version "0.1.0"))"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn module_and_plugin_forms_fail_closed() {
+        for source in [
+            r#"(spore (id "acme:site") (version "0.1.0") (module (path)))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (module (foo "module.wasm")))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (plugin))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (plugin (sidecar)))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (plugin (sidecar "x") (unknown "y")))"#,
+        ] {
+            assert!(SoilManifest::parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn launch_rejects_unknown_duplicate_or_valueless_fields() {
+        for source in [
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (defualt "canvas")))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (default "canvas") (default "web")))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (default)))"#,
+            r#"(spore (id "acme:site") (version "0.1.0") (launch (surfaces)))"#,
+        ] {
+            assert!(SoilManifest::parse(source).is_err(), "{source}");
+        }
     }
 
     #[test]
