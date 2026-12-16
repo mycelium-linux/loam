@@ -28,7 +28,8 @@
 //! ```
 
 use super::{
-    Anycast, Error, MAX_LEASE_SECS, Result, SporeCommand, Surface, SurfaceKind, default_lease_secs,
+    Action, Anycast, Error, MAX_LEASE_SECS, Operation, OperationEffect, OperationRisk, Result,
+    SporeCommand, Surface, SurfaceKind, default_lease_secs,
 };
 use std::collections::BTreeSet;
 
@@ -60,6 +61,10 @@ pub struct SoilManifest {
     pub web: Option<crate::spore::Web>,
     /// Commands this Spore installs into a shell's virtual PATH.
     pub commands: Vec<SporeCommand>,
+    /// Declared actions this Spore offers to the action bus.
+    pub actions: Vec<Action>,
+    /// Declarative operations projected to CLI and MCP.
+    pub operations: Vec<Operation>,
 }
 
 impl SoilManifest {
@@ -92,6 +97,8 @@ impl SoilManifest {
         let mut grants = std::collections::BTreeMap::new();
         let mut web = None;
         let mut commands = Vec::new();
+        let mut actions = Vec::new();
+        let mut operations = Vec::new();
         let mut seen = BTreeSet::new();
         for field in spore.iter().skip(1) {
             let Sexp::List(items) = field else {
@@ -117,6 +124,8 @@ impl SoilManifest {
                 "surfaces" => surfaces = parse_surfaces(items)?,
                 // (commands (command (name "say") (summary "…") (module "bin/say.wasm")) ...)
                 "commands" => commands = parse_commands(items)?,
+                "actions" => actions = parse_actions(items)?,
+                "operations" => operations = parse_operations(items)?,
                 // (grants ("soil:vfs" "why it is needed") ...)
                 "grants" => {
                     let mut grant_names = BTreeSet::new();
@@ -204,6 +213,8 @@ impl SoilManifest {
             grants,
             web,
             commands,
+            actions,
+            operations,
         })
     }
 }
@@ -409,6 +420,191 @@ fn parse_commands(items: &[Sexp]) -> Result<Vec<SporeCommand>> {
         });
     }
     Ok(commands)
+}
+
+fn parse_bool(value: Option<&Sexp>, field: &str) -> Result<bool> {
+    match string(value).as_deref() {
+        Some("true" | "#t" | "1") => Ok(true),
+        Some("false" | "#f" | "0") => Ok(false),
+        _ => Err(Error::Invalid(format!("{field} must be a boolean"))),
+    }
+}
+
+/// Declared actions this Spore offers to the action bus.
+///
+/// ```soil
+/// (actions
+///   (action (id "mail.read") (title "Mark read") (input "mail/thread-ref@1")
+///           (requires ("soil:records.write")) (callers ("human" "agent"))
+///           (expose ("ui" "mcp")) (idempotent #t)))
+/// ```
+fn parse_actions(items: &[Sexp]) -> Result<Vec<Action>> {
+    let mut actions = Vec::new();
+    let mut ids = BTreeSet::new();
+    for item in items.iter().skip(1) {
+        let Sexp::List(action) = item else {
+            return Err(Error::Invalid("action must be a list".into()));
+        };
+        let Some(Sexp::Atom(head)) = action.first() else {
+            return Err(Error::Invalid("action needs a name".into()));
+        };
+        if head != "action" {
+            return Err(Error::Invalid(format!("unknown action form {head:?}")));
+        }
+        let (mut id, mut title, mut input) = (None, None, None);
+        let mut requires = Vec::new();
+        let mut callers = Vec::new();
+        let mut expose = Vec::new();
+        let mut idempotent = false;
+        let mut seen = BTreeSet::new();
+        for field in action.iter().skip(1) {
+            let Sexp::List(pair) = field else {
+                return Err(Error::Invalid("action field must be a list".into()));
+            };
+            let Some(Sexp::Atom(key)) = pair.first() else {
+                return Err(Error::Invalid("action field needs a name".into()));
+            };
+            if !seen.insert(key.clone()) {
+                return Err(Error::Invalid(format!("duplicate action field {key:?}")));
+            }
+            match key.as_str() {
+                "id" => id = string(pair.get(1)),
+                "title" => title = string(pair.get(1)),
+                "input" => input = string(pair.get(1)),
+                "requires" => requires = strings(pair.get(1)),
+                "callers" => callers = strings(pair.get(1)),
+                "expose" => expose = strings(pair.get(1)),
+                "idempotent" => idempotent = parse_bool(pair.get(1), "action idempotent")?,
+                other => return Err(Error::Invalid(format!("unknown action field {other:?}"))),
+            }
+        }
+        let id = id.ok_or_else(|| Error::Invalid("action needs an id".into()))?;
+        if !ids.insert(id.clone()) {
+            return Err(Error::Invalid(format!("duplicate action {id:?}")));
+        }
+        let title = title.ok_or_else(|| Error::Invalid(format!("action {id:?} needs a title")))?;
+        let input =
+            input.ok_or_else(|| Error::Invalid(format!("action {id:?} needs an input schema")))?;
+        actions.push(Action {
+            id,
+            title,
+            input,
+            requires,
+            callers,
+            expose,
+            idempotent,
+        });
+    }
+    Ok(actions)
+}
+
+/// Typed operations projected to the CLI and MCP.
+///
+/// ```soil
+/// (operations
+///   (operation (name "pulse.cron.put") (summary "Create or update a cron")
+///              (input "pulse/cron-put@1") (effect "write") (risk "medium")
+///              (requires ("soil:records")) (resource "records:pulse.cron")
+///              (expose ("cli" "mcp")) (idempotent #t)
+///              (command "pulse") (action "pulse.cron.put")))
+/// ```
+fn parse_operations(items: &[Sexp]) -> Result<Vec<Operation>> {
+    let mut operations = Vec::new();
+    let mut names = BTreeSet::new();
+    for item in items.iter().skip(1) {
+        let Sexp::List(operation) = item else {
+            return Err(Error::Invalid("operation must be a list".into()));
+        };
+        let Some(Sexp::Atom(head)) = operation.first() else {
+            return Err(Error::Invalid("operation needs a name".into()));
+        };
+        if head != "operation" {
+            return Err(Error::Invalid(format!("unknown operation form {head:?}")));
+        }
+        let (mut name, mut summary, mut input, mut effect) = (None, None, None, None);
+        let mut output = None;
+        let mut risk = OperationRisk::Low;
+        let mut requires = Vec::new();
+        let mut resource = None;
+        let mut expose = Vec::new();
+        let mut idempotent = false;
+        let mut command = None;
+        let mut action = None;
+        let mut seen = BTreeSet::new();
+        for field in operation.iter().skip(1) {
+            let Sexp::List(pair) = field else {
+                return Err(Error::Invalid("operation field must be a list".into()));
+            };
+            let Some(Sexp::Atom(key)) = pair.first() else {
+                return Err(Error::Invalid("operation field needs a name".into()));
+            };
+            if !seen.insert(key.clone()) {
+                return Err(Error::Invalid(format!("duplicate operation field {key:?}")));
+            }
+            match key.as_str() {
+                "name" => name = string(pair.get(1)),
+                "summary" => summary = string(pair.get(1)),
+                "input" => input = string(pair.get(1)),
+                "output" => output = string(pair.get(1)),
+                "effect" => {
+                    effect = Some(match string(pair.get(1)).as_deref() {
+                        Some("read") => OperationEffect::Read,
+                        Some("write") => OperationEffect::Write,
+                        Some("external") => OperationEffect::External,
+                        other => {
+                            return Err(Error::Invalid(format!(
+                                "operation effect {other:?} must be read, write or external"
+                            )));
+                        }
+                    });
+                }
+                "risk" => {
+                    risk = match string(pair.get(1)).as_deref() {
+                        Some("low") => OperationRisk::Low,
+                        Some("medium") => OperationRisk::Medium,
+                        Some("high") => OperationRisk::High,
+                        other => {
+                            return Err(Error::Invalid(format!(
+                                "operation risk {other:?} must be low, medium or high"
+                            )));
+                        }
+                    };
+                }
+                "requires" => requires = strings(pair.get(1)),
+                "resource" => resource = string(pair.get(1)),
+                "expose" => expose = strings(pair.get(1)),
+                "idempotent" => idempotent = parse_bool(pair.get(1), "operation idempotent")?,
+                "command" => command = string(pair.get(1)),
+                "action" => action = string(pair.get(1)),
+                other => return Err(Error::Invalid(format!("unknown operation field {other:?}"))),
+            }
+        }
+        let name = name.ok_or_else(|| Error::Invalid("operation needs a name".into()))?;
+        if !names.insert(name.clone()) {
+            return Err(Error::Invalid(format!("duplicate operation {name:?}")));
+        }
+        let summary =
+            summary.ok_or_else(|| Error::Invalid(format!("operation {name:?} needs a summary")))?;
+        let input = input
+            .ok_or_else(|| Error::Invalid(format!("operation {name:?} needs an input schema")))?;
+        let effect =
+            effect.ok_or_else(|| Error::Invalid(format!("operation {name:?} needs an effect")))?;
+        operations.push(Operation {
+            name,
+            summary,
+            input,
+            output,
+            effect,
+            risk,
+            requires,
+            resource,
+            expose,
+            idempotent,
+            command,
+            action,
+        });
+    }
+    Ok(operations)
 }
 
 fn number(value: Option<&Sexp>, field: &str) -> Result<u32> {
@@ -735,6 +931,43 @@ vfs_root = "notes"
             from_toml.web.as_ref().map(|web| &web.vfs_root),
             from_soil.web.as_ref().map(|web| &web.vfs_root)
         );
+    }
+
+    #[test]
+    fn reads_declared_actions_and_operations() {
+        let source = r#"
+(spore
+  (id "dev.test.ops")
+  (version "0.1.0")
+  (schema 1)
+  (grants ("soil:records" "read the pulse cron collection"))
+  (commands (command (name "pulse") (summary "Pulse CLI") (module "bin/pulse.wasm")))
+  (actions
+    (action (id "pulse.cron.put") (title "Create or update a cron")
+            (input "pulse/cron-put@1") (requires ("soil:records"))
+            (callers ("human" "agent")) (expose ("ui" "mcp")) (idempotent #t)))
+  (operations
+    (operation (name "pulse.cron.put") (summary "Create or update a cron")
+               (input "pulse/cron-put@1") (effect "write") (risk "medium")
+               (requires ("soil:records")) (resource "records:pulse.cron")
+               (expose ("cli" "mcp")) (idempotent #t)
+               (command "pulse") (action "pulse.cron.put"))))
+"#;
+        let manifest =
+            crate::spore::Manifest::from_soil(SoilManifest::parse(source).unwrap()).unwrap();
+        manifest.validate().expect("valid operations");
+        assert_eq!(manifest.actions.len(), 1);
+        assert!(manifest.actions[0].idempotent);
+        assert_eq!(manifest.actions[0].expose, vec!["ui", "mcp"]);
+        assert_eq!(manifest.operations.len(), 1);
+        let operation = &manifest.operations[0];
+        assert_eq!(operation.name, "pulse.cron.put");
+        assert_eq!(operation.effect, crate::spore::OperationEffect::Write);
+        assert_eq!(operation.risk, crate::spore::OperationRisk::Medium);
+        assert_eq!(operation.resource.as_deref(), Some("records:pulse.cron"));
+        assert_eq!(operation.expose, vec!["cli", "mcp"]);
+        assert_eq!(operation.command.as_deref(), Some("pulse"));
+        assert_eq!(operation.action.as_deref(), Some("pulse.cron.put"));
     }
 
     #[test]

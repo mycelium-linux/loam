@@ -100,6 +100,7 @@ pub mod local_identity;
 #[cfg(feature = "wasi")]
 pub mod log;
 pub mod metrics;
+pub mod operations;
 pub mod packages;
 #[cfg(any(feature = "http", feature = "wasi"))]
 mod policy;

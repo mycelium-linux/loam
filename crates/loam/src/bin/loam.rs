@@ -22,6 +22,8 @@ commands:
   doctor [--root DIR] [ID] [--json] read-only install/lifecycle diagnosis
   repair [--root DIR] [ID] [--json] repair managed drift to known-good, preserving data
   status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
+  operations [--root DIR]... [--json]
+                                  list manifest-declared operations from active generations
   image plan PATH [--root DIR]... [--json]
                                   build the granted WIT/provider host plan for an image Spore
   package detect|plan|install ... platform package-provider detection/plan (typed argv)
@@ -114,6 +116,7 @@ fn run() -> Result<()> {
         "image" => image_cli(&args[1..]),
         "package" => soil::packages::cli(&args[1..]),
         "status" => status_cli(&args[1..]),
+        "operations" => operations_cli(&args[1..]),
         "rollback" => rollback_cli(&args[1..]),
         "plugin" => soil::command::plugin::cli(&args[1..]),
         "edit" => std::process::exit(soil::edit::run(&args[1..])),
@@ -783,6 +786,72 @@ fn status_cli(args: &[String]) -> Result<()> {
             if record.warm { "yes" } else { "no" },
             record.root.display()
         );
+    }
+    Ok(())
+}
+
+fn operations_cli(args: &[String]) -> Result<()> {
+    let mut roots = Vec::new();
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                roots.push(std::path::PathBuf::from(
+                    args.get(i + 1).context("--root DIR")?,
+                ));
+                i += 2;
+            }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            other => bail!("unknown operations option {other}"),
+        }
+    }
+    if roots.is_empty() {
+        roots = default_roots();
+    }
+    let catalog = soil::operations::list_roots(&roots)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&catalog)?);
+        return Ok(());
+    }
+    if catalog.operations.is_empty() {
+        println!("no active operations");
+    } else {
+        println!(
+            "{:<28} {:<8} {:<12} {:<24} EXPOSE",
+            "OPERATION", "EFFECT", "RISK", "PACKAGE"
+        );
+        for operation in &catalog.operations {
+            println!(
+                "{:<28} {:<8} {:<12} {:<24} {}",
+                operation.name,
+                match operation.effect {
+                    soil::spore::OperationEffect::Read => "read",
+                    soil::spore::OperationEffect::Write => "write",
+                    soil::spore::OperationEffect::External => "external",
+                },
+                match operation.risk {
+                    soil::spore::OperationRisk::Low => "low",
+                    soil::spore::OperationRisk::Medium => "medium",
+                    soil::spore::OperationRisk::High => "high",
+                },
+                operation.package,
+                operation.expose.join(",")
+            );
+        }
+    }
+    for conflict in &catalog.conflicts {
+        println!(
+            "conflict: {} claimed by {}",
+            conflict.name,
+            conflict.packages.join(", ")
+        );
+    }
+    for skipped in &catalog.skipped {
+        println!("skipped: {skipped}");
     }
     Ok(())
 }
