@@ -54,6 +54,8 @@ pub const DEFAULT_MAX_INSTANCES: usize = 8;
 pub enum Request {
     Ping,
     List,
+    /// Installed manifest `[[operations]]` projected from active generations.
+    Operations,
     /// Aggregate health for every instance this daemon owns, plus host facts.
     Status,
     Inspect {
@@ -1495,6 +1497,10 @@ impl Daemon {
     fn handle(self: &Arc<Self>, request: Request) -> Value {
         match request {
             Request::Ping => ok(json!({"pong": true})),
+            Request::Operations => match crate::operations::list_roots(&self.roots) {
+                Ok(catalog) => ok(json!(catalog)),
+                Err(failure) => error(format!("{failure:#}")),
+            },
             Request::Status => self.status(),
             Request::List => {
                 let instances: Vec<_> = self
