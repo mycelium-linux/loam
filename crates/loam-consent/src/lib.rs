@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod bound;
+pub mod geode_handoff;
 
 /// The effect class carried by a consent request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
