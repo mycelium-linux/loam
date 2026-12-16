@@ -225,19 +225,49 @@ impl RecordsBookHost {
         Ok(value)
     }
 
+    fn whole_book(&self) -> bool {
+        self.collection == "*"
+    }
+
     fn key(&self, key: &records::Key) -> Result<String, records::Error> {
-        if key.collection != self.collection || key.id.is_empty() {
+        if key.id.is_empty() {
+            return Err(records::Error::Invalid);
+        }
+        if self.whole_book() {
+            // Whole-book binding: the guest collection scopes entity ids the
+            // same way the native Theseus Soil host does. This lets one Spore
+            // read several collections (director lanes, sprint state, ...)
+            // without exposing host paths or opening a second store.
+            if key.collection.is_empty() {
+                return Ok(key.id.clone());
+            }
+            return Ok(format!("{}:{}", key.collection, key.id));
+        }
+        if key.collection != self.collection {
             return Err(records::Error::Invalid);
         }
         Ok(key.id.clone())
     }
 
-    fn entry(&self, record: Record) -> records::Entry {
+    fn entry_for(&self, collection: &str, record: Record) -> records::Entry {
         let body = serde_json::to_vec(&record.fields).unwrap_or_default();
+        let id = if self.whole_book() && !collection.is_empty() {
+            record
+                .entity_id
+                .strip_prefix(&format!("{collection}:"))
+                .unwrap_or(&record.entity_id)
+                .to_string()
+        } else {
+            record.entity_id.clone()
+        };
         records::Entry {
             key: records::Key {
-                collection: self.collection.clone(),
-                id: record.entity_id,
+                collection: if self.whole_book() {
+                    collection.to_string()
+                } else {
+                    self.collection.clone()
+                },
+                id,
             },
             schema: record.schema_id,
             revision: record.updated_hlc,
@@ -246,6 +276,15 @@ impl RecordsBookHost {
             deleted: record.deleted,
             body,
         }
+    }
+
+    fn entry(&self, record: Record) -> records::Entry {
+        let collection = if self.whole_book() {
+            String::new()
+        } else {
+            self.collection.clone()
+        };
+        self.entry_for(&collection, record)
     }
 }
 
@@ -410,7 +449,7 @@ impl records::Host for RecordsBookHost {
                 .get(&self.book, &id)
                 .map_err(|_| records::Error::NotFound)?
         };
-        Ok(self.entry(record))
+        Ok(self.entry_for(&key.collection, record))
     }
 
     fn scan(
@@ -419,11 +458,53 @@ impl records::Host for RecordsBookHost {
         cursor: Option<String>,
         limit: u32,
     ) -> Result<records::Page, records::Error> {
-        if collection != self.collection {
+        if !self.whole_book() && collection != self.collection {
             return Err(records::Error::Invalid);
         }
         if limit == 0 || limit > MAX_PAGE {
             return Err(records::Error::OverBudget);
+        }
+        if self.whole_book() {
+            let prefix = if collection.is_empty() {
+                String::new()
+            } else {
+                format!("{collection}:")
+            };
+            let seek = match (&cursor, collection.is_empty()) {
+                (Some(cursor), false) => Some(format!("{prefix}{cursor}")),
+                (Some(cursor), true) => Some(cursor.clone()),
+                (None, false) => Some(prefix.clone()),
+                (None, true) => None,
+            };
+            let records = {
+                let store = self.store.lock().expect("records store poisoned");
+                store
+                    .scan_records(&self.book, seek.as_deref(), limit as usize + 2)
+                    .map_err(|error| store_error("records store", error))?
+            };
+            let mut entries: Vec<Record> = Vec::new();
+            let mut next = None;
+            for record in records {
+                if !collection.is_empty() && !record.entity_id.starts_with(&prefix) {
+                    break;
+                }
+                if entries.len() == limit as usize {
+                    next = Some(
+                        record
+                            .entity_id
+                            .strip_prefix(&prefix)
+                            .unwrap_or(&record.entity_id)
+                            .to_string(),
+                    );
+                    break;
+                }
+                entries.push(record);
+            }
+            let page = entries
+                .into_iter()
+                .map(|record| self.entry_for(&collection, record))
+                .collect();
+            return Ok(records::Page { entries: page, next });
         }
         let records = {
             let store = self.store.lock().expect("records store poisoned");
@@ -509,7 +590,7 @@ impl records::Host for RecordsBookHost {
             .get(&self.book, &id)
             .map_err(|error| store_error(&format!("read back {id}"), error))?;
         drop(store);
-        Ok(self.entry(record))
+        Ok(self.entry_for(&entry.key.collection, record))
     }
 
     fn compare_and_swap(
@@ -529,7 +610,7 @@ impl records::Host for RecordsBookHost {
 
         let mut store = self.store.lock().expect("records store poisoned");
         let current = store.get(&self.book, &id).ok();
-        let current_entry = current.as_ref().map(|record| self.entry(record.clone()));
+        let current_entry = current.as_ref().map(|record| self.entry_for(&key.collection, record.clone()));
         let matches = match (&expected, &current) {
             (None, None) => true,
             // A tombstone is absent for create-if-absent semantics.
@@ -574,7 +655,7 @@ impl records::Host for RecordsBookHost {
         drop(store);
         Ok(records::CasResult {
             applied: true,
-            entry: self.entry(record),
+            entry: self.entry_for(&key.collection, record),
         })
     }
 
