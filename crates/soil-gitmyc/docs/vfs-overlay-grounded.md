@@ -4,96 +4,92 @@ Task: `mcp-868b9ea311e2c57d` (Avery). Companion read-only audit:
 `mcp-cb6cf1ea5ec5e599`; this note records only what this lane verified and
 changed, not a duplicate inventory.
 
+> Correction applied: gitmycd/VFS worktree recording is the existing system,
+> not a greenfield slice. This change wires the built pieces together and fixes
+> only missing key/routing, ref-CAS/conflict coverage, and blocker integration.
+> No second object store, no second Git implementation, no new push daemon.
+
 ## Owning repo choice
 
-Candidates seen on this host:
-
-1. **`github.com/mycelium-linux/soil` — chosen.** Clean worktree
+1. **`github.com/mycelium-linux/soil` — chosen for wiring.** Clean worktree
    `/home/ajmwagar/work/gitmyc-vfs-overlay-1217` from `origin/main`
-   `688d41de2626a036d728c993e81f1d1f68818d94`. `crates/soil-gitmyc` is now on
-   main through PR #284 merge `e17d5c5b48e3892c979853edcfe6b9d1285092ff`
-   (port commits `30ef6ff`, `90dbd94`, `0cdd8d2c8ef24fb1cadbd8448fd0826384fbba7f`).
-   This is the gitmycd lifecycle/CLI owning tree and the live OTA canary is
-   `0.1.0-gitmyc.0cdd8d2`.
+   `688d41de2626a036d728c993e81f1d1f68818d94`. `crates/soil-gitmyc` is on main
+   through PR #284 merge `e17d5c5b48e3892c979853edcfe6b9d1285092ff` (port
+   commits `30ef6ff`, `90dbd94`, `0cdd8d2c8ef24fb1cadbd8448fd0826384fbba7f`).
+   Tag `v0.1.0-soil-smyx.3` points at `e17d5c5`; the OTA gitmycd canary version
+   is `0.1.0-gitmyc.0cdd8d2`.
 2. **`github.com/mycelium-linux/fungos-vfs` — consumed, not edited.** Local
    source `/home/ajmwagar/fungos-vfs-sync`, `origin/main`
    `34846178bee3ebb1d8d8b6f197aba180938aeff0` (PR #21 merge `3484617`, carrying
-   `a85f84c` deletions and `1ac131d` staged-index state). It already owns the
-   VFS worktree recording sidecar `fungos.worktree.recording.v1`; we bump
-   `soil-gitmyc` to this revision instead of reimplementing recording.
+   `a85f84c` deletions and `1ac131d` staged-index state). It owns
+   `src/worktree.rs`, the `fungos.worktree.recording.v1` sidecar, CAS blobs,
+   lease/journal and resume conflict refusal. We bump `soil-gitmyc` to this
+   revision rather than reimplementing recording.
 3. `/home/ajmwagar/soil-gitmyc-src` and `/home/ajmwagar/soil-gitmyc-wt` are
    extracted/build snapshots, not git checkouts; not used as the authority.
 
-The existing design note is `/home/ajmwagar/Projects/gitmycd-vfs-delta-design.md`
-(copy at `/home/ajmwagar/Projects/git/gitmycd-vfs-delta-design.md`).
+Existing design note: `/home/ajmwagar/Projects/gitmycd-vfs-delta-design.md`
+(copy `/home/ajmwagar/Projects/git/gitmycd-vfs-delta-design.md`).
 
-## What already exists (verified, not rebuilt)
+## Proven existing system with receipts
 
-| Capability | Where / evidence | Live vs fixture/unwired |
+| Capability | Where / receipt | Live vs fixture/unwired |
 |---|---|---|
-| gitmycd forge, capabilities, local git commands | `crates/soil-gitmyc` on soil main (`e17d5c5`, `0cdd8d2`); local commands `status/diff/diff-vfs/reset/apply/commit/join`, `mount-local` | **Live**: OTA activation record `/home/ajmwagar/.mycelium/software/gitmycd/last-activation.json` reports `0.1.0-gitmyc.0cdd8d2`, `verified_service: true`; health on `127.0.0.1:46103` and legacy `100.80.85.86:18200` both returned `{"capability":"gitmyc1","ok":true}` read-only. Fleet agora/pris/batty OTA canary claim for `v0.1.0-soil-smyx.3` was not re-probed on remote hosts in this lane. |
-| VFS worktree recording (`fungos.worktree.recording.v1`) | `fungos-vfs` main `34846178...` (`src/worktree.rs`); records tracked mods, deletions, untracked, staged-index patch, content-addressed blobs in VFS CAS, lease/journal, resume conflict refusal | **Implemented and tested upstream**, but **unwired in gitmycd** before this slice; soil was pinned to `8ad45a7` which predates PR #21. No second blob store was added. |
-| gitmyc lifecycle e125487 | soil feature ref `origin/feat/gitmyc-lifecycle-main-20261208T061949Z`; `e12548719d74950c82acfbf9cb49d8279812c17a` | **Fixture-only / not merged**: Python `tools/gitmyc-lifecycle` is explicitly reference fixture; Marbles closure adapter unwired. |
-| Lifecycle blockers named in brief | Fixed on that feature ref by `3fb4f6743b53131d679b1c66d039f300a9355560`: bundle verify explicit repo cwd, dirty-with-verified-snapshot still blocks removal, protected refs exact names + explicit namespaces | **Verified now**: exported `3fb4f67` to non-git `/tmp/gitmyc-lifecycle-3fb4f67`; `python3 -m unittest -v test_lifecycle.py` = **19/19 OK**. Still not merged to main. |
-| refs authority / pull requests / replicate / forge policy | `crates/soil-gitmyc/src/{refs,serve,replicate,forge_policy}.rs`; tests in suite | **Live on legacy gitmycd server** per `/home/ajmwagar/artifacts/gitmyc-live-rollout-1211/`; this slice did not alter it. |
+| OTA canary gitmycd `0.1.0-gitmyc.0cdd8d2` (`v0.1.0-soil-smyx.3` lineage) | Read-only SSH/local check of `/home/ajmwagar/.mycelium/software/gitmycd/last-activation.json` on agora-one, pris, batty: all `verified_service:true`, same digest `0efc99f1...`, version `0.1.0-gitmyc.0cdd8d2`. Pris/batty canary processes run from `.../gitmycd/current/gitmycd serve` (local ephemeral ports 54139/37769). Agora local `127.0.0.1:46103` and legacy `100.80.85.86:18200` return `{"capability":"gitmyc1","ok":true}`. | **Live** on three hosts (read-only; nothing restarted/changed). |
+| gitmycd local git/VFS CAS path | `crates/soil-gitmyc/src/local.rs`: `status`, `diff`, `diff-vfs`, `reset`, `apply`, `commit`, `join`; existing tests `local::tests::{mounts_a_local_commit,status_diff_and_reset,applies_a_patch_with_cas,joins_exact_predecessors_with_target_cas_and_reports_conflict,a_join_conflict_aborts_without_leaving_a_merge}`. | **Built and tested**; reused by overlay fold (`LocalRepo::head` and `LocalRepo::commit` CAS) rather than duplicated. |
+| VFS worktree recording sidecar | `fungos-vfs` `34846178...` `src/worktree.rs` `RECORDING_SCHEMA = "fungos.worktree.recording.v1"`; captures tracked mods, deletions, untracked, staged-index patch (`staged.patch`), content-addressed VFS blobs, lease/journal, checkout conflict refusal. | **Built upstream**; was **unwired in gitmycd** and unreachable at soil's old pin `8ad45a7`. Wired now, not reimplemented. |
+| Refs authority CAS + audit | `crates/soil-gitmyc/src/refs.rs` (`Refs::get/update/adopt`, immediate SQLite CAS + audit); existing tests `creating_a_ref_requires_expecting_absence`, `moving_a_ref_is_a_compare_and_swap`, `every_attempt_is_audited_including_the_refusals`, `an_agent_never_lands_a_protected_ref`. | **Built**; overlay fold now optionally updates this existing authority with expected-old CAS and records the receipt (`--refs`). |
+| Immediate peer sync notification | `fungos-vfs` `sync watch` (`src/main.rs`, `request_pull`) with debounce/poll/retry exists in the pinned revision. | **Built upstream**; not a new push daemon. This slice covers edit -> local VFS visibility; peer notification remains existing `fungos-vfs sync watch`. |
+| gitmyc lifecycle e125487 + 3 blockers | `e12548719d...` + `3fb4f674...` (bundle verify explicit repo cwd; dirty-with-verified-snapshot cannot remove; protected refs exact/namespace list). | Both commits are now on this branch (`3ac58da`, `acbd38e`); `python3 -m unittest -v test_lifecycle.py` from non-git cwd = **19/19 OK**. Still reference fixture; production Marbles closure adapter unwired. |
 
-## What was missing and is added here
+## Missing wiring added (not a new storage system)
 
-Before this change gitmycd had no per-worktree dirty overlay keyed by repo +
-worktree + base, no immediate capture watcher, and no commit-fold path. The
-smallest end-to-end slice now lives in `crates/soil-gitmyc/src/overlay.rs`:
+`crates/soil-gitmyc/src/overlay.rs` is an adapter over the existing pieces:
 
-- **Dirty capture** (`gitmycd overlay-capture`): reuses `fungos_vfs::worktree::record`
-  for tracked modifications, deletions, untracked files and staged index state.
-  Writes a keyed manifest at
-  `git/overlays/<repo-identity>/<worktree-id>/<base-sha>/manifest.json` and a
-  receipt beside it. Repo identity is SHA-256 of `remote.origin.url + root
-  commit`; worktree identity is the worktree name label; base is the recording
-  base commit. File contents stay in the VFS content-addressed store (dedupe by
-  content id).
-- **Immediate sync** (`gitmycd overlay-watch`): Linux inotify recursive watcher
-  with bounded debounce (`--debounce-ms`, ceiling `--max-wait-ms`), captures
-  after the quiet window, writes the manifest/receipt, and emits JSON with
-  measured edit-to-VFS-visible latency. Non-Linux has a documented polling
-  fallback only because std has no portable filesystem event API.
-- **Materialize/resume** (`gitmycd overlay-resume`): uses the repository artifact
-  plus the existing VFS recording to create/use a fresh placement at another
-  path and apply the overlay (including deletions and staged-index patch)
-  through `fungos_vfs::worktree::checkout`; conflicts refuse rather than
-  overwrite.
-- **Commit fold** (`gitmycd overlay-fold`): checks repository `HEAD == base`
-  first and returns typed `base_moved` JSON on mismatch; refuses unrelated dirty
-  paths (`unrelated_dirty`) and diverged overlay paths (`worktree_diverged`);
-  commits the exact overlay, reads committed blobs back byte-for-byte, clears
-  the VFS overlay entries + manifest, and non-force pushes with `ls-remote`
-  verification to canonical and mirror remotes.
+- **Dirty capture** (`gitmycd overlay-capture`): calls existing
+  `fungos_vfs::worktree::record` for tracked edits, deletions, untracked files,
+  staged index state and CAS dedupe. Adds only a keyed index/receipt at
+  `git/overlays/<repo-identity>/<worktree-id>/<base-sha>/manifest.json`.
+  Repo identity is SHA-256 of `remote.origin.url + root commit`; worktree
+  identity is the worktree label; base is the recording base SHA.
+- **Immediate local sync** (`gitmycd overlay-watch`): Linux inotify watcher with
+  bounded debounce + max-wait; invokes the same capture path and writes a
+  receipt with measured edit-to-VFS-visible latency. Non-Linux fallback polls
+  only because std has no portable filesystem event API.
+- **Resume/materialize** (`gitmycd overlay-resume`): calls existing
+  `fungos_vfs::worktree::checkout` on a fresh placement from repo artifact +
+  recording (deletions and staged-index patch preserved; conflict refusal kept).
+- **Commit fold** (`gitmycd overlay-fold`): reuses `LocalRepo::head/commit` CAS;
+  typed `base_moved` / `unrelated_dirty` / `worktree_diverged`; commits exact
+  overlay and reads blobs back; clears overlay via existing `record` + prefix
+  cleanup; optionally updates existing `Refs` authority with CAS (`--refs`);
+  non-force pushes canonical + mirror and verifies with `ls-remote`.
 
 ## Tests run
 
 - `cargo test -p soil-gitmyc --locked`: **78 passed** (74 existing + 4 new
-  disposable-repo tests covering edit, delete, untracked, staged/resume,
-  commit-fold + canonical/mirror push readback, typed moved-base conflict, and
-  watcher latency).
+  disposable-repo tests: edit/delete/untracked/staged + resume byte-exact;
+  commit-fold + canonical/mirror push + refs CAS receipt; typed moved-base
+  conflict; watcher latency).
 - `cargo clippy -p soil-gitmyc --all-targets --locked`: clean.
-- Lifecycle fixture `3fb4f67` from non-git exported dir: **19/19 passed**.
-- CLI smoke on a disposable repo: capture -> resume to fresh path (byte compare)
-  -> fold -> origin + mirror both verified; overlay entries after fold = 0.
+- Lifecycle fixture now on branch: `python3 -m unittest -v test_lifecycle.py`
+  from non-git temp export = **19/19 passed**.
+- CLI smoke: capture -> resume (byte compare) -> fold with origin + mirror
+  verified; overlay entries after fold = 0.
 
-Measured watcher latency on disposable repo (100 ms debounce, 800 ms ceiling):
-**147–231 ms** over repeated test runs (edit event to VFS manifest visible,
-including recording and write/re-read).
+Measured watcher latency (100 ms debounce, 800 ms ceiling): **147–231 ms** over
+repeated disposable-repo runs, edit event to VFS manifest visible.
 
 ## Remaining for fleet rollout
 
-1. Review/merge this branch; build a release binary and roll out through the
-   existing OTA canary path (not done here: no production deploy/restart).
-2. Wire watcher lifetime into the per-host service (systemd/user unit) and
-   cross-device sync through existing VFS sync/peer notification; this slice
-   proves local VFS visibility, not a new push daemon.
-3. Fold currently pushes configured git remotes directly (non-force, verified);
-   route through gitmyc refs CAS / forge policy / signed ref records and
-   `replicate` when the overlay lifecycle is promoted.
-4. Merge the lifecycle feature ref `3fb4f67` if its fixtures should live on main;
-   production Marbles closure adapter remains unwired.
-5. Still out of this slice: shallow-boundary edge cases, submodules, LFS,
-   pack-vs-object transfer granularity, symlink/mode capture, retention policy.
+1. Review/merge branch, build release, OTA rollout to hosts (not done here; no
+   production deploy/restart).
+2. Run overlay watcher as a per-host service and pair it with existing
+   `fungos-vfs sync watch` for peer pull notification; cross-device live proof
+   beyond the existing `v0.1.0-soil-smyx.3` canary health remains.
+3. Promote fold from optional local `Refs` CAS to the full forge-policy/signed
+   ref-record + `replicate` path for canonical landing.
+4. Merge lifecycle fixture if desired; production Marbles closure adapter still
+   unwired.
+5. Out of slice: shallow boundaries, submodules/LFS, pack-vs-object granularity,
+   symlink/mode capture, retention policy.

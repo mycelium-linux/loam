@@ -20,6 +20,7 @@ The local path is the bridge for Theseus: mount a checkout into VFS, edit throug
   bounded debounce and reports measured edit-to-VFS-visible latency.
 - `gitmycd overlay-resume ... --path <fresh>` creates/resumes a fresh placement
   from the repo artifact plus overlay, preserving staged state and deletions.
-- `gitmycd overlay-fold ... [--push <remote>]...` refuses a moved base with typed
-  `base_moved`, commits the overlay, clears it, and non-force pushes canonical +
-  mirror with readback verification.
+- `gitmycd overlay-fold ... [--push <remote>]... [--refs <sqlite>]` reuses the
+  local commit CAS, refuses a moved base with typed `base_moved`, commits the
+  overlay, clears it, optionally CAS-updates the existing gitmyc refs authority,
+  and non-force pushes canonical + mirror with readback verification.
