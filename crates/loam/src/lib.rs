@@ -124,6 +124,10 @@ pub mod unibus;
 #[cfg(feature = "vfs")]
 pub mod vfs_host;
 #[cfg(feature = "wasi")]
+pub mod vpn_ipc;
+#[cfg(feature = "wasi")]
+pub mod vpn_netns;
+#[cfg(feature = "wasi")]
 pub mod web;
 
 #[cfg(feature = "wasi")]

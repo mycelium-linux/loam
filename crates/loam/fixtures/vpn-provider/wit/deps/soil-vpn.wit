@@ -1,0 +1,270 @@
+// Bounded VPN provider/acquisition contract and live-image IPC seam.
+//
+// This extends the proposed Soil VPN profile contract with the typed host-owned
+// broker used between two separate Loam live images. The host owns the bounded
+// MPSC queue, request/reply correlation, cancellation, admission ACL, provider
+// generation fence, and expiring positive network leases. Payload traffic
+// never crosses this mailbox: payloads are tiny control records (capped by the
+// host), and bulk bytes stay in the data plane inside the isolated namespace.
+package soil:vpn@0.1.0;
+
+interface types {
+  enum error {
+    denied,
+    not-found,
+    invalid,
+    unsupported,
+    unavailable,
+    conflict,
+    io,
+    leak-detected,
+    tunnel-lost,
+    not-isolated,
+  }
+
+  enum backend {
+    wireguard,
+    openvpn,
+  }
+
+  enum phase {
+    stopped,
+    starting,
+    up,
+    degraded,
+    failed,
+  }
+
+  enum dns-policy {
+    /// No resolver is reachable; hostname lookups fail closed.
+    disabled,
+    /// Only the configured tunnel-side resolver is allowed.
+    tunnel-only,
+  }
+
+  enum ipv6-policy {
+    /// IPv6 egress is denied unless the tunnel carries it.
+    denied,
+    tunnel-only,
+  }
+
+  /// One endpoint the pre-tunnel default-deny policy may reach. Literal
+  /// address plus port, never a hostname that could leak DNS.
+  record endpoint {
+    transport: string,
+    address: string,
+    port: u16,
+  }
+
+  /// A host-resolvable credential reference. Secrets never cross this boundary.
+  type credential-ref = string;
+
+  record profile {
+    id: string,
+    backend: backend,
+    label: string,
+    /// Process-scoped isolated Linux network namespace. Never the host ns.
+    network-namespace: string,
+    /// Interface inside the isolated namespace, e.g. `wg0` or `tun0`.
+    tunnel-interface: string,
+    /// Local address assigned to the tunnel interface.
+    bind-address: string,
+    /// Must be true; a false value is rejected, never treated as advisory.
+    default-deny-egress: bool,
+    dns-policy: dns-policy,
+    ipv6-policy: ipv6-policy,
+    /// The only pre-tunnel egress allowlist (WireGuard/OpenVPN endpoints).
+    allowed-endpoints: list<endpoint>,
+    /// Host-held Geode handle for the WireGuard/OpenVPN configuration/key.
+    credential: option<credential-ref>,
+  }
+
+  record leak-probe {
+    name: string,
+    passed: bool,
+    detail: option<string>,
+  }
+
+  record attestation {
+    profile-id: string,
+    backend: backend,
+    namespace: string,
+    tunnel-up: bool,
+    default-deny-verified: bool,
+    dns-leak-blocked: bool,
+    ipv6-leak-blocked: bool,
+    udp-leak-blocked: bool,
+    direct-fallback-used: bool,
+    host-network-mutated: bool,
+    tunnel-loss-failed-closed: bool,
+    probes: list<leak-probe>,
+    observed-at-ms: u64,
+  }
+
+  record status {
+    profile-id: string,
+    phase: phase,
+    tunnel-interface: option<string>,
+    detail: option<string>,
+    updated-at-ms: u64,
+  }
+}
+
+interface profile-plugin {
+  use types.{
+    attestation, error, leak-probe, profile, status,
+  };
+
+  /// Validate a profile without touching any interface. Fails closed unless
+  /// the namespace is isolated, default-deny egress is set, and the credential
+  /// is a host reference rather than inline secret material.
+  validate: func(profile: profile) -> result<_, error>;
+
+  /// Bring up the backend inside the profile's isolated namespace. The host
+  /// installs default-deny egress before the tunnel endpoint is reachable.
+  start: func(profile: profile) -> result<status, error>;
+
+  stop: func(profile-id: string) -> result<status, error>;
+  inspect: func(profile-id: string) -> result<status, error>;
+
+  /// Run the bounded leak and tunnel-loss probes and return host evidence. A
+  /// failed probe leaves the profile stopped and fails closed.
+  qualify: func(profile: profile, probes: list<string>) -> result<attestation, error>;
+}
+
+/// Typed bounded MPSC control IPC between the VPN provider live image and the
+/// acquisition live image. The host attests each endpoint's role and principal;
+/// a guest cannot claim the other role or widen its admission.
+interface ipc {
+  enum error {
+    denied,
+    invalid,
+    unavailable,
+    over-budget,
+    stale,
+    cancelled,
+    busy,
+    expired,
+    conflict,
+    tunnel-lost,
+    not-isolated,
+    io,
+  }
+
+  enum role {
+    consumer,
+    provider,
+  }
+
+  enum phase {
+    stopped,
+    starting,
+    up,
+    degraded,
+    failed,
+  }
+
+  enum operation {
+    acquire-lease,
+    renew-lease,
+    revoke-lease,
+    health,
+    qualify,
+  }
+
+  record submit-request {
+    provider-id: string,
+    profile-id: string,
+    generation: u64,
+    operation: operation,
+    lease-id: option<string>,
+    ttl-ms: u64,
+    /// Bounded control metadata only. Data-plane payload bytes are never
+    /// carried in this mailbox.
+    payload: list<u8>,
+  }
+
+  record request {
+    request-id: u64,
+    provider-id: string,
+    profile-id: string,
+    generation: u64,
+    operation: operation,
+    lease-id: option<string>,
+    ttl-ms: u64,
+    payload: list<u8>,
+  }
+
+  record submitted {
+    request-id: u64,
+    provider-id: string,
+    generation: u64,
+  }
+
+  record reply {
+    request-id: u64,
+    provider-id: string,
+    generation: u64,
+    granted: bool,
+    lease-id: option<string>,
+    detail: string,
+    payload: list<u8>,
+  }
+
+  record lease {
+    lease-id: string,
+    provider-id: string,
+    profile-id: string,
+    consumer: string,
+    generation: u64,
+    issued-at-ms: u64,
+    expires-at-ms: u64,
+  }
+
+  record attestation {
+    provider-id: string,
+    generation: u64,
+    namespace: string,
+    tunnel-up: bool,
+    default-deny-verified: bool,
+    dns-leak-blocked: bool,
+    ipv6-leak-blocked: bool,
+    udp-leak-blocked: bool,
+    direct-fallback-used: bool,
+    host-network-mutated: bool,
+    tunnel-loss-failed-closed: bool,
+  }
+
+  record broker-status {
+    provider-id: string,
+    generation: u64,
+    phase: phase,
+    qualified: bool,
+    active-leases: u32,
+    queued: u32,
+    capacity: u32,
+    consumer: string,
+  }
+
+  // Consumer endpoint. Host-attested role=consumer and principal.
+  submit: func(request: submit-request) -> result<submitted, error>;
+  poll: func(request-id: u64) -> result<option<reply>, error>;
+  cancel: func(request-id: u64, generation: u64) -> result<bool, error>;
+  renew-lease: func(lease-id: string, generation: u64, ttl-ms: u64) -> result<lease, error>;
+  revoke-lease: func(lease-id: string, generation: u64) -> result<bool, error>;
+
+  // Provider endpoint. Host-attested role=provider and provider id/generation.
+  qualify-provider: func(attestation: attestation) -> result<broker-status, error>;
+  heartbeat: func(provider-id: string, generation: u64, ttl-ms: u64) -> result<u64, error>;
+  next-request: func(provider-id: string, generation: u64) -> result<option<request>, error>;
+  complete-request: func(reply: reply) -> result<broker-status, error>;
+  broker-state: func(provider-id: string) -> result<broker-status, error>;
+}
+
+world host {
+  import ipc;
+}
+
+world guest {
+  import ipc;
+}
