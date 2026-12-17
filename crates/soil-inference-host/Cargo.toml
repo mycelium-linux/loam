@@ -16,6 +16,7 @@ soil-inference = { path = "../soil-inference" }
 soil-scrub = { path = "../soil-scrub" }
 ureq = { version = "2", features = ["json"] }
 wasmtime = { version = "50", features = ["anyhow"] }
+webpki-roots = "0.26"
 
 [dev-dependencies]
 tempfile = "3"
