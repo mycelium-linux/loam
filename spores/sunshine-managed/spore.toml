@@ -37,6 +37,9 @@ usage = [
   "sunshine-managed-adapter.sh stop",
   "python3 scripts/sunshine-managed-client.py --help",
   "canvas-cemu [-g /path/to/game-or-homebrew]",
+  "canvas-game-inventory.py scan --home ~",
+  "canvas-game-inventory.py record  # optional; uses existing VFS/Records book",
+  "canvas-game-launch.sh native|wine|proton|browser ...",
 ]
 man = "docs/man.md"
 
@@ -115,6 +118,26 @@ media_type = "text/markdown"
 [assets.canvas-games]
 path = "resources/canvas-games.json"
 media_type = "application/json"
+
+[assets.canvas-game-launch]
+path = "scripts/canvas-game-launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.canvas-game-inventory]
+path = "scripts/canvas-game-inventory.py"
+media_type = "text/x-python"
+
+[assets.canvas-multistore-fixture]
+path = "tests/fixtures/canvas-games-multistore.json"
+media_type = "application/json"
+
+[assets.canvas-game-inventory-test]
+path = "tests/test_canvas_game_inventory.py"
+media_type = "text/x-python"
+
+[assets.canvas-game-launch-test]
+path = "tests/test_canvas_game_launch.sh"
+media_type = "text/x-shellscript"
 
 [assets.sunshine-input-udev]
 path = "resources/udev/70-sunshine-input-access.rules"

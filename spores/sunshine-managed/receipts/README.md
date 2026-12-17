@@ -126,3 +126,11 @@ Emulator hardware-Vulkan re-verification (2026-12-12, gameplay):
   client count were unchanged across the run; `:94` was stopped afterwards.
 - Xenia gameplay remains untested because no legal homebrew XEX title is
   installed; commercial ROMs/keys were not used.
+
+Non-Steam Arcade inventory (2026-12-16):
+
+- `arcade-nonsteam-inventory-20261216.json` is the read-only Agora One scan of
+  installed itch.io, GOG, Epic/Heroic and standalone desktop manifests. No
+  game was launched, no save was written, no store login/purchase was attempted,
+  and Steam launch resources were preserved. Missing account authorization is
+  recorded in the receipt.

@@ -1,39 +1,56 @@
 {
-  "schema": "fungos.sunshine.canvas-games.v1",
-  "note": "Host-side launch capability for backend-independent Canvas Arcade games. The app command launches the title directly, never an emulator UI. Paths and save roots never leave the host.",
+  "schema": "canvas.arcade.games.v2",
+  "source": "agora-one host Spore dev.fungos.sunshine.managed",
+  "metadata_only": true,
+  "note": "Canonical host-side launch metadata shared with Canvas Arcade. Host paths and save roots never leave the host. The app command launches the title directly, never an emulator UI.",
   "games": [
     {
-      "game_id": "space-game",
+      "id": "space-game",
       "title": "Space Game",
       "platform": "Wii U",
       "license": "MIT",
+      "store": "standalone",
+      "authorization": "open-license",
+      "app": "Cemu Space Game (open-source homebrew)",
       "controller": "gamepad",
-      "content_kind": "cemu_elf",
-      "content": "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf",
-      "save_root": "/home/ajmwagar/.local/share/Cemu/mlc01",
-      "app": "Cemu Space Game (open-source homebrew)"
+      "content": {
+        "kind": "cemu_elf",
+        "reference": "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf",
+        "save_root": "/home/ajmwagar/.local/share/Cemu/mlc01",
+        "launch_adapter": "cemu"
+      }
     },
     {
-      "game_id": "freedoom",
+      "id": "freedoom",
       "title": "Freedoom: Phase 1",
       "platform": "Retro",
       "license": "BSD-3-Clause",
+      "store": "standalone",
+      "authorization": "open-license",
+      "app": "RetroArch Freedoom (open source)",
       "controller": "gamepad",
-      "content_kind": "libretro",
-      "content": "/usr/share/games/doom/freedoom1.wad",
-      "save_root": "/home/ajmwagar/.local/share/retroarch/saves",
-      "app": "RetroArch Freedoom (open source)"
+      "content": {
+        "kind": "libretro",
+        "reference": "/usr/share/games/doom/freedoom1.wad",
+        "save_root": "/home/ajmwagar/.local/share/retroarch/saves",
+        "launch_adapter": "retroarch"
+      }
     },
     {
-      "game_id": "2048",
+      "id": "2048",
       "title": "2048",
       "platform": "Retro",
       "license": "CC0-1.0",
+      "store": "standalone",
+      "authorization": "open-license",
+      "app": "RetroArch 2048 (public domain)",
       "controller": "gamepad",
-      "content_kind": "libretro",
-      "content": "builtin:2048_libretro",
-      "save_root": "/home/ajmwagar/.local/share/retroarch/saves",
-      "app": "RetroArch 2048 (public domain)"
+      "content": {
+        "kind": "libretro",
+        "reference": "builtin:2048_libretro",
+        "save_root": "/home/ajmwagar/.local/share/retroarch/saves",
+        "launch_adapter": "retroarch"
+      }
     }
   ]
 }

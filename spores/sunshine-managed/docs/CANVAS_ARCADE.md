@@ -128,3 +128,59 @@ this worktree.
 4. Press the physical confirm button (Cross/A) on the controller. Space Game must
    leave the title and render the in-game starfield on the FireTV. Record the
    user's observation; do not label an injected ADB/sendevent press as physical.
+
+## Multi-store inventory and launch adapters (2026-12-16)
+
+`resources/canvas-games.json` now uses the canonical
+`canvas.arcade.games.v2` schema shared with Canvas TV/Studio. Each entry carries
+backend-independent metadata (`store`, `authorization`, `controller`, and
+`content.launch_adapter`) plus host-side content paths/save roots. Existing
+emulator entries and Steam launch resources are unchanged.
+
+Supported content kinds/adapters:
+
+- `native_linux` / `standalone` -> `canvas-game-launch.sh native EXECUTABLE`
+- `wine` -> `canvas-game-launch.sh wine PREFIX EXECUTABLE` (isolated prefix)
+- `proton` -> `canvas-game-launch.sh proton PREFIX EXECUTABLE` (existing Proton)
+- `browser` -> `canvas-game-launch.sh browser PROFILE_ROOT http(s)://URL`
+- existing `cemu`, `xenia`, `retroarch` adapters remain untouched.
+
+### Read-only installed-manifest inventory
+
+```sh
+python3 scripts/canvas-game-inventory.py scan --home ~
+python3 scripts/canvas-game-inventory.py catalog --home ~
+# Optional metadata-only canonical import into existing VFS/Records (no new DB):
+python3 scripts/canvas-game-inventory.py record --home ~
+```
+
+The scanner reads only installed itch/GOG/Epic/Heroic/standalone desktop or
+store manifest metadata. It never launches games, writes saves, reads store
+credentials/tokens, logs in, purchases, downloads content, or scans Steam
+(private Steam library code is preserved in `steam-managed`). It reports
+missing account authorization per store and records metadata only through the
+existing `fpl/avery/library` Records book and VFS CAS via
+`steam_library_import.py`.
+
+### Session contract additions
+
+`session.json` keeps schema `fungos.sunshine.session.v1` and adds:
+
+- additive game metadata in `games[]`;
+- per-app `controller` and `launch_adapter`;
+- `gpu_lease: {kind, exclusive, ttl_ms}` (default `nvenc-session`, exclusive,
+  120000 ms);
+- additive capabilities `launch.native_linux` plus `launch.wine`,
+  `launch.proton`, `launch.browser` when the host runtime is present.
+
+### Disposable fixture qualification
+
+```sh
+bash tests/test_canvas_game_launch.sh
+python3 tests/test_canvas_game_inventory.py -v
+bash scripts/test-sunshine-managed-adapter.sh
+```
+
+These fixtures never touch a real game, personal save, store account, Steam
+library, or Neo. Agora One read-only inventory evidence is in
+`receipts/arcade-nonsteam-inventory-20261216.json`.

@@ -372,7 +372,7 @@ PY
     SUNSHINE_GAMES_JSON="$PACKAGE_DIR/resources/canvas-games.json" \
     SUNSHINE_LOCAL_NODE="$(find_node_id 2>/dev/null || true)" \
     python3 - <<'PY'
-import datetime,json,os,shlex
+import datetime,json,os,shlex,shutil
 read=lambda k: os.environ.get("SUNSHINE_"+k,"")
 def snapshot(path):
     try:
@@ -390,16 +390,50 @@ if bind:
 codec=read("CODEC") or None
 # Canvas launch capability: map backend-independent game ids to the exact host
 # app argv so a client can launch the title directly, never the emulator UI.
+# The canonical catalog is canvas.arcade.games.v2; legacy
+# fungos.sunshine.canvas-games.v1 entries are still accepted on read.
 host_apps={}
 try:
     for app in json.load(open(read("APPS_JSON"))).get("apps",[]):
         host_apps[app.get("name")]=app
 except Exception:
     pass
+def _adapter_for_kind(kind, declared):
+    if declared:
+        return declared
+    return {
+        "cemu_elf":"cemu","cemu_title":"cemu","libretro":"retroarch",
+        "disc_image":"xenia","native_linux":"native_linux","wine":"wine",
+        "proton":"proton","browser":"browser","standalone":"native_linux",
+    }.get(kind, "native_linux")
 canvas_apps=[]
+canvas_games=[]
 try:
-    for game in json.load(open(read("GAMES_JSON"))).get("games",[]):
-        app=host_apps.get(game.get("app"))
+    games_doc=json.load(open(read("GAMES_JSON")))
+    for game in games_doc.get("games",[]):
+        if "content" in game and isinstance(game["content"],dict):
+            gid=game.get("id") or game.get("game_id")
+            app_name=game.get("app")
+            content=game["content"]
+            kind=content.get("kind","standalone")
+            metadata={"id":gid,"title":game.get("title"),"platform":game.get("platform"),
+                      "license":game.get("license"),"store":game.get("store"),
+                      "authorization":game.get("authorization"),"app":app_name,
+                      "controller":game.get("controller"),"content":content}
+        else:
+            gid=game.get("game_id") or game.get("id")
+            app_name=game.get("app")
+            kind=game.get("content_kind","standalone")
+            metadata={"id":gid,"title":game.get("title"),"platform":game.get("platform"),
+                      "license":game.get("license"),"store":game.get("store"),
+                      "authorization":game.get("authorization"),"app":app_name,
+                      "controller":game.get("controller"),
+                      "content":{"kind":kind,"reference":game.get("content"),
+                                 "save_root":game.get("save_root"),
+                                 "launch_adapter":game.get("launch_adapter")}}
+        if metadata.get("id") and metadata.get("content"):
+            canvas_games.append(metadata)
+        app=host_apps.get(app_name)
         if not app:
             continue
         raw=app.get("detached") or app.get("command") or []
@@ -408,18 +442,34 @@ try:
             command.extend(shlex.split(part) if isinstance(part,str) else [str(part)])
         if not command:
             continue
-        canvas_apps.append({"name":game["app"],
-                            "game_ids":[game["game_id"]],
-                            "command":command})
+        app_entry={"name":app_name,"game_ids":[gid],"command":command}
+        if metadata.get("controller"):
+            app_entry["controller"]=metadata["controller"]
+        adapter=_adapter_for_kind(metadata.get("content",{}).get("kind"), metadata.get("content",{}).get("launch_adapter"))
+        if adapter:
+            app_entry["launch_adapter"]=adapter
+        canvas_apps.append(app_entry)
 except Exception:
     canvas_apps=[]
 capabilities=["moonlight","gpu.lease","saves.persistent"]
 if read("CAPTURE")=="x11" and read("DISPLAY"):
     capabilities.append("display.local")
+if shutil.which("wine"):
+    capabilities.append("launch.wine")
+if any(os.path.exists(os.path.expanduser(path)) for path in (
+    "~/.steam/debian-installation/steamapps/common/Proton - Experimental/proton",
+    "~/.steam/steam/steamapps/common/Proton - Experimental/proton",
+    "~/.local/share/Steam/steamapps/common/Proton - Experimental/proton")):
+    capabilities.append("launch.proton")
+if any(shutil.which(b) for b in ("chromium","chromium-browser","google-chrome","firefox")):
+    capabilities.append("launch.browser")
+capabilities.append("launch.native_linux")
 contract={
   "node":read("HOST"),
   "apps":canvas_apps,
+  "games":canvas_games,
   "capabilities":capabilities,
+  "gpu_lease":{"kind":"nvenc-session","exclusive":True,"ttl_ms":120000},
   "schema":"fungos.sunshine.session.v1",
   "session_id":read("INSTANCE")+"@"+read("HOST"),
   "state":read("STATE"),

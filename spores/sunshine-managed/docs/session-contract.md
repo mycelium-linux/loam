@@ -72,3 +72,19 @@ no secrets, no pairing PINs, and no client certificates.
 - `preservation` is evidence that the adapter did not restart the existing
   desktop or inference processes. It is not a resource reservation.
 - `lease.state` describes the Mycelium application lease, not a GPU lease.
+
+## Additive Arcade metadata (2026-12-16)
+
+The contract remains `fungos.sunshine.session.v1`. Additive fields:
+
+- `games[]`: canonical `canvas.arcade.games.v2` entries (metadata only, host
+  paths stay in the host contract).
+- `apps[].controller` and `apps[].launch_adapter`: controller profile and
+  adapter hint for the direct host command.
+- `gpu_lease`: `{kind, exclusive, ttl_ms}` describing the host reservation
+  requested by a title; defaults to exclusive `nvenc-session`, 120000 ms.
+- `capabilities` may include `launch.native_linux`, `launch.wine`,
+  `launch.proton`, `launch.browser`.
+
+`lease` still describes the Mycelium application lease; `gpu_lease` is the
+title/stream reservation hint.

@@ -101,13 +101,18 @@ grep -qx 'capture = x11' "$conf" || fail "capture backend was not written"
 grep -qx 'encoder = nvenc' "$conf" || fail "encoder was not written"
 grep -qx "port = $PORT" "$conf" || fail "port was not written"
 [ -f "$WORK/state/default/credentials.json" ] || fail "fixture credentials were not created"
-python3 - "$WORK/state/default/apps.json" <<'PY'
+python3 - "$WORK/state/default/apps.json" "$ROOT/resources/canvas-games.json" <<'PY'
 import json, sys
 apps = json.load(open(sys.argv[1]))["apps"]
 retro = [a for a in apps if a["name"] == "RetroArch Freedoom (open source)"]
 assert retro, apps
 assert len(retro[0]["detached"]) == 1, retro
 assert "retroarch" in retro[0]["detached"][0], retro
+steam = [a for a in apps if a["name"] == "Steam Big Picture"]
+assert steam and "steam" in steam[0]["detached"][0], "Steam launch resources must be preserved"
+games = json.load(open(sys.argv[2]))
+assert games["schema"] == "canvas.arcade.games.v2"
+assert {g["id"] for g in games["games"]} >= {"space-game", "freedoom", "2048"}
 PY
 ok "starts an isolated instance with a non-public config and the reviewed RetroArch launch resource"
 
@@ -122,6 +127,13 @@ assert contract["schema"]=="fungos.sunshine.session.v1", contract
 assert contract["state"]=="running", contract
 assert contract["bind"]["upnp"]=="disabled", contract
 assert contract["pairing"]["scope"]=="lan-or-overlay-only", contract
+assert contract["gpu_lease"]=={"kind":"nvenc-session","exclusive":True,"ttl_ms":120000}, contract
+assert "launch.native_linux" in contract["capabilities"], contract
+assert contract["games"] and contract["games"][0]["id"]=="space-game", contract
+assert contract["games"][0]["content"]["kind"]=="cemu_elf", contract
+space=next(a for a in contract["apps"] if "space-game" in a["game_ids"])
+assert space["controller"]=="gamepad" and space["launch_adapter"]=="cemu", space
+assert space["command"][0].endswith("canvas-cemu") and "-g" in space["command"], space
 PY
 kill -0 "$SENTINEL" || fail "start killed an unrelated process"
 ok "status and contract describe the running instance; unrelated process survived"
