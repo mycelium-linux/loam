@@ -72,6 +72,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     let mut list = false;
     let mut shims = false;
     let mut warm = false;
+    let mut stream = false;
     let mut shim_dir: Option<PathBuf> = None;
     let mut prune = false;
     let mut i = 0;
@@ -144,6 +145,10 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
             }
             "--list" => {
                 list = true;
+                i += 1;
+            }
+            "--stream" => {
+                stream = true;
                 i += 1;
             }
             "run" => {
@@ -225,7 +230,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     }
     let Some(name) = args.get(i).cloned() else {
         bail!(
-            "usage: loam run [--root DIR]... [--env NAME=VALUE]... [--env-from NAME]... [--list] NAME [ARGS...]\n       loam run [--root DIR]... shims [--dir DIR] [--prune]\n       loam run [--root DIR]... warm"
+            "usage: loam run [--root DIR]... [--env NAME=VALUE]... [--env-from NAME]... [--stream] [--list] NAME [ARGS...]\n       loam run [--root DIR]... shims [--dir DIR] [--prune]\n       loam run [--root DIR]... warm"
         );
     };
     let entry = registry.get(&name).context("unknown command")?.clone();
@@ -243,7 +248,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     // a hang. `is_terminal` is the difference between "no stdin" and "stdin
     // that happens to be open".
     let mut stdin = Vec::new();
-    if !std::io::stdin().is_terminal() {
+    if !stream && !std::io::stdin().is_terminal() {
         std::io::stdin().read_to_end(&mut stdin)?;
     }
     // A command that lists `soil:unibus` in `requires` gets the interface
@@ -268,19 +273,23 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
         runner = runner.with_vfs_root(root);
     }
     runner = runner.with_http_origins(http_origins)?;
-    let output = runner.run(
-        &entry,
-        &RunRequest {
-            args: args[i + 1..].to_vec(),
-            stdin,
-            // Commands do not inherit the host environment; `--env` is the only
-            // way a variable reaches one.
-            env,
-            cwd: None,
-        },
-    )?;
-    std::io::stdout().write_all(&output.stdout)?;
-    std::io::stderr().write_all(&output.stderr)?;
+    let request = RunRequest {
+        args: args[i + 1..].to_vec(),
+        stdin,
+        // Commands do not inherit the host environment; `--env` is the only
+        // way a variable reaches one.
+        env,
+        cwd: None,
+    };
+    let output = if stream {
+        runner.run_stream_with_limits(&entry, &request, super::RunLimits::from_entry(&entry))?
+    } else {
+        runner.run(&entry, &request)?
+    };
+    if !stream {
+        std::io::stdout().write_all(&output.stdout)?;
+        std::io::stderr().write_all(&output.stderr)?;
+    }
     if output.code != 0 {
         return Ok(output.code);
     }

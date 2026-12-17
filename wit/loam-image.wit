@@ -18,3 +18,37 @@ interface handler {
 world handler-host {
   import handler;
 }
+
+/// General source evaluation for a live Soil image.
+///
+/// The image module is the evaluator. Loam supplies a persistent Store and
+/// authorized calls; it does not parse or evaluate Soil source. `eval` keeps
+/// definitions because the module's interpreter lives for the image lifetime.
+/// `checkpoint`/`restore` are explicit admin operations; a reconnect/attach
+/// never replays old cells.
+interface source {
+  record limits {
+    max-source-bytes: u32,
+    timeout-ms: u32,
+  }
+
+  /// Evaluate one source frame in the named session. The result is the
+  /// canonical Soil result text; a source error does not discard prior
+  /// definitions in the same session.
+  eval: func(session: string, source: string, limits: limits) -> result<string, string>;
+
+  /// Return an opaque checkpoint for this session. The host owns durability
+  /// and authorization; the module owns the state shape.
+  checkpoint: func(session: string) -> result<string, string>;
+
+  /// Restore an explicit checkpoint. This is the only operation allowed to
+  /// replay state, and it is admin-authorized separately from eval.
+  restore: func(session: string, checkpoint: string) -> result<string, string>;
+
+  /// Reconnect to the existing session without replaying cells.
+  attach: func(session: string) -> result<string, string>;
+}
+
+world source-runner {
+  export source;
+}

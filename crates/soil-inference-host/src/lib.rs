@@ -43,6 +43,11 @@ pub struct InferenceHost {
     model: String,
     session_id: Option<String>,
     scrubber: Scrubber,
+    /// Optional Bifrost context store: `(base_url, bearer token)`. When set and
+    /// a session is known, only the unseen suffix of `messages` is appended and
+    /// the transcript is read back. Any failure falls back to the request's own
+    /// messages, so the normal full-messages path is always available.
+    context_store: Option<(String, Option<String>)>,
 }
 
 pub struct CompletionStream {
@@ -74,12 +79,22 @@ impl InferenceHost {
         if api_key.is_none() && resolved.credential.is_some() {
             anyhow::bail!("Geode credential did not resolve");
         }
-        Ok(Self::new(
+        let mut host = Self::new(
             base_url,
             api_key,
             resolved.provider.unwrap_or_else(|| "unknown".into()),
             resolved.model.unwrap_or_else(|| "default".into()),
-        ))
+        );
+        if let Some(url) = std::env::var("BIFROST_CONTEXT_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+        {
+            let token = std::env::var("BIFROST_CONTEXT_TOKEN")
+                .ok()
+                .filter(|token| !token.trim().is_empty());
+            host = host.with_context_store(url, token);
+        }
+        Ok(host)
     }
 
     pub fn new(
@@ -100,6 +115,7 @@ impl InferenceHost {
             model: model.into(),
             session_id: None,
             scrubber: Scrubber::new(),
+            context_store: None,
         }
     }
 
@@ -118,6 +134,126 @@ impl InferenceHost {
     pub fn with_session(mut self, session: impl Into<String>) -> Self {
         self.session_id = Some(session.into());
         self
+    }
+
+    /// Route transcripts through a Bifrost context store (best-effort).
+    ///
+    /// The store is optional: a missing URL, network error, non-2xx, or an
+    /// unparseable transcript all fall back to the request's own messages.
+    pub fn with_context_store(mut self, url: impl Into<String>, token: Option<String>) -> Self {
+        let url = url.into().trim().trim_end_matches('/').to_owned();
+        self.context_store = if url.is_empty() {
+            None
+        } else {
+            Some((url, token))
+        };
+        self
+    }
+
+    fn context_conversation(session: &str) -> String {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(session.as_bytes())
+    }
+
+    /// Best-effort delta sync with the Bifrost context store.
+    ///
+    /// The store is the transcript of record when it is reachable: append only
+    /// the suffix not yet stored as JSONL, then read the whole transcript back
+    /// and use it. Every failure returns `messages` unchanged.
+    fn sync_context(&mut self, messages: Vec<Value>) -> Vec<Value> {
+        let Some((base, token)) = self.context_store.clone() else {
+            return messages;
+        };
+        let Some(session) = self.session_id.clone() else {
+            return messages;
+        };
+        let conversation = Self::context_conversation(&session);
+        let stored = match self.context_render(&base, token.as_deref(), &conversation) {
+            Ok(text) => text.lines().filter(|line| !line.trim().is_empty()).count(),
+            Err(_) => return messages,
+        };
+        if stored > messages.len() {
+            return messages;
+        }
+        if stored < messages.len() {
+            let mut delta = Vec::new();
+            for message in &messages[stored..] {
+                let Ok(mut line) = serde_json::to_vec(message) else {
+                    return messages;
+                };
+                line.push(b'\n');
+                delta.extend_from_slice(&line);
+            }
+            if self
+                .context_append(&base, token.as_deref(), &conversation, &delta)
+                .is_err()
+            {
+                return messages;
+            }
+        }
+        let rendered = match self.context_render(&base, token.as_deref(), &conversation) {
+            Ok(text) => text,
+            Err(_) => return messages,
+        };
+        let mut restored = Vec::new();
+        for line in rendered.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<Value>(line) {
+                Ok(value) => restored.push(value),
+                Err(_) => return messages,
+            }
+        }
+        if restored.is_empty() {
+            messages
+        } else {
+            restored
+        }
+    }
+
+    fn context_render(
+        &self,
+        base: &str,
+        token: Option<&str>,
+        conversation: &str,
+    ) -> Result<String> {
+        let url = format!("{base}/v1/context/{conversation}/render");
+        let mut request = self.agent.get(&url);
+        if let Some(token) = token {
+            request = request.set("authorization", &format!("Bearer {token}"));
+        }
+        let response = request.call().map_err(|error| anyhow::anyhow!("{error}"))?;
+        let mut text = String::new();
+        response
+            .into_reader()
+            .read_to_string(&mut text)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(text)
+    }
+
+    fn context_append(
+        &self,
+        base: &str,
+        token: Option<&str>,
+        conversation: &str,
+        delta: &[u8],
+    ) -> Result<()> {
+        let url = format!("{base}/v1/context/{conversation}/append");
+        let mut request = self
+            .agent
+            .post(&url)
+            .set("content-type", "application/json");
+        if let Some(token) = token {
+            request = request.set("authorization", &format!("Bearer {token}"));
+        }
+        request
+            .send_json(json!({
+                "delta": BASE64_STANDARD.encode(delta),
+                "encoding": "base64",
+            }))
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(())
     }
 
     /// Use a dedicated speaker-embedding service. Text inference and voice
@@ -226,6 +362,7 @@ impl InferenceHost {
                 Ok(value)
             })
             .collect::<Result<_, api::Error>>()?;
+        let messages = self.sync_context(messages);
         let mut body = json!({
             "model": request.model,
             "messages": messages,
@@ -893,6 +1030,77 @@ where
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn context_store_appends_only_the_suffix_and_falls_back() {
+        use std::sync::{Arc, Mutex};
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let stored = lines.clone();
+        let worker = thread::spawn(move || {
+            for _ in 0..6 {
+                let mut request = server.recv().unwrap();
+                if request.method() == &tiny_http::Method::Post {
+                    let mut body = String::new();
+                    request.as_reader().read_to_string(&mut body).unwrap();
+                    let value: Value = serde_json::from_str(&body).unwrap();
+                    let delta = BASE64_STANDARD
+                        .decode(value["delta"].as_str().unwrap())
+                        .unwrap();
+                    let mut lines = stored.lock().unwrap();
+                    for line in String::from_utf8(delta).unwrap().lines() {
+                        lines.push(line.to_string());
+                    }
+                    request
+                        .respond(tiny_http::Response::from_string(r#"{"ok":true}"#))
+                        .unwrap();
+                } else {
+                    let text = stored.lock().unwrap().join("\n");
+                    request
+                        .respond(tiny_http::Response::from_string(text))
+                        .unwrap();
+                }
+            }
+        });
+
+        let mut host = InferenceHost::new(format!("http://{address}"), None, "soil", "default")
+            .with_session("session-1")
+            .with_context_store(format!("http://{address}"), None);
+
+        let first = vec![
+            json!({"role":"user","content":"one"}),
+            json!({"role":"assistant","content":"two"}),
+        ];
+        assert_eq!(host.sync_context(first.clone()), first);
+        let second = vec![
+            json!({"role":"user","content":"one"}),
+            json!({"role":"assistant","content":"two"}),
+            json!({"role":"user","content":"three"}),
+            json!({"role":"assistant","content":"four"}),
+        ];
+        assert_eq!(host.sync_context(second.clone()), second);
+        worker.join().unwrap();
+        assert_eq!(lines.lock().unwrap().len(), 4);
+
+        // Fallback: a failing store leaves the request's own messages intact.
+        let bad = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let bad_address = bad.server_addr().to_ip().unwrap();
+        let bad_worker = thread::spawn(move || {
+            let request = bad.recv().unwrap();
+            request
+                .respond(tiny_http::Response::from_string("boom").with_status_code(500))
+                .unwrap();
+        });
+        let mut fallback =
+            InferenceHost::new(format!("http://{bad_address}"), None, "soil", "default")
+                .with_session("session-2")
+                .with_context_store(format!("http://{bad_address}"), None);
+        let messages = vec![json!({"role":"user","content":"keep me"})];
+        assert_eq!(fallback.sync_context(messages.clone()), messages);
+        bad_worker.join().unwrap();
+    }
 
     #[test]
     fn voice_embed_sends_multipart_pcm_to_the_audio_route() {

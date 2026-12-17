@@ -15,9 +15,18 @@ commands:
                                   run a Spore's custom run(args) export
   install PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]...
                                   verify, compose, warm, and atomically install a package
+  apply PATH [--root DIR] [...]   alias for install; explicit lifecycle apply
+  plan PATH [--root DIR] [--json] typed read-only install/update/reinstall plan
+  update PATH [--root DIR] [...]  update an already-installed package from PATH
+  uninstall ID [--root DIR]       remove a managed install, preserving user data
+  doctor [--root DIR] [ID] [--json] read-only install/lifecycle diagnosis
+  repair [--root DIR] [ID] [--json] repair managed drift to known-good, preserving data
   status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
+  operations [--root DIR]... [--json]
+                                  list manifest-declared operations from active generations
   image plan PATH [--root DIR]... [--json]
                                   build the granted WIT/provider host plan for an image Spore
+  package detect|plan|install ... platform package-provider detection/plan (typed argv)
   rollback ID [--root DIR]        switch an install back one generation
   surface FILE [--size WxH] [--capture FILE.rgba]
                                   open a native surface or capture one frame
@@ -100,19 +109,19 @@ fn run() -> Result<()> {
                 loam_surface::run_window(&path, Some(size))
             }
         }
-        "install" => install_cli(&args[1..]),
+        "install" | "apply" => install_cli(&args[1..]),
+        "plan" => plan_cli(&args[1..]),
+        "update" => update_cli(&args[1..]),
+        "uninstall" => uninstall_cli(&args[1..]),
         "image" => image_cli(&args[1..]),
+        "package" => soil::packages::cli(&args[1..]),
         "status" => status_cli(&args[1..]),
+        "operations" => operations_cli(&args[1..]),
         "rollback" => rollback_cli(&args[1..]),
         "plugin" => soil::command::plugin::cli(&args[1..]),
         "edit" => std::process::exit(soil::edit::run(&args[1..])),
-        "doctor" => {
-            println!("loam {}", env!("CARGO_PKG_VERSION"));
-            for capability in soil::WASI_PROFILE {
-                println!("  {capability}");
-            }
-            Ok(())
-        }
+        "doctor" => doctor_cli(&args[1..]),
+        "repair" => repair_cli(&args[1..]),
         "help" | "--help" | "-h" => {
             println!("{}", usage());
             Ok(())
@@ -338,27 +347,316 @@ fn install_cli(args: &[String]) -> Result<()> {
     let root = root.unwrap_or_else(|| default_install_root(&path));
     let report = soil::install::install(soil::install::InstallOptions {
         path,
-        root,
+        root: root.clone(),
         allow_unsigned_dev,
         provider_roots,
         composition_cache,
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    if let Err(error) = reload_daemon() {
-        eprintln!("loam: installed, but loamd reload failed: {error:#}");
+    reload_daemon(&root).context("installed package, but loamd did not reload")?;
+    Ok(())
+}
+
+struct LifecycleArgs {
+    path: Option<std::path::PathBuf>,
+    root: Option<std::path::PathBuf>,
+    allow_unsigned_dev: bool,
+    provider_roots: Vec<std::path::PathBuf>,
+    composition_cache: Option<std::path::PathBuf>,
+    json: bool,
+}
+
+fn parse_lifecycle_args(args: &[String]) -> Result<LifecycleArgs> {
+    let mut parsed = LifecycleArgs {
+        path: None,
+        root: None,
+        allow_unsigned_dev: false,
+        provider_roots: Vec::new(),
+        composition_cache: None,
+        json: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                parsed.root = Some(std::path::PathBuf::from(
+                    args.get(i + 1).context("--root DIR")?,
+                ));
+                i += 2;
+            }
+            "--provider-root" => {
+                parsed.provider_roots.push(std::path::PathBuf::from(
+                    args.get(i + 1).context("--provider-root DIR")?,
+                ));
+                i += 2;
+            }
+            "--compose-cache" => {
+                parsed.composition_cache = Some(std::path::PathBuf::from(
+                    args.get(i + 1).context("--compose-cache DIR")?,
+                ));
+                i += 2;
+            }
+            "--allow-unsigned-dev" => {
+                parsed.allow_unsigned_dev = true;
+                i += 1;
+            }
+            "--json" => {
+                parsed.json = true;
+                i += 1;
+            }
+            other if other.starts_with('-') => bail!("unknown option {other}"),
+            other => {
+                if parsed
+                    .path
+                    .replace(std::path::PathBuf::from(other))
+                    .is_some()
+                {
+                    bail!("takes one package path");
+                }
+                i += 1;
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+fn plan_cli(args: &[String]) -> Result<()> {
+    let parsed = parse_lifecycle_args(args)?;
+    let path = parsed.path.context("plan needs PATH")?;
+    let root = parsed.root.unwrap_or_else(|| default_install_root(&path));
+    let plan = soil::install::plan(&soil::install::InstallOptions {
+        path,
+        root,
+        allow_unsigned_dev: parsed.allow_unsigned_dev,
+        provider_roots: parsed.provider_roots,
+        composition_cache: parsed.composition_cache,
+    })?;
+    println!("{}", serde_json::to_string_pretty(&plan)?);
+    Ok(())
+}
+
+fn update_cli(args: &[String]) -> Result<()> {
+    let parsed = parse_lifecycle_args(args)?;
+    let path = parsed.path.context("update needs PATH")?;
+    let root = parsed.root.unwrap_or_else(|| default_install_root(&path));
+    let report = soil::install::update(soil::install::InstallOptions {
+        path,
+        root: root.clone(),
+        allow_unsigned_dev: parsed.allow_unsigned_dev,
+        provider_roots: parsed.provider_roots,
+        composition_cache: parsed.composition_cache,
+    })?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    reload_daemon(&root).context("updated package, but loamd did not reload")?;
+    Ok(())
+}
+
+fn uninstall_cli(args: &[String]) -> Result<()> {
+    let parsed = parse_lifecycle_args(args)?;
+    let id = parsed
+        .path
+        .as_ref()
+        .and_then(|path| path.to_str())
+        .context("uninstall needs ID")?
+        .to_string();
+    let root = match parsed.root {
+        Some(root) => root,
+        None => {
+            let status = soil::install::status_roots(&default_roots())?;
+            let mut matches = status
+                .installs
+                .into_iter()
+                .filter(|record| record.id == id)
+                .map(|record| record.root);
+            let first = matches
+                .next()
+                .with_context(|| format!("no managed install {id:?}"))?;
+            if let Some(second) = matches.next() {
+                bail!(
+                    "install {id:?} is in more than one root ({} and {}); pass --root",
+                    first.display(),
+                    second.display()
+                );
+            }
+            first
+        }
+    };
+    let report = soil::install::uninstall(&root, &id)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    reload_daemon(&root).context("uninstalled package, but loamd did not reload")?;
+    Ok(())
+}
+
+struct DoctorArgs {
+    root: Option<std::path::PathBuf>,
+    id: Option<String>,
+    socket: Option<std::path::PathBuf>,
+    json: bool,
+}
+
+fn parse_doctor_args(args: &[String]) -> Result<DoctorArgs> {
+    let mut parsed = DoctorArgs {
+        root: None,
+        id: None,
+        socket: None,
+        json: false,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                parsed.root = Some(std::path::PathBuf::from(
+                    args.get(i + 1).context("--root DIR")?,
+                ));
+                i += 2;
+            }
+            "--socket" => {
+                parsed.socket = Some(std::path::PathBuf::from(
+                    args.get(i + 1).context("--socket PATH")?,
+                ));
+                i += 2;
+            }
+            "--json" => {
+                parsed.json = true;
+                i += 1;
+            }
+            other if other.starts_with('-') => bail!("unknown doctor option {other}"),
+            other => {
+                if parsed.id.replace(other.to_string()).is_some() {
+                    bail!("doctor takes at most one install id");
+                }
+                i += 1;
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+fn doctor_cli(args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        println!("loam {}", env!("CARGO_PKG_VERSION"));
+        for capability in soil::WASI_PROFILE {
+            println!("  {capability}");
+        }
+        return Ok(());
+    }
+    let parsed = parse_doctor_args(args)?;
+    let root = parsed
+        .root
+        .context("doctor needs --root DIR (or no arguments for capability profile)")?;
+    let default_socket = daemon_socket();
+    let socket = parsed.socket.as_deref().unwrap_or(&default_socket);
+    let report = soil::install::doctor(&root, parsed.id.as_deref(), Some(socket))?;
+    if parsed.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "ok={} issues={} stale_socket={}",
+            report.ok,
+            report.issues.len(),
+            report.stale_socket
+        );
+        for issue in &report.issues {
+            println!(
+                "  {} [{}] {} (repairable={})",
+                issue.id.as_deref().unwrap_or("-"),
+                issue.kind,
+                issue.detail,
+                issue.repairable
+            );
+        }
+    }
+    if !report.ok {
+        std::process::exit(1);
     }
     Ok(())
 }
 
-fn reload_daemon() -> Result<()> {
-    let socket = soil::config::Config::default_path()
+fn repair_cli(args: &[String]) -> Result<()> {
+    let parsed = parse_doctor_args(args)?;
+    let root = parsed.root.context("repair needs --root DIR")?;
+    let default_socket = daemon_socket();
+    let socket = parsed.socket.as_deref().unwrap_or(&default_socket);
+    let report = soil::install::repair(&root, parsed.id.as_deref(), Some(socket))?;
+    if parsed.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("ok={} actions={}", report.ok, report.actions.len());
+        for action in &report.actions {
+            println!("  {action}");
+        }
+        if let Some(receipt) = &report.receipt {
+            println!("receipt={}", receipt.display());
+        }
+    }
+    if !report.ok {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn daemon_roots() -> Vec<std::path::PathBuf> {
+    let config = soil::config::Config::default_path()
+        .and_then(|path| soil::config::Config::load(&path).ok());
+    if let Some(config) = config
+        && !config.roots.is_empty()
+    {
+        return config.roots;
+    }
+    default_roots()
+}
+
+fn daemon_socket() -> std::path::PathBuf {
+    soil::config::Config::default_path()
         .and_then(|path| soil::config::Config::load(&path).ok())
         .and_then(|config| config.socket)
-        .unwrap_or_else(soil::daemon::default_socket);
-    if !socket.exists() {
+        .unwrap_or_else(soil::daemon::default_socket)
+}
+
+fn same_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn daemon_manages(root: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    roots.iter().any(|managed| same_path(root, managed))
+}
+
+fn daemon_not_running(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
+}
+
+/// Tell a running daemon to rescan its managed roots after an install.
+///
+/// The package bytes are already durable, but a refused or failed reload means
+/// the running host did not activate them: that is an error, not a warning.
+/// An explicit `--root` outside the daemon's roots is never its concern, and a
+/// stale socket with no listener is not a running daemon.
+fn reload_daemon_at(
+    socket: &std::path::Path,
+    root: &std::path::Path,
+    roots: &[std::path::PathBuf],
+) -> Result<()> {
+    if !daemon_manages(root, roots) || !socket.exists() {
         return Ok(());
     }
-    let response = soil::daemon::request(&socket, &soil::daemon::Request::Reload)?;
+    let response = match soil::daemon::request(socket, &soil::daemon::Request::Reload) {
+        Ok(response) => response,
+        Err(error) if daemon_not_running(&error) => return Ok(()),
+        Err(error) => return Err(error).context("request reload from running loamd"),
+    };
     if response["ok"] == false {
         bail!(
             "{}",
@@ -366,6 +664,10 @@ fn reload_daemon() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn reload_daemon(root: &std::path::Path) -> Result<()> {
+    reload_daemon_at(&daemon_socket(), root, &daemon_roots())
 }
 
 fn image_cli(args: &[String]) -> Result<()> {
@@ -484,6 +786,72 @@ fn status_cli(args: &[String]) -> Result<()> {
             if record.warm { "yes" } else { "no" },
             record.root.display()
         );
+    }
+    Ok(())
+}
+
+fn operations_cli(args: &[String]) -> Result<()> {
+    let mut roots = Vec::new();
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                roots.push(std::path::PathBuf::from(
+                    args.get(i + 1).context("--root DIR")?,
+                ));
+                i += 2;
+            }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            other => bail!("unknown operations option {other}"),
+        }
+    }
+    if roots.is_empty() {
+        roots = default_roots();
+    }
+    let catalog = soil::operations::list_roots(&roots)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&catalog)?);
+        return Ok(());
+    }
+    if catalog.operations.is_empty() {
+        println!("no active operations");
+    } else {
+        println!(
+            "{:<28} {:<8} {:<12} {:<24} EXPOSE",
+            "OPERATION", "EFFECT", "RISK", "PACKAGE"
+        );
+        for operation in &catalog.operations {
+            println!(
+                "{:<28} {:<8} {:<12} {:<24} {}",
+                operation.name,
+                match operation.effect {
+                    soil::spore::OperationEffect::Read => "read",
+                    soil::spore::OperationEffect::Write => "write",
+                    soil::spore::OperationEffect::External => "external",
+                },
+                match operation.risk {
+                    soil::spore::OperationRisk::Low => "low",
+                    soil::spore::OperationRisk::Medium => "medium",
+                    soil::spore::OperationRisk::High => "high",
+                },
+                operation.package,
+                operation.expose.join(",")
+            );
+        }
+    }
+    for conflict in &catalog.conflicts {
+        println!(
+            "conflict: {} claimed by {}",
+            conflict.name,
+            conflict.packages.join(", ")
+        );
+    }
+    for skipped in &catalog.skipped {
+        println!("skipped: {skipped}");
     }
     Ok(())
 }

@@ -195,10 +195,21 @@ impl Scrubber {
         scopes: &[&str],
         accept: impl Fn(&str) -> bool,
     ) -> String {
+        // Never rewrite a match that falls inside a token already emitted by an
+        // earlier pass: a token id can be all digits, which a later phone/card
+        // pass would otherwise re-tokenize and corrupt.
+        let protected: Vec<(usize, usize)> = TOKEN_RE
+            .find_iter(text)
+            .map(|token| (token.start(), token.end()))
+            .collect();
         regex
             .replace_all(text, |captures: &regex::Captures<'_>| {
-                let value = &captures[0];
-                if !accept(value) || value.starts_with('⟦') {
+                let matched = captures.get(0).expect("group 0");
+                let value = matched.as_str();
+                let inside = protected
+                    .iter()
+                    .any(|(start, end)| matched.start() >= *start && matched.end() <= *end);
+                if inside || !accept(value) || value.starts_with('⟦') {
                     return value.to_string();
                 }
                 self.tokenize(kind, value, scopes)
@@ -318,6 +329,14 @@ mod tests {
         assert!(scrubbed.contains("⟦mush:phone:"));
         assert_eq!(scrubber.restore(&scrubbed, "display"), input);
         assert_eq!(scrubber.restore(&scrubbed, "bash"), scrubbed);
+    }
+
+    #[test]
+    fn scrub_does_not_rewrite_inside_existing_tokens() {
+        // An all-digit token id must survive later passes (e.g. phone detection).
+        let mut scrubber = Scrubber::new();
+        let token = "⟦mush:email:44422962⟧";
+        assert_eq!(scrubber.scrub(token), token);
     }
 
     #[test]

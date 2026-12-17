@@ -84,6 +84,11 @@ runtime. The native store links Records from the execution context, keeps one
 Store for the image lifetime, and accepts only the bounded live-image REPL
 vocabulary. See [`live-image.md`](live-image.md).
 
+A source image uses an external runtime path. That runtime must keep stdin and
+stdout open for the image lifetime; a one-shot `loam run` reads stdin to EOF and
+will hang. Use `loam run --stream` behind the runtime path when the image
+command is a Loam command. See [`image-host.md`](image-host.md).
+
 Records and Unibus can be configured the same way as `loam run`:
 
 ```sh
@@ -184,6 +189,25 @@ restart policy in this slice: the next `start` gets a fresh sidecar.
 
 If the sidecar is missing or non-executable, `loam plugin verify` refuses the
 package; install should not produce a command that reaches that state.
+
+## Canvas surfaces
+
+`loamd` is also the native client for Canvas's existing producer and control
+sockets. A surface is created, updated, focused, placed, read for input and
+closed without adding a second protocol:
+
+```sh
+loamd surface list
+loamd surface start dashboard --title Dashboard --size 1200x840
+loamd surface update dashboard --payload scene.json
+loamd surface events dashboard --timeout-ms 500
+loamd surface focus dashboard
+loamd surface place dashboard --display 1 --region center --margin 24
+loamd surface close dashboard
+```
+
+The contract, socket paths, payloads and gaps are in
+[`canvas-surfaces.md`](canvas-surfaces.md).
 
 ## Protocol
 

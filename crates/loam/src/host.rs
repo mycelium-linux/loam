@@ -102,6 +102,8 @@ pub struct WasiHostBuilder {
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
     /// `loam:image/handler` state for a live image store.
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
+    /// `loam:plugin/ipc` backend for a live image provider sidecar.
+    pub(crate) ipc: Option<Arc<Mutex<Box<dyn crate::command::plugin_ipc::Backend>>>>,
 }
 
 /// What a Spore's granted dependencies look like from the host, for `/readyz`.
@@ -248,6 +250,16 @@ impl WasiHostBuilder {
         self.image_handler.is_some()
     }
 
+    /// Attach the `loam:plugin/ipc` backend for a native-sidecar provider.
+    pub fn plugin_ipc(mut self, backend: Box<dyn crate::command::plugin_ipc::Backend>) -> Self {
+        self.ipc = Some(Arc::new(Mutex::new(backend)));
+        self
+    }
+
+    pub fn has_plugin_ipc(&self) -> bool {
+        self.ipc.is_some()
+    }
+
     /// Link `soil:http` for this host.
     ///
     /// The capability decides what may be reached and how; without it the
@@ -316,6 +328,7 @@ impl WasiHostBuilder {
             #[cfg(feature = "inference")]
             inference: self.inference.clone(),
             image_handler: self.image_handler.clone(),
+            ipc: self.ipc.clone(),
         })
     }
 
@@ -386,6 +399,8 @@ pub struct WasiHost {
     inference: Option<Arc<Mutex<crate::inference::InferenceHost>>>,
     /// `loam:image/handler` state for a live image store.
     pub(crate) image_handler: Option<crate::image_handler::ImageHandler>,
+    /// `loam:plugin/ipc` backend for a live image provider sidecar.
+    ipc: Option<Arc<Mutex<Box<dyn crate::command::plugin_ipc::Backend>>>>,
 }
 
 impl vfs::Host for WasiHost {
@@ -953,6 +968,22 @@ impl WasiHost {
         };
         let mut book = records.lock().map_err(|_| records::Error::Io)?;
         call(&mut book)
+    }
+}
+
+impl crate::command::plugin_ipc::ipc::Host for WasiHost {
+    fn request(
+        &mut self,
+        method: String,
+        payload: Vec<u8>,
+    ) -> std::result::Result<Vec<u8>, crate::command::plugin_ipc::ipc::Error> {
+        let Some(ipc) = self.ipc.as_ref() else {
+            return Err(crate::command::plugin_ipc::ipc::Error::Unavailable);
+        };
+        let mut ipc = ipc
+            .lock()
+            .map_err(|_| crate::command::plugin_ipc::ipc::Error::Io)?;
+        ipc.request(&method, &payload)
     }
 }
 

@@ -58,6 +58,8 @@ pub(crate) fn wasmtime_config() -> wasmtime::Config {
     config
 }
 
+#[cfg(all(unix, feature = "wasi"))]
+pub mod canvas_surface;
 #[cfg(feature = "wasi")]
 mod clock;
 #[cfg(feature = "wasi")]
@@ -98,6 +100,8 @@ pub mod local_identity;
 #[cfg(feature = "wasi")]
 pub mod log;
 pub mod metrics;
+pub mod operations;
+pub mod packages;
 #[cfg(any(feature = "http", feature = "wasi"))]
 mod policy;
 #[cfg(feature = "principal")]

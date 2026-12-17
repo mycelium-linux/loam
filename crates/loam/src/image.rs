@@ -48,7 +48,32 @@ pub struct ImageHostImport {
 #[derive(Debug, Clone, Serialize)]
 pub struct ImageRefusal {
     pub interface: String,
+    /// Typed reason: `no-grant`, `principal-denied`, `manifest-denied`,
+    /// `missing-provider`, `incompatible-version`, or `ambiguous-provider`.
+    pub kind: String,
     pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_version: Option<String>,
+}
+
+/// One pinned Tend package in the resolved image context.
+#[derive(Debug, Clone, Serialize)]
+pub struct TendPin {
+    pub name: String,
+    pub version: String,
+    pub digest: String,
+    pub path: String,
+}
+
+/// The verified Tend lock a source image was resolved against.
+#[derive(Debug, Clone, Serialize)]
+pub struct TendPlan {
+    pub lock: PathBuf,
+    pub digest: String,
+    pub manifest: String,
+    pub packages: Vec<TendPin>,
 }
 
 /// Everything Loam needs to start an image host without a string-dispatch
@@ -62,17 +87,29 @@ pub struct ImageHostPlan {
     pub imports: Vec<ImageImport>,
     pub host: Vec<ImageHostImport>,
     pub refused: Vec<ImageRefusal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tend: Option<TendPlan>,
+    /// Already-resolved provider entries. This is the exact set the image may
+    /// link; a start must not rescan roots and choose a different version.
+    #[serde(skip)]
+    pub providers: Vec<PluginEntry>,
 }
 
 impl ImageHostPlan {
     /// Build a plan from a Spore package and the installed provider registry.
-    ///
-    /// A module's non-WASI imported interfaces are the candidates. A grant that
-    /// names an exact provider interface is also a candidate when the image has
-    /// no compiled module. A candidate without a covering grant is refused; a
-    /// granted candidate without a provider is refused. Nothing is linked by
-    /// name alone.
     pub fn build(package: &Path, providers: &PluginRegistry) -> Result<Self> {
+        Self::build_with(package, providers, None, None)
+    }
+
+    /// Build a plan with an optional principal import ACL and a declared Tend
+    /// lock. The principal ACL is intersected with the manifest grants; it can
+    /// only narrow what the manifest already declared.
+    pub fn build_with(
+        package: &Path,
+        providers: &PluginRegistry,
+        principal_imports: Option<&[String]>,
+        tend_lock: Option<&Path>,
+    ) -> Result<Self> {
         let manifest = crate::spore::load_source(package)?;
         let mut candidates = std::collections::BTreeSet::new();
         let mut module_imports = false;
@@ -93,18 +130,59 @@ impl ImageHostPlan {
                 }
             }
         }
+        // An image manifest can declare imports beyond a compiled module's
+        // component type. They are resolved through the same ACL and provider
+        // path; a module that does not import them simply does not use them.
+        if let Some(image) = &manifest.image {
+            for interface in &image.imports {
+                candidates.insert(interface.clone());
+            }
+        }
+
+        let tend = match tend_lock {
+            Some(path) => Some(read_tend_plan(package, path)?),
+            None => None,
+        };
 
         let mut imports = Vec::new();
         let mut host = Vec::new();
         let mut refused = Vec::new();
+        let mut resolved = Vec::new();
         for interface in candidates {
+            if let Some(reason) = manifest.denied.get(&interface) {
+                refused.push(ImageRefusal {
+                    required_version: manifest.deps.get(&interface).cloned(),
+                    interface,
+                    kind: "manifest-denied".into(),
+                    reason: format!("manifest denies this import: {}", reason.join(", ")),
+                    available_version: None,
+                });
+                continue;
+            }
             let Some(grant) = granting_key(&manifest.grants, &interface) else {
                 refused.push(ImageRefusal {
                     interface,
+                    kind: "no-grant".into(),
                     reason: "no covering [grants] entry".into(),
+                    required_version: None,
+                    available_version: None,
                 });
                 continue;
             };
+            if let Some(allowed) = principal_imports
+                && !allowed
+                    .iter()
+                    .any(|pattern| grant_covers(pattern, &interface))
+            {
+                refused.push(ImageRefusal {
+                    interface,
+                    kind: "principal-denied".into(),
+                    reason: "principal ACL does not grant this import".into(),
+                    required_version: None,
+                    available_version: None,
+                });
+                continue;
+            }
             if host_capability(&interface) {
                 host.push(ImageHostImport {
                     interface,
@@ -112,13 +190,55 @@ impl ImageHostPlan {
                 });
                 continue;
             }
-            let Some(provider) = providers.resolve(&interface, &manifest.deps)? else {
+            if let Some(refusal) = providers.refused().iter().find(|refusal| {
+                refusal
+                    .reason
+                    .starts_with(&format!("{interface} is already provided by"))
+            }) {
                 refused.push(ImageRefusal {
+                    interface,
+                    kind: "ambiguous-provider".into(),
+                    reason: refusal.reason.clone(),
+                    required_version: None,
+                    available_version: None,
+                });
+                continue;
+            }
+            let Some(candidate) = providers.get(&interface) else {
+                refused.push(ImageRefusal {
+                    required_version: manifest.deps.get(&interface).cloned(),
+                    kind: "missing-provider".into(),
                     reason: format!("no provider for {interface}"),
                     interface,
+                    available_version: None,
                 });
                 continue;
             };
+            let required_version = manifest.deps.get(&candidate.id).cloned();
+            let provider = match providers.resolve(&interface, &manifest.deps) {
+                Ok(Some(provider)) => provider,
+                Ok(None) => {
+                    refused.push(ImageRefusal {
+                        interface,
+                        kind: "missing-provider".into(),
+                        reason: "provider disappeared during resolution".into(),
+                        required_version,
+                        available_version: Some(candidate.version.clone()),
+                    });
+                    continue;
+                }
+                Err(error) => {
+                    refused.push(ImageRefusal {
+                        interface,
+                        kind: "incompatible-version".into(),
+                        reason: format!("{error:#}"),
+                        required_version,
+                        available_version: Some(candidate.version.clone()),
+                    });
+                    continue;
+                }
+            };
+            resolved.push(provider.clone());
             let provider = provider_digest(provider)?;
             imports.push(ImageImport {
                 interface,
@@ -135,6 +255,8 @@ impl ImageHostPlan {
             imports,
             host,
             refused,
+            tend,
+            providers: resolved,
         })
     }
 
@@ -153,6 +275,101 @@ impl ImageHostPlan {
             .map(|import| import.interface.as_str())
             .collect()
     }
+
+    /// The exact resolved provider set for this plan.
+    pub fn provider_registry(&self) -> PluginRegistry {
+        PluginRegistry::from_entries(self.providers.clone())
+    }
+}
+
+fn grant_covers(pattern: &str, interface: &str) -> bool {
+    pattern == interface
+        || interface.strip_prefix(pattern).is_some_and(|rest| {
+            rest.starts_with('/') || rest.starts_with('@') || rest.starts_with('.')
+        })
+}
+
+fn read_tend_plan(package: &Path, declared: &Path) -> Result<TendPlan> {
+    let path = if declared.is_absolute() {
+        declared.to_path_buf()
+    } else {
+        package.join(declared)
+    };
+    let bytes =
+        std::fs::read(&path).with_context(|| format!("read Tend lock {}", path.display()))?;
+    let digest = format!("sha256:{}", hex_sha256(&bytes));
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parse Tend lock {}", path.display()))?;
+    if value.get("schema").and_then(serde_json::Value::as_str) != Some("tend.lock.v1") {
+        anyhow::bail!("Tend lock {} is not tend.lock.v1", path.display());
+    }
+    let manifest = value
+        .get("manifest")
+        .and_then(|manifest| manifest.get("path"))
+        .and_then(serde_json::Value::as_str)
+        .context("Tend lock has no manifest.path")?
+        .to_string();
+    let manifest_path = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(&manifest);
+    let manifest_bytes = std::fs::read(&manifest_path)
+        .with_context(|| format!("read Tend manifest {}", manifest_path.display()))?;
+    let expected = value
+        .get("manifest")
+        .and_then(|manifest| manifest.get("digest"))
+        .and_then(serde_json::Value::as_str)
+        .context("Tend lock has no manifest.digest")?;
+    let actual = format!("sha256:{}", hex_sha256(&manifest_bytes));
+    if expected != actual {
+        anyhow::bail!(
+            "Tend lock {} pins manifest {} at {}, actual {}",
+            path.display(),
+            manifest,
+            expected,
+            actual
+        );
+    }
+    let mut packages = Vec::new();
+    for item in value
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name) = item.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let version = item
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let digest = item
+            .get("digest")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let path = item
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        packages.push(TendPin {
+            name: name.to_string(),
+            version: version.to_string(),
+            digest: digest.to_string(),
+            path: path.to_string(),
+        });
+    }
+    packages.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(TendPlan {
+        lock: path,
+        digest,
+        manifest,
+        packages,
+    })
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Host capabilities an image may import directly. They still need a covering

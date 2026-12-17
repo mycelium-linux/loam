@@ -35,6 +35,7 @@ use wasmtime::Engine;
 
 use crate::{
     Bus,
+    canvas_surface::CanvasSurfaces,
     command::{
         CommandRegistry, CommandRunner, RecordsBinding, RunLimits, RunOutput, RunRequest,
         plugin::PluginRegistry,
@@ -53,6 +54,10 @@ pub const DEFAULT_MAX_INSTANCES: usize = 8;
 pub enum Request {
     Ping,
     List,
+    /// Installed manifest `[[operations]]` projected from active generations.
+    Operations,
+    /// Aggregate health for every instance this daemon owns, plus host facts.
+    Status,
     Inspect {
         id: String,
     },
@@ -106,6 +111,9 @@ pub enum Request {
         /// Optimistic concurrency check for a patch or clear.
         #[serde(default)]
         expected_generation: Option<u64>,
+        /// Optional client-supplied frame id, echoed by the response.
+        #[serde(default)]
+        request_id: Option<String>,
     },
     ImageStatus {
         id: String,
@@ -124,6 +132,79 @@ pub enum Request {
     WindowStop {
         id: String,
     },
+    InstallPlan {
+        path: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        allow_unsigned_dev: bool,
+        #[serde(default)]
+        provider_roots: Vec<String>,
+    },
+    InstallApply {
+        path: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        allow_unsigned_dev: bool,
+        #[serde(default)]
+        provider_roots: Vec<String>,
+    },
+    InstallUpdate {
+        path: String,
+        #[serde(default)]
+        root: Option<String>,
+        #[serde(default)]
+        allow_unsigned_dev: bool,
+        #[serde(default)]
+        provider_roots: Vec<String>,
+    },
+    InstallUninstall {
+        id: String,
+        #[serde(default)]
+        root: Option<String>,
+    },
+    /// Enumerate the native Canvas surfaces this daemon knows plus Canvas's
+    /// retained workspace snapshot, over the existing loamd socket.
+    SurfaceList,
+    /// Create one native Canvas surface through Canvas's existing ui.sock.
+    SurfaceStart {
+        id: String,
+        title: String,
+        width: u32,
+        height: u32,
+    },
+    /// Update a surface with a `soil-scene` payload (scene, rgba or gpu_lease).
+    SurfaceUpdate {
+        id: String,
+        payload: Value,
+    },
+    /// Drain input Canvas delivered to this producer.
+    SurfaceEvents {
+        id: String,
+        #[serde(default = "default_surface_event_timeout")]
+        timeout_ms: u64,
+    },
+    /// Move focus through Canvas's existing control.sock.
+    SurfaceFocus {
+        id: String,
+    },
+    /// Place a surface in one Canvas display region.
+    SurfacePlace {
+        id: String,
+        display_ordinal: usize,
+        region: String,
+        #[serde(default = "default_surface_margin")]
+        margin: u16,
+    },
+    /// Close a surface created through this daemon.
+    SurfaceClose {
+        id: String,
+    },
+    /// Close a surface Canvas owns even when this daemon did not create it.
+    SurfaceCloseOrphan {
+        id: String,
+    },
     Reload,
     Shutdown,
 }
@@ -139,6 +220,10 @@ pub struct Options {
     pub image_runtime: Option<PathBuf>,
     /// The native webview host. `None` means use `loam-window` on PATH.
     pub window_runtime: Option<PathBuf>,
+    /// Canvas's producer socket. `None` uses the platform Canvas path.
+    pub canvas_ui_socket: Option<PathBuf>,
+    /// Canvas's owner-local control socket. `None` uses the platform path.
+    pub canvas_control_socket: Option<PathBuf>,
     /// Static web surface listener. `None` leaves manifest web surfaces unserved.
     pub web_listen: Option<String>,
     /// Durable instance logs. `None` uses the per-user state directory.
@@ -168,6 +253,8 @@ impl Options {
             max_instances: DEFAULT_MAX_INSTANCES,
             image_runtime: None,
             window_runtime: None,
+            canvas_ui_socket: None,
+            canvas_control_socket: None,
             web_listen: None,
             log_root: None,
             log_max_bytes: crate::log::DEFAULT_MAX_BYTES,
@@ -236,11 +323,13 @@ pub fn serve(options: Options) -> Result<()> {
         records: options.records,
         bus: options.bus,
         max_instances: options.max_instances,
+        started_ms: now_millis(),
         streams,
         image_runtime: options.image_runtime,
         window_runtime: options.window_runtime,
         web: RwLock::new(None),
         launches: Mutex::new(BTreeMap::new()),
+        canvas: CanvasSurfaces::new(options.canvas_ui_socket, options.canvas_control_socket),
         logs: logs.clone(),
         instances: Mutex::new(BTreeMap::new()),
         images: Mutex::new(BTreeMap::new()),
@@ -265,6 +354,13 @@ pub fn serve(options: Options) -> Result<()> {
     while !daemon.shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, _)) => {
+                let stream = match prepare_control_stream(stream) {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        eprintln!("loamd: control connection setup: {error:#}");
+                        continue;
+                    }
+                };
                 let daemon = Arc::clone(&daemon);
                 thread::spawn(move || {
                     if let Err(error) = handle_client(stream, &daemon) {
@@ -801,6 +897,17 @@ fn bind_socket(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
+/// Accepted control sockets must block.
+///
+/// macOS inherits `O_NONBLOCK` from a nonblocking listener onto the accepted
+/// stream. `handle_client` then races the client's first write and can fail with
+/// `EAGAIN`/`WouldBlock`; the client sees a broken pipe when the daemon closes.
+/// Clear the flag at the accept boundary, once, before any read or write.
+fn prepare_control_stream(stream: UnixStream) -> std::io::Result<UnixStream> {
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 fn handle_client(stream: UnixStream, daemon: &Arc<Daemon>) -> Result<()> {
     let peer = peer_uid(&stream)?;
     let me = unsafe { libc::geteuid() };
@@ -869,10 +976,12 @@ struct Daemon {
     records: Option<RecordsBinding>,
     bus: Option<Arc<dyn Bus>>,
     max_instances: usize,
+    started_ms: u64,
     image_runtime: Option<PathBuf>,
     window_runtime: Option<PathBuf>,
     web: RwLock<Option<Arc<WebHost>>>,
     launches: Mutex<BTreeMap<String, SporeLaunch>>,
+    canvas: CanvasSurfaces,
     logs: LogStore,
     /// One queue for every Spore session this host accepts, from every
     /// transport. A Spore `accept`s by protocol, not by transport.
@@ -986,6 +1095,8 @@ struct ExecutionContextConfig {
     #[serde(default)]
     image_scopes: Option<Vec<String>>,
     #[serde(default)]
+    image_imports: Option<Vec<String>>,
+    #[serde(default)]
     image_signing_key: Option<String>,
     #[serde(default)]
     image_patch_keys: Vec<String>,
@@ -1001,6 +1112,7 @@ struct ExecutionContext {
     principal_actor: Option<String>,
     principal_kind: Option<String>,
     image_scopes: Option<Vec<String>>,
+    image_imports: Option<Vec<String>>,
     image_signing_key: Option<String>,
     image_patch_keys: Vec<String>,
 }
@@ -1083,6 +1195,7 @@ fn read_execution_context_from(dir: &Path, id: &str) -> Result<ExecutionContext>
             .principal_kind
             .filter(|value| !value.trim().is_empty()),
         image_scopes: config.image_scopes,
+        image_imports: config.image_imports,
         image_signing_key: config
             .image_signing_key
             .filter(|value| !value.trim().is_empty()),
@@ -1328,9 +1441,67 @@ fn instance_log(record: &InstanceRecord, result: &Result<RunOutput>) -> Vec<u8> 
 }
 
 impl Daemon {
+    /// One view of everything this supervisor owns: per-instance state and byte
+    /// totals, not just the raw list. This is what an operator or a monitor
+    /// polls to answer "is the host healthy?" without fanning out `list`/`inspect`.
+    fn status(&self) -> Value {
+        let now = now_millis();
+        let instances = self.instances.lock().expect("instance lock poisoned");
+        let (mut running, mut stopping, mut exited, mut failed, mut stopped) = (0u64, 0, 0, 0, 0);
+        let mut memory_limit_bytes = 0usize;
+        let mut stdout_bytes = 0usize;
+        let mut stderr_bytes = 0usize;
+        let mut uptime_max_ms = 0u64;
+        let mut items = Vec::with_capacity(instances.len());
+        for record in instances.values() {
+            match record.state {
+                State::Running => running += 1,
+                State::Stopping => stopping += 1,
+                State::Exited => exited += 1,
+                State::Failed => failed += 1,
+                State::Stopped => stopped += 1,
+            }
+            memory_limit_bytes += record.limits.max_memory_bytes;
+            if let Some(output) = &record.output {
+                stdout_bytes += output.stdout.len();
+                stderr_bytes += output.stderr.len();
+            }
+            uptime_max_ms = uptime_max_ms.max(now.saturating_sub(record.started_ms));
+            items.push(record.view());
+        }
+        let images = self.images.lock().expect("image lock poisoned").len();
+        let windows = self.windows.lock().expect("window lock poisoned").len();
+        ok(json!({
+            "pid": std::process::id(),
+            "started_ms": self.started_ms,
+            "uptime_ms": now.saturating_sub(self.started_ms),
+            "max_instances": self.max_instances,
+            "instances": {
+                "total": items.len(),
+                "running": running,
+                "stopping": stopping,
+                "exited": exited,
+                "failed": failed,
+                "stopped": stopped,
+                "uptime_max_ms": uptime_max_ms,
+                "max_memory_bytes_total": memory_limit_bytes,
+                "stdout_bytes_total": stdout_bytes,
+                "stderr_bytes_total": stderr_bytes,
+                "items": items,
+            },
+            "images": images,
+            "windows": windows,
+        }))
+    }
+
     fn handle(self: &Arc<Self>, request: Request) -> Value {
         match request {
             Request::Ping => ok(json!({"pong": true})),
+            Request::Operations => match crate::operations::list_roots(&self.roots) {
+                Ok(catalog) => ok(json!(catalog)),
+                Err(failure) => error(format!("{failure:#}")),
+            },
+            Request::Status => self.status(),
             Request::List => {
                 let instances: Vec<_> = self
                     .instances
@@ -1397,7 +1568,14 @@ impl Daemon {
                 source,
                 actor,
                 expected_generation,
-            } => self.image_eval(&id, &source, actor.as_deref(), expected_generation),
+                request_id,
+            } => self.image_eval(
+                &id,
+                &source,
+                actor.as_deref(),
+                expected_generation,
+                request_id,
+            ),
             Request::ImageStatus { id } => self.image_status(&id),
             Request::ImageStop { id } => self.image_stop(&id),
             Request::WindowList => self.window_list(),
@@ -1409,6 +1587,43 @@ impl Daemon {
                 height,
             } => self.window_start(id, url, title, width, height),
             Request::WindowStop { id } => self.window_stop(&id),
+            Request::InstallPlan {
+                path,
+                root,
+                allow_unsigned_dev,
+                provider_roots,
+            } => self.install_plan(path, root, allow_unsigned_dev, provider_roots),
+            Request::InstallApply {
+                path,
+                root,
+                allow_unsigned_dev,
+                provider_roots,
+            } => self.install_apply(path, root, allow_unsigned_dev, provider_roots),
+            Request::InstallUpdate {
+                path,
+                root,
+                allow_unsigned_dev,
+                provider_roots,
+            } => self.install_update(path, root, allow_unsigned_dev, provider_roots),
+            Request::InstallUninstall { id, root } => self.install_uninstall(id, root),
+            Request::SurfaceList => self.surface_list(),
+            Request::SurfaceStart {
+                id,
+                title,
+                width,
+                height,
+            } => self.surface_start(id, title, width, height),
+            Request::SurfaceUpdate { id, payload } => self.surface_update(&id, payload),
+            Request::SurfaceEvents { id, timeout_ms } => self.surface_events(&id, timeout_ms),
+            Request::SurfaceFocus { id } => self.surface_focus(&id),
+            Request::SurfacePlace {
+                id,
+                display_ordinal,
+                region,
+                margin,
+            } => self.surface_place(&id, display_ordinal, &region, margin),
+            Request::SurfaceClose { id } => self.surface_close(&id),
+            Request::SurfaceCloseOrphan { id } => self.surface_close_orphan(&id),
             Request::Reload => self.reload_request(),
             Request::Shutdown => self.shutdown(),
         }
@@ -1573,13 +1788,28 @@ impl Daemon {
         }))
     }
 
-    fn plan_for(&self, spore: &str) -> Result<crate::image::ImageHostPlan> {
+    fn plan_for(
+        &self,
+        spore: &str,
+        principal_imports: Option<&[String]>,
+    ) -> Result<crate::image::ImageHostPlan> {
+        let manifest = crate::spore::load_source(Path::new(spore))?;
+        let tend_lock = manifest
+            .image
+            .as_ref()
+            .and_then(|image| image.tend_lock.as_deref())
+            .map(Path::new);
         let plugins = self.plugins.read().expect("plugin lock poisoned");
-        crate::image::ImageHostPlan::build(Path::new(spore), &plugins)
+        crate::image::ImageHostPlan::build_with(
+            Path::new(spore),
+            &plugins,
+            principal_imports,
+            tend_lock,
+        )
     }
 
     fn image_plan(&self, spore: &str) -> Value {
-        match self.plan_for(spore) {
+        match self.plan_for(spore, None) {
             Ok(plan) => match serde_json::to_value(plan) {
                 Ok(plan) => ok(plan),
                 Err(failure) => error(format!("serialize image plan: {failure}")),
@@ -1608,7 +1838,10 @@ impl Daemon {
             .as_ref()
             .and_then(|execution| execution.records_book.clone())
             .or_else(|| std::env::var("LOAM_IMAGE_BOOK").ok());
-        let typed_plan = match self.plan_for(&spore) {
+        let principal_imports = execution
+            .as_ref()
+            .and_then(|execution| execution.image_imports.as_deref());
+        let typed_plan = match self.plan_for(&spore, principal_imports) {
             Ok(plan) => plan,
             Err(failure) => return error(format!("{failure:#}")),
         };
@@ -1623,7 +1856,12 @@ impl Daemon {
                     .as_array()
                     .map(|refused| refused
                         .iter()
-                        .filter_map(|item| item["interface"].as_str())
+                        .map(|item| {
+                            let interface = item["interface"].as_str().unwrap_or("?");
+                            let kind = item["kind"].as_str().unwrap_or("refused");
+                            let reason = item["reason"].as_str().unwrap_or("");
+                            format!("{interface} ({kind}: {reason})")
+                        })
                         .collect::<Vec<_>>()
                         .join(", "))
                     .unwrap_or_default()
@@ -1802,19 +2040,26 @@ impl Daemon {
         source: &str,
         actor: Option<&str>,
         expected_generation: Option<u64>,
+        request_id: Option<String>,
     ) -> Value {
         let mut images = self.images.lock().expect("image lock poisoned");
         let Some(image) = images.get_mut(id) else {
             return error(format!("unknown image {id:?}"));
         };
-        if let Some(native) = image.native.as_mut() {
-            return match native.repl(source, actor, expected_generation) {
-                Ok(response) => ok(response),
-                Err(failure) => error(format!("{failure:#}")),
-            };
-        }
-        match image.request(json!({"op": "eval", "source": source})) {
-            Ok(response) => ok(response),
+        let response = if let Some(native) = image.native.as_mut() {
+            native.repl(source, actor, expected_generation)
+        } else {
+            image.request(json!({"op": "eval", "source": source}))
+        };
+        match response {
+            Ok(mut response) => {
+                if let Some(request_id) = request_id
+                    && let Some(object) = response.as_object_mut()
+                {
+                    object.insert("request_id".into(), json!(request_id));
+                }
+                ok(response)
+            }
             Err(failure) => error(format!("{failure:#}")),
         }
     }
@@ -1936,6 +2181,62 @@ impl Daemon {
         let _ = window.child.kill();
         let _ = window.child.wait();
         ok(json!({"id": id, "state": "stopped"}))
+    }
+
+    fn surface_list(&self) -> Value {
+        match self.canvas.list() {
+            Ok(list) => ok(list),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_start(&self, id: String, title: String, width: u32, height: u32) -> Value {
+        match self.canvas.create(&id, &title, width, height) {
+            Ok(surface) => ok(json!({"surface": surface})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_update(&self, id: &str, payload: Value) -> Value {
+        match self.canvas.update(id, payload) {
+            Ok(surface) => ok(json!({"surface": surface})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_events(&self, id: &str, timeout_ms: u64) -> Value {
+        match self.canvas.events(id, timeout_ms) {
+            Ok(events) => ok(json!({"id": id, "events": events})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_focus(&self, id: &str) -> Value {
+        match self.canvas.focus(id) {
+            Ok(receipt) => ok(json!({"id": id, "receipt": receipt})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_place(&self, id: &str, display_ordinal: usize, region: &str, margin: u16) -> Value {
+        match self.canvas.place(id, display_ordinal, region, margin) {
+            Ok(receipt) => ok(json!({"id": id, "receipt": receipt})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_close(&self, id: &str) -> Value {
+        match self.canvas.close(id) {
+            Ok(surface) => ok(json!({"surface": surface})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn surface_close_orphan(&self, id: &str) -> Value {
+        match self.canvas.close_orphan(id) {
+            Ok(receipt) => ok(json!({"id": id, "receipt": receipt})),
+            Err(failure) => error(format!("{failure:#}")),
+        }
     }
 
     fn reload(&self) -> Result<()> {
@@ -2239,6 +2540,152 @@ impl Daemon {
             .unwrap_or_else(|| "127.0.0.1:8799".into())
     }
 
+    fn install_root(&self, path: &str, root: Option<String>) -> PathBuf {
+        if let Some(root) = root {
+            return PathBuf::from(root);
+        }
+        let path = Path::new(path);
+        let wants_spore = path.join("spore.toml").is_file() || path.join("spore.soil").is_file();
+        if wants_spore {
+            self.roots
+                .get(1)
+                .or_else(|| self.roots.first())
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from("spores"))
+        } else {
+            self.roots
+                .first()
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from("commands"))
+        }
+    }
+
+    fn install_options(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> crate::install::InstallOptions {
+        let root = self.install_root(&path, root);
+        crate::install::InstallOptions {
+            path: PathBuf::from(path),
+            root,
+            allow_unsigned_dev,
+            provider_roots: provider_roots.into_iter().map(PathBuf::from).collect(),
+            composition_cache: None,
+        }
+    }
+
+    fn install_plan(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> Value {
+        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots);
+        match crate::install::plan(&options) {
+            Ok(plan) => match serde_json::to_value(plan) {
+                Ok(plan) => ok(plan),
+                Err(failure) => error(format!("serialize install plan: {failure}")),
+            },
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn install_apply(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> Value {
+        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots.clone());
+        let root = options.root.clone();
+        match crate::install::install(options) {
+            Ok(report) => {
+                if let Err(failure) = self.reload() {
+                    return error(format!(
+                        "installed package, but daemon reload failed for {}: {failure:#}",
+                        root.display()
+                    ));
+                }
+                match serde_json::to_value(report) {
+                    Ok(report) => ok(report),
+                    Err(failure) => error(format!("serialize install report: {failure}")),
+                }
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn install_update(
+        &self,
+        path: String,
+        root: Option<String>,
+        allow_unsigned_dev: bool,
+        provider_roots: Vec<String>,
+    ) -> Value {
+        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots);
+        let root = options.root.clone();
+        match crate::install::update(options) {
+            Ok(report) => {
+                if let Err(failure) = self.reload() {
+                    return error(format!(
+                        "updated package, but daemon reload failed for {}: {failure:#}",
+                        root.display()
+                    ));
+                }
+                match serde_json::to_value(report) {
+                    Ok(report) => ok(report),
+                    Err(failure) => error(format!("serialize update report: {failure}")),
+                }
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
+    fn install_uninstall(&self, id: String, root: Option<String>) -> Value {
+        let root = match root {
+            Some(root) => PathBuf::from(root),
+            None => {
+                let matches = self
+                    .roots
+                    .iter()
+                    .filter_map(|root| crate::install::status(root).ok())
+                    .flat_map(|report| report.installs)
+                    .filter(|record| record.id == id)
+                    .map(|record| record.root)
+                    .collect::<Vec<_>>();
+                if matches.is_empty() {
+                    return error(format!("no managed install {id:?}"));
+                }
+                if matches.len() > 1 {
+                    return error(format!(
+                        "install {id:?} is in more than one root; pass root"
+                    ));
+                }
+                matches[0].clone()
+            }
+        };
+        match crate::install::uninstall(&root, &id) {
+            Ok(report) => {
+                if let Err(failure) = self.reload() {
+                    return error(format!(
+                        "uninstalled package, but daemon reload failed for {}: {failure:#}",
+                        root.display()
+                    ));
+                }
+                match serde_json::to_value(report) {
+                    Ok(report) => ok(report),
+                    Err(failure) => error(format!("serialize uninstall report: {failure}")),
+                }
+            }
+            Err(failure) => error(format!("{failure:#}")),
+        }
+    }
+
     fn reload_request(&self) -> Value {
         match self.reload() {
             Ok(()) => {
@@ -2325,6 +2772,14 @@ fn ok(data: Value) -> Value {
     json!({"ok": true, "data": data})
 }
 
+fn default_surface_event_timeout() -> u64 {
+    0
+}
+
+fn default_surface_margin() -> u16 {
+    24
+}
+
 fn error(message: impl Into<String>) -> Value {
     json!({"ok": false, "error": message.into()})
 }
@@ -2344,6 +2799,31 @@ mod tests {
         let (left, right) = UnixStream::pair().unwrap();
         assert_eq!(peer_uid(&left).unwrap(), unsafe { libc::geteuid() });
         assert_eq!(peer_uid(&right).unwrap(), unsafe { libc::geteuid() });
+    }
+
+    #[test]
+    fn status_reports_aggregate_health() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("loamd.sock");
+        let mut options = Options::new(&socket, vec![dir.path().to_path_buf()]);
+        options.log_root = Some(dir.path().join("logs"));
+        let server = thread::spawn(move || serve(options));
+        for _ in 0..40 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let status = request(&socket, &Request::Status).unwrap();
+        assert_eq!(status["ok"], true);
+        assert_eq!(status["data"]["instances"]["total"], 0);
+        assert_eq!(status["data"]["instances"]["running"], 0);
+        assert_eq!(status["data"]["max_instances"], DEFAULT_MAX_INSTANCES);
+        assert!(status["data"]["pid"].as_u64().is_some());
+        assert!(status["data"]["uptime_ms"].as_u64().is_some());
+        let shutdown = request(&socket, &Request::Shutdown).unwrap();
+        assert_eq!(shutdown["ok"], true);
+        server.join().unwrap().unwrap();
     }
 
     #[test]
@@ -2571,6 +3051,140 @@ kind = "web"
             0
         );
 
+        assert_eq!(request(&socket, &Request::Shutdown).unwrap()["ok"], true);
+        server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn accepted_control_stream_is_made_blocking() {
+        use std::os::fd::AsRawFd;
+        let (stream, peer) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let prepared = prepare_control_stream(stream).unwrap();
+        let flags = unsafe { libc::fcntl(prepared.as_raw_fd(), libc::F_GETFL) };
+        assert!(
+            flags >= 0,
+            "fcntl(F_GETFL): {}",
+            std::io::Error::last_os_error()
+        );
+        assert_eq!(
+            flags & libc::O_NONBLOCK,
+            0,
+            "accepted control stream stayed nonblocking"
+        );
+        drop(peer);
+    }
+
+    #[test]
+    fn supervises_a_canvas_surface_over_the_daemon_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("loamd.sock");
+        let ui_socket = dir.path().join("ui.sock");
+        let listener = UnixListener::bind(&ui_socket).unwrap();
+        let canvas = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let reader = BufReader::new(stream);
+            let mut generation = 0_u64;
+            for line in reader.lines() {
+                let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                match message["kind"].as_str() {
+                    Some("hello") => {
+                        generation += 1;
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                    }
+                    Some("present") => {
+                        generation += 1;
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"pointer","phase":"press","x":0.5,"y":0.5})
+                        )
+                        .unwrap();
+                        writer.flush().unwrap();
+                    }
+                    Some("close") => {
+                        writeln!(
+                            writer,
+                            "{}",
+                            json!({"kind":"state","message":"ok","generation":generation})
+                        )
+                        .unwrap();
+                        writer.flush().unwrap();
+                        break;
+                    }
+                    _ => {}
+                }
+                writer.flush().unwrap();
+            }
+        });
+        let mut options = Options::new(&socket, vec![dir.path().to_path_buf()]);
+        options.log_root = Some(dir.path().join("logs"));
+        options.canvas_ui_socket = Some(ui_socket);
+        options.canvas_control_socket = Some(dir.path().join("control.sock"));
+        let server = thread::spawn(move || serve(options));
+        for _ in 0..40 {
+            if socket.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let started = request(
+            &socket,
+            &Request::SurfaceStart {
+                id: "probe".into(),
+                title: "Probe".into(),
+                width: 320,
+                height: 200,
+            },
+        )
+        .unwrap();
+        assert_eq!(started["ok"], true);
+        assert_eq!(started["data"]["surface"]["state"], "running");
+
+        let updated = request(
+            &socket,
+            &Request::SurfaceUpdate {
+                id: "probe".into(),
+                payload: json!({"kind":"rgba","width":1,"height":1,"pixels":[0,0,0,255]}),
+            },
+        )
+        .unwrap();
+        assert_eq!(updated["ok"], true);
+        assert_eq!(updated["data"]["surface"]["generation"], 2);
+
+        let events = request(
+            &socket,
+            &Request::SurfaceEvents {
+                id: "probe".into(),
+                timeout_ms: 500,
+            },
+        )
+        .unwrap();
+        assert_eq!(events["ok"], true);
+        assert_eq!(events["data"]["events"].as_array().unwrap().len(), 1);
+        assert_eq!(events["data"]["events"][0]["kind"], "pointer");
+
+        let listed = request(&socket, &Request::SurfaceList).unwrap();
+        assert_eq!(listed["ok"], true);
+        assert_eq!(listed["data"]["surfaces"].as_array().unwrap().len(), 1);
+
+        let closed = request(&socket, &Request::SurfaceClose { id: "probe".into() }).unwrap();
+        assert_eq!(closed["ok"], true);
+        assert_eq!(closed["data"]["surface"]["state"], "closed");
+        canvas.join().unwrap();
         assert_eq!(request(&socket, &Request::Shutdown).unwrap()["ok"], true);
         server.join().unwrap().unwrap();
     }

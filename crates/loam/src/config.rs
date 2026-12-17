@@ -38,6 +38,8 @@ pub struct Config {
     pub max_instances: Option<usize>,
     pub image_runtime: Option<PathBuf>,
     pub window_runtime: Option<PathBuf>,
+    pub canvas_ui_socket: Option<PathBuf>,
+    pub canvas_control_socket: Option<PathBuf>,
     pub web_listen: Option<String>,
     pub log_root: Option<PathBuf>,
     pub log_max_bytes: Option<u64>,
@@ -161,6 +163,13 @@ impl Config {
                 }
                 "window-runtime" => {
                     self.window_runtime = Some(path(pair.get(1), "daemon window-runtime")?)
+                }
+                "canvas-ui-socket" => {
+                    self.canvas_ui_socket = Some(path(pair.get(1), "daemon canvas-ui-socket")?)
+                }
+                "canvas-control-socket" => {
+                    self.canvas_control_socket =
+                        Some(path(pair.get(1), "daemon canvas-control-socket")?)
                 }
                 "log" => self.parse_log(pair)?,
                 "web" => self.parse_web(pair)?,
