@@ -4,10 +4,11 @@
 //! resolution and transport. A Spore names a model, messages and an optional
 //! stream; it never sees a provider route or credential.
 
-use std::io::Read;
-use std::sync::Arc;
+use std::io::{BufReader, Cursor, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -33,18 +34,14 @@ pub mod api {
 pub use wasmtime::component::Resource;
 
 const MAX_CHUNK: usize = 16 * 1024;
+const STREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
 const STREAM_READ_SLICE: Duration = Duration::from_secs(5);
 const STREAM_CANCEL_POLL: Duration = Duration::from_millis(25);
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const BASE64_STANDARD: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::STANDARD;
-
-fn stream_agent(read_timeout: Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_read(read_timeout)
-        .timeout_write(Duration::from_secs(30))
-        .timeout_connect(Duration::from_secs(30))
-        .build()
-}
 
 enum StreamOutcome {
     Data(Vec<u8>),
@@ -125,25 +122,17 @@ impl CompletionStream {
     }
 
     fn next_chunk(&mut self, timeout_ms: u32) -> Result<Option<api::Chunk>, api::Error> {
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.cancelled.load(Ordering::Acquire) || self.done || self.rx.is_none() {
             self.done = true;
             self.rx.take();
-            return Err(api::Error::Io);
-        }
-        if self.done || self.rx.is_none() {
-            self.done = true;
-            self.rx.take();
-            return Ok(Some(api::Chunk {
-                data: Vec::new(),
-                done: true,
-            }));
+            return Ok(Some(Self::terminal_chunk()));
         }
         let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms.max(1)));
         loop {
             if self.cancelled.load(Ordering::Acquire) {
                 self.done = true;
                 self.rx.take();
-                return Err(api::Error::Io);
+                return Ok(Some(Self::terminal_chunk()));
             }
             let now = Instant::now();
             if now >= deadline {
@@ -152,10 +141,7 @@ impl CompletionStream {
             let wait = (deadline - now).min(STREAM_CANCEL_POLL);
             let Some(rx) = self.rx.as_ref() else {
                 self.done = true;
-                return Ok(Some(api::Chunk {
-                    data: Vec::new(),
-                    done: true,
-                }));
+                return Ok(Some(Self::terminal_chunk()));
             };
             match rx.recv_timeout(wait) {
                 Ok(StreamOutcome::Data(data)) => {
@@ -164,10 +150,7 @@ impl CompletionStream {
                 Ok(StreamOutcome::Eof) => {
                     self.done = true;
                     self.rx.take();
-                    return Ok(Some(api::Chunk {
-                        data: Vec::new(),
-                        done: true,
-                    }));
+                    return Ok(Some(Self::terminal_chunk()));
                 }
                 Ok(StreamOutcome::Error) => {
                     self.done = true;
@@ -178,9 +161,19 @@ impl CompletionStream {
                 Err(RecvTimeoutError::Disconnected) => {
                     self.done = true;
                     self.rx.take();
+                    if self.cancelled.load(Ordering::Acquire) {
+                        return Ok(Some(Self::terminal_chunk()));
+                    }
                     return Err(api::Error::Io);
                 }
             }
+        }
+    }
+
+    fn terminal_chunk() -> api::Chunk {
+        api::Chunk {
+            data: Vec::new(),
+            done: true,
         }
     }
 
@@ -190,10 +183,224 @@ impl CompletionStream {
     }
 }
 
+impl Drop for CompletionStream {
+    fn drop(&mut self) {
+        self.cancel_inner();
+    }
+}
+
+enum StreamIo {
+    Plain(TcpStream),
+    Tls(Box<ureq::rustls::StreamOwned<ureq::rustls::ClientConnection, TcpStream>>),
+}
+
+impl StreamIo {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            StreamIo::Plain(stream) => stream.set_read_timeout(timeout),
+            StreamIo::Tls(stream) => stream.sock.set_read_timeout(timeout),
+        }
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            StreamIo::Plain(stream) => stream.set_write_timeout(timeout),
+            StreamIo::Tls(stream) => stream.sock.set_write_timeout(timeout),
+        }
+    }
+}
+
+impl Read for StreamIo {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            StreamIo::Plain(stream) => stream.read(buf),
+            StreamIo::Tls(stream) => stream.read(buf),
+        }
+    }
+}
+
+impl Write for StreamIo {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            StreamIo::Plain(stream) => stream.write(buf),
+            StreamIo::Tls(stream) => stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            StreamIo::Plain(stream) => stream.flush(),
+            StreamIo::Tls(stream) => stream.flush(),
+        }
+    }
+}
+
+struct SyncReader<R>(Mutex<R>);
+
+impl<R: Read> Read for SyncReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("stream reader lock poisoned"))?
+            .read(buf)
+    }
+}
+
+struct PrefixedReader<R> {
+    prefix: Cursor<Vec<u8>>,
+    inner: R,
+}
+
+impl<R: Read> Read for PrefixedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.prefix.read(buf)?;
+        if read > 0 {
+            Ok(read)
+        } else {
+            self.inner.read(buf)
+        }
+    }
+}
+
+struct LimitedReader<R> {
+    inner: R,
+    remaining: usize,
+}
+
+impl<R: Read> Read for LimitedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.remaining == 0 || buf.is_empty() {
+            return Ok(0);
+        }
+        let max = buf.len().min(self.remaining);
+        let read = self.inner.read(&mut buf[..max])?;
+        self.remaining -= read;
+        Ok(read)
+    }
+}
+
+struct ChunkedReader<R: Read> {
+    inner: BufReader<R>,
+    remaining: usize,
+    done: bool,
+}
+
+impl<R: Read> ChunkedReader<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner: BufReader::new(inner),
+            remaining: 0,
+            done: false,
+        }
+    }
+
+    fn read_line(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut line = Vec::new();
+        loop {
+            let mut byte = [0u8; 1];
+            if self.inner.read(&mut byte)? == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "truncated chunk header",
+                ));
+            }
+            line.push(byte[0]);
+            if line.ends_with(b"\r\n") {
+                return Ok(line);
+            }
+            if line.len() > 8192 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "chunk header too long",
+                ));
+            }
+        }
+    }
+}
+
+impl<R: Read> Read for ChunkedReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.done {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            let line = self.read_line()?;
+            let text = std::str::from_utf8(&line[..line.len() - 2]).map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "bad chunk header")
+            })?;
+            let size_text = text.split(';').next().unwrap_or("").trim();
+            let size = usize::from_str_radix(size_text, 16).map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "bad chunk size")
+            })?;
+            if size == 0 {
+                loop {
+                    let trailer = self.read_line()?;
+                    if trailer == b"\r\n" {
+                        break;
+                    }
+                }
+                self.done = true;
+                return Ok(0);
+            }
+            self.remaining = size;
+        }
+        let max = buf.len().min(self.remaining);
+        let read = self.inner.read(&mut buf[..max])?;
+        if read == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "truncated chunk body",
+            ));
+        }
+        self.remaining -= read;
+        if self.remaining == 0 {
+            let mut crlf = [0u8; 2];
+            self.inner.read_exact(&mut crlf)?;
+            if crlf != *b"\r\n" {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "bad chunk terminator",
+                ));
+            }
+        }
+        Ok(read)
+    }
+}
+
+enum HttpBody {
+    Close(PrefixedReader<StreamIo>),
+    Length(LimitedReader<PrefixedReader<StreamIo>>),
+    Chunked(ChunkedReader<BufReader<PrefixedReader<StreamIo>>>),
+}
+
+impl Read for HttpBody {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            HttpBody::Close(reader) => reader.read(buf),
+            HttpBody::Length(reader) => reader.read(buf),
+            HttpBody::Chunked(reader) => reader.read(buf),
+        }
+    }
+}
+
+fn stream_status_error(status: u16) -> api::Error {
+    match status {
+        401 | 403 => api::Error::Auth,
+        408 => api::Error::Unavailable,
+        429 => api::Error::OverBudget,
+        _ => api::Error::Unavailable,
+    }
+}
+
+fn valid_header_value(value: &str) -> bool {
+    !value.contains('\r') && !value.contains('\n')
+}
+
 pub struct InferenceHost {
     table: ResourceTable,
     agent: ureq::Agent,
-    stream_agent: ureq::Agent,
+    stream_header_timeout: Duration,
+    stream_read_timeout: Duration,
     base_url: String,
     voice_url: Option<String>,
     stt_url: Option<String>,
@@ -261,7 +468,8 @@ impl InferenceHost {
         Self {
             table: ResourceTable::new(),
             agent: ureq::AgentBuilder::new().build(),
-            stream_agent: stream_agent(STREAM_READ_SLICE),
+            stream_header_timeout: STREAM_HEADER_TIMEOUT,
+            stream_read_timeout: STREAM_READ_SLICE,
             base_url: base_url.into(),
             voice_url: None,
             stt_url: None,
@@ -458,8 +666,206 @@ impl InferenceHost {
 
     #[cfg(test)]
     fn with_stream_read_timeout(mut self, timeout: Duration) -> Self {
-        self.stream_agent = stream_agent(timeout);
+        self.stream_read_timeout = timeout;
         self
+    }
+
+    #[cfg(test)]
+    fn with_stream_header_timeout(mut self, timeout: Duration) -> Self {
+        self.stream_header_timeout = timeout;
+        self
+    }
+
+    fn open_stream_reader(
+        &self,
+        url: &str,
+        body: &[u8],
+    ) -> Result<Box<dyn Read + Send + Sync>, api::Error> {
+        let parsed = ureq::Agent::new()
+            .request("POST", url)
+            .request_url()
+            .map_err(|_| api::Error::Unavailable)?;
+        let scheme = parsed.scheme().to_string();
+        if scheme != "http" && scheme != "https" {
+            return Err(api::Error::Unavailable);
+        }
+        let host = parsed.host().to_string();
+        let host_for_connect = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_string();
+        let port = parsed
+            .port()
+            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let host_for_header = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host
+        };
+        let host_header = if (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
+        {
+            host_for_header
+        } else {
+            format!("{host_for_header}:{port}")
+        };
+        let mut path = parsed.as_url().path().to_string();
+        if path.is_empty() {
+            path.push('/');
+        }
+        if let Some(query) = parsed.as_url().query() {
+            path.push('?');
+            path.push_str(query);
+        }
+        let addresses: Vec<_> = (host_for_connect.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|_| api::Error::Unavailable)?
+            .collect();
+        let connect_deadline = Instant::now() + STREAM_CONNECT_TIMEOUT;
+        let mut connected = None;
+        for address in addresses {
+            let Some(left) = connect_deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+            else {
+                break;
+            };
+            if let Ok(stream) = TcpStream::connect_timeout(&address, left) {
+                connected = Some(stream);
+                break;
+            }
+        }
+        let tcp = connected.ok_or(api::Error::Unavailable)?;
+        tcp.set_nodelay(true).map_err(|_| api::Error::Unavailable)?;
+        tcp.set_write_timeout(Some(STREAM_WRITE_TIMEOUT))
+            .map_err(|_| api::Error::Unavailable)?;
+        let header_deadline =
+            Instant::now() + self.stream_header_timeout.max(Duration::from_millis(1));
+        let remaining = || {
+            header_deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+        };
+        let Some(left) = remaining() else {
+            return Err(api::Error::Unavailable);
+        };
+        tcp.set_read_timeout(Some(left))
+            .map_err(|_| api::Error::Unavailable)?;
+        let mut io = if scheme == "https" {
+            let mut roots = ureq::rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let mut config = ureq::rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            let server_name = ureq::rustls::pki_types::ServerName::try_from(host_for_connect)
+                .map_err(|_| api::Error::Unavailable)?;
+            let connection = ureq::rustls::ClientConnection::new(Arc::new(config), server_name)
+                .map_err(|_| api::Error::Unavailable)?;
+            StreamIo::Tls(Box::new(ureq::rustls::StreamOwned::new(connection, tcp)))
+        } else {
+            StreamIo::Plain(tcp)
+        };
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        if let Some(key) = &self.api_key {
+            if !valid_header_value(key) {
+                return Err(api::Error::Invalid);
+            }
+            head.push_str(&format!("Authorization: Bearer {key}\r\n"));
+        }
+        if let Some(session) = &self.session_id {
+            if !valid_header_value(session) {
+                return Err(api::Error::Invalid);
+            }
+            head.push_str(&format!("x-opencode-session: {session}\r\n"));
+        }
+        head.push_str("\r\n");
+        io.set_write_timeout(Some(STREAM_WRITE_TIMEOUT))
+            .map_err(|_| api::Error::Unavailable)?;
+        io.write_all(head.as_bytes())
+            .and_then(|_| io.write_all(body))
+            .and_then(|_| io.flush())
+            .map_err(|_| api::Error::Unavailable)?;
+        let mut received = Vec::new();
+        let mut temp = [0u8; 4096];
+        let header_end;
+        loop {
+            let Some(left) = remaining() else {
+                return Err(api::Error::Unavailable);
+            };
+            io.set_read_timeout(Some(left.max(Duration::from_millis(1))))
+                .map_err(|_| api::Error::Unavailable)?;
+            match io.read(&mut temp) {
+                Ok(0) => return Err(api::Error::Unavailable),
+                Ok(read) => {
+                    received.extend_from_slice(&temp[..read]);
+                    if let Some(pos) = received.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
+                        header_end = pos + 4;
+                        break;
+                    }
+                    if received.len() > MAX_HTTP_HEADER_BYTES {
+                        return Err(api::Error::Unavailable);
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::Interrupted
+                            | std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => return Err(api::Error::Unavailable),
+            }
+        }
+        let head_text = String::from_utf8_lossy(&received[..header_end - 4]);
+        let mut lines = head_text.split("\r\n");
+        let status = lines
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|value| value.parse::<u16>().ok())
+            .ok_or(api::Error::Unavailable)?;
+        let headers: Vec<(String, String)> = lines
+            .filter_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_ascii_lowercase(), value.trim().to_string()))
+            })
+            .collect();
+        if !(200..300).contains(&status) {
+            return Err(stream_status_error(status));
+        }
+        let chunked = headers.iter().any(|(name, value)| {
+            name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked")
+        });
+        let content_length = headers.iter().find_map(|(name, value)| {
+            if name == "content-length" {
+                value.parse::<usize>().ok()
+            } else {
+                None
+            }
+        });
+        io.set_read_timeout(Some(self.stream_read_timeout.max(Duration::from_millis(1))))
+            .map_err(|_| api::Error::Unavailable)?;
+        let prefixed = PrefixedReader {
+            prefix: Cursor::new(received[header_end..].to_vec()),
+            inner: io,
+        };
+        let body = if chunked {
+            HttpBody::Chunked(ChunkedReader::new(BufReader::new(prefixed)))
+        } else if let Some(remaining) = content_length {
+            HttpBody::Length(LimitedReader {
+                inner: prefixed,
+                remaining,
+            })
+        } else {
+            HttpBody::Close(prefixed)
+        };
+        Ok(Box::new(SyncReader(Mutex::new(body))))
     }
 
     fn body(&mut self, request: &api::Request, stream: bool) -> Result<Value, api::Error> {
@@ -1065,20 +1471,12 @@ impl api::Host for InferenceHost {
         request: api::Request,
     ) -> Result<Resource<CompletionStream>, api::Error> {
         let body = self.body(&request, true)?;
-        // Streaming uses a dedicated agent with a bounded socket read slice so
-        // cancel/cleanup can wake a blocked reader; non-stream calls keep the
-        // existing main agent and its timeout behavior.
-        let response = self
-            .request_with(
-                &self.stream_agent,
-                "POST",
-                &self.url("/v1/chat/completions"),
-            )
-            .set("content-type", "application/json")
-            .set("accept", "text/event-stream")
-            .send_json(body)
-            .map_err(Self::error)?;
-        let stream = CompletionStream::spawn(response.into_reader())?;
+        let body = serde_json::to_vec(&body).map_err(|_| api::Error::Invalid)?;
+        // Header/connect/write policy is separate from the bounded body read
+        // slice: a slow upstream may use the header timeout, while cancel/drop
+        // still cleans up a blocked body reader within the read slice.
+        let reader = self.open_stream_reader(&self.url("/v1/chat/completions"), &body)?;
+        let stream = CompletionStream::spawn(reader)?;
         self.table.push(stream).map_err(|_| api::Error::OverBudget)
     }
 
@@ -1105,7 +1503,10 @@ impl api::HostCompletionStream for InferenceHost {
     }
 
     fn cancel(&mut self, stream: Resource<CompletionStream>) -> Result<(), api::Error> {
-        let mut stream = self.table.delete(stream).map_err(|_| api::Error::Invalid)?;
+        let stream = self
+            .table
+            .get_mut(&stream)
+            .map_err(|_| api::Error::Invalid)?;
         stream.cancel_inner();
         Ok(())
     }
@@ -1374,7 +1775,11 @@ mod tests {
         let result = api::HostCompletionStream::next(&mut host, stream, 5000);
         let elapsed = started.elapsed();
         canceller.join().unwrap();
-        assert!(matches!(result, Err(api::Error::Io)));
+        let chunk = result
+            .expect("cancel must produce terminal chunk, not error")
+            .expect("chunk");
+        assert!(chunk.done);
+        assert!(chunk.data.is_empty());
         assert!(
             elapsed < Duration::from_millis(1000),
             "cancel blocked: {elapsed:?}"
@@ -1422,7 +1827,11 @@ mod tests {
         let result = stream.next_chunk(5000);
         let elapsed = started.elapsed();
         canceller.join().unwrap();
-        assert!(matches!(result, Err(api::Error::Io)));
+        let chunk = result
+            .expect("cancel must produce terminal chunk")
+            .expect("chunk");
+        assert!(chunk.done);
+        assert!(chunk.data.is_empty());
         assert!(elapsed < Duration::from_millis(1000));
         stream.cancel_inner();
         let (lock, wake) = &*gate;
@@ -1439,6 +1848,79 @@ mod tests {
             dropped.load(Ordering::Acquire),
             "blocked reader was not dropped during cleanup"
         );
+    }
+
+    #[test]
+    fn cancel_is_idempotent_until_drop_with_terminal_next() {
+        let (url, worker) = fixture_server(|mut stream| {
+            write_sse_headers(&mut stream);
+            assert!(wait_for_close(&mut stream));
+        });
+        let mut host = fixture_stream_host(url);
+        let stream = api::Host::open_stream(&mut host, fixture_request()).unwrap();
+        let rep = stream.rep();
+        let timed = api::HostCompletionStream::next(&mut host, stream, 60);
+        assert!(
+            timed.unwrap().is_none(),
+            "empty stalled stream must time out"
+        );
+
+        assert!(api::HostCompletionStream::cancel(&mut host, Resource::new_own(rep)).is_ok());
+        assert!(
+            api::HostCompletionStream::cancel(&mut host, Resource::new_own(rep)).is_ok(),
+            "cancel must be idempotent"
+        );
+        for _ in 0..2 {
+            let next = api::HostCompletionStream::next(&mut host, Resource::new_own(rep), 20)
+                .expect("next after cancel must be terminal, not invalid")
+                .expect("terminal chunk");
+            assert!(next.done);
+            assert!(next.data.is_empty());
+        }
+        assert!(api::HostCompletionStream::drop(&mut host, Resource::new_own(rep)).is_ok());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn header_timeout_is_separate_from_read_slice() {
+        let (url, worker) = fixture_server(|mut stream| {
+            thread::sleep(Duration::from_millis(120));
+            write_sse_headers(&mut stream);
+            let _ = stream
+                .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"slow-header\"}}]}\n\n");
+            let _ = stream.flush();
+            let _ = stream.shutdown(Shutdown::Both);
+        });
+        let mut host =
+            fixture_stream_host(url).with_stream_header_timeout(Duration::from_millis(500));
+        let started = Instant::now();
+        let stream = api::Host::open_stream(&mut host, fixture_request())
+            .expect("header wait policy must exceed body read slice");
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        let chunk = api::HostCompletionStream::next(&mut host, stream, 1000)
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&chunk.data).contains("slow-header"));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn header_timeout_is_bounded() {
+        let (url, worker) = fixture_server(|mut stream| {
+            thread::sleep(Duration::from_millis(120));
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+        });
+        let mut host =
+            fixture_stream_host(url).with_stream_header_timeout(Duration::from_millis(40));
+        let started = Instant::now();
+        let result = api::Host::open_stream(&mut host, fixture_request());
+        assert!(matches!(result, Err(api::Error::Unavailable)));
+        assert!(started.elapsed() >= Duration::from_millis(25));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        worker.join().unwrap();
     }
 
     #[test]
