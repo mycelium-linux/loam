@@ -38,6 +38,7 @@ pub mod capability;
 pub mod fleet_git;
 pub mod forge_policy;
 pub mod local;
+pub mod overlay;
 pub mod project;
 pub mod pulls;
 pub mod pullthrough;
