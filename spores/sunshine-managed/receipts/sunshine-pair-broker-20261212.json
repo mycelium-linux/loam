@@ -1,0 +1,39 @@
+{
+  "schema": "fungos.sunshine.pairing-broker-qualification.v1",
+  "observed_at": "2026-12-12T09:44:00Z",
+  "broker": {
+    "endpoint": "http://100.80.85.86:50991/v1/pair",
+    "health": "http://100.80.85.86:50991/health",
+    "bind": "overlay only",
+    "blanket_auto_approval": false,
+    "geode_profile": "sunshine-web-admin",
+    "geode_reference": "geode://fungos/sunshine/web-admin",
+    "geode_purpose": "sunshine.web.admin",
+    "private_key_copied": false
+  },
+  "authorized_result": {
+    "identity_group": "temporary local qualification identity (removed after test)",
+    "identity_name": "agora-local-qualification",
+    "stable_id_sha256_prefix": "removed from production ACL",
+    "request_nonce": "one-time",
+    "pending_connection_bound": true,
+    "sunshine_pin_approved": true,
+    "authenticated_app_list_succeeded": true,
+    "apps_seen": ["Desktop", "RetroArch Freedoom (open source)", "Minecraft Prism Launcher (login)", "Minecraft Java 1.8.9", "Minecraft Java 1.12.2", "Minecraft Java 26.4"]
+  },
+  "denials": {
+    "replay": {"http_status": 409, "reason": "replay"},
+    "unauthorized_identity": {"http_status": 403, "reason": "identity-not-authorized", "source": "pris"}
+  },
+  "audit": {
+    "storage": "~/.local/state/mycelium/sunshine-managed-spore/pairing-broker.sqlite3",
+    "pin_stored": false,
+    "certificate_stored": false,
+    "private_key_stored": false,
+    "rows_observed": ["approved:sunshine approved", "denied:replay", "denied:identity-not-authorized"]
+  },
+  "production_acl_after_cleanup": ["neo", "studio"],
+  "qualification_identity_removed": true,
+  "disposable_pairing_revoked": true,
+  "founder_clients_after_cleanup": 0
+}

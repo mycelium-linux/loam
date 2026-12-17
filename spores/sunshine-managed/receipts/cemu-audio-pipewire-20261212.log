@@ -1,0 +1,10 @@
+Cemu audio qualification via existing PulseAudio-on-PipeWire sink
+Sink: auto_null (Dummy Output), 48000 Hz stereo
+Cemu backend: Cubeb (api=3), TVVolume=100, PadVolume=100
+Capture device: auto_null.monitor
+Capture: 11.950 s, s16le, 48000 Hz, stereo
+[Parsed_volumedetect_0 @ 0x7f88d0003900] mean_volume: -17.4 dB
+[Parsed_volumedetect_0 @ 0x7f88d0003900] max_volume: -6.0 dB
+frames=573600 duration=11.950s peak=16384 rms=4408.2 non_silent=True
+Active Cemu sink input during capture:
+86  34  84  PipeWire  s16le 2ch 48000Hz

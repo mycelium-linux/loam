@@ -1,0 +1,54 @@
+{
+  "schema": "fungos.sunshine.moonlight-hardening.v1",
+  "date": "2026-12-14",
+  "host": "agora-one",
+  "client": "Averys-Mac-Studio",
+  "scope": "recover failed moonlight-input-fullscreen-hardening dispatch",
+  "excluded": ["Neo", "FireTV"],
+  "live_stream_present_at_start": false,
+  "global_macos_preference_changed": false,
+  "host_processes_restarted": false,
+  "xorg_pid": 1994528,
+  "sunshine_arcade_pid": 1280721,
+  "sunshine_founder_pid": 3272913,
+  "bridge": {
+    "service": "canvas-sunshine-uinput-bridge.service",
+    "state": "active",
+    "devices": [
+      "/dev/input/event17 Mouse passthrough",
+      "/dev/input/event15 Mouse passthrough (absolute)",
+      "/dev/input/event18 Mouse passthrough (absolute)",
+      "/dev/input/event16 Keyboard passthrough",
+      "/dev/input/event14 Mouse passthrough",
+      "/dev/input/event19 Keyboard passthrough"
+    ],
+    "relative_cursor_before": {"x": 1525, "y": 652},
+    "relative_cursor_after": {"x": 1645, "y": 712},
+    "absolute_cursor_after": {"x": 1405, "y": 592},
+    "keyboard_caps_lock": ["00000000", "00000001", "00000000"]
+  },
+  "client_fullscreen": {
+    "fixed": {
+      "display_mode": "fullscreen",
+      "SDL_VIDEO_MAC_FULLSCREEN_SPACES": "0",
+      "moonlight_layer": 2147483628,
+      "moonlight_bounds": "0,0 1920x1200",
+      "menubar_layer": 24
+    },
+    "failing_fallback": {
+      "SDL_VIDEO_MAC_FULLSCREEN_SPACES": "1",
+      "moonlight_layer": 0,
+      "moonlight_bounds": "219,155 1482x862"
+    }
+  },
+  "audio": {
+    "preserved": true,
+    "sink_during_stream": "sink-sunshine-stereo RUNNING",
+    "sunshine_codec_log": "Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY"
+  },
+  "limitation": {
+    "session_screen_locked": true,
+    "client_frame_capture": "blocked; WindowServer returned black images while CGSSessionScreenIsLocked=1",
+    "top_edge_qualification": "proven by WindowServer layer ordering (Moonlight 2147483628 > Menubar 24)"
+  }
+}

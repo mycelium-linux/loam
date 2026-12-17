@@ -1,0 +1,193 @@
+i> 0000C9CC Storage root: /home/ajmwagar/.local/share/Xenia
+i> 0000C9CC Content root: /home/ajmwagar/.local/share/Xenia/content
+i> 0000C9CC Host cache root: /home/ajmwagar/.local/share/Xenia/cache_host
+i> 0000C9CC Using font /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+/usr/lib/x86_64-linux-gnu/gvfs/libgvfscommon.so: undefined symbol: g_task_set_static_name
+Failed to load module: /usr/lib/x86_64-linux-gnu/gio/modules/libgvfsdbus.so
+i> 0000C9FD Setup: Initializing Memory...
+i> 0000C9FD Setup: Initializing Exports...
+i> 0000C9FD Setup: Initializing Processor...
+i> 0000C9FD Setup: Initializing Audio...
+i> 0000C9FD Setup: Initializing Graphics...
+i> 0000C9FD Setup: Initializing HID...
+i> 0000C9FD keyboard: "0x08" binds key 0x8 to controller input GUIDE.
+i> 0000C9FD keyboard: "^A" binds key 0x41 to controller input DPAD_LEFT.
+i> 0000C9FD keyboard: "^D" binds key 0x44 to controller input DPAD_RIGHT.
+i> 0000C9FD keyboard: "^S" binds key 0x53 to controller input DPAD_DOWN.
+i> 0000C9FD keyboard: "^W" binds key 0x57 to controller input DPAD_UP.
+i> 0000C9FD keyboard: "_A" binds key 0x41 to controller input LEFT_THUMB_LEFT.
+i> 0000C9FD keyboard: "_D" binds key 0x44 to controller input LEFT_THUMB_RIGHT.
+i> 0000C9FD keyboard: "_S" binds key 0x53 to controller input LEFT_THUMB_DOWN.
+i> 0000C9FD keyboard: "_W" binds key 0x57 to controller input LEFT_THUMB_UP.
+i> 0000C9FD keyboard: "F" binds key 0x46 to controller input LEFT_THUMB_PRESSED.
+i> 0000C9FD keyboard: "0x26" binds key 0x26 to controller input RIGHT_THUMB_UP.
+i> 0000C9FD keyboard: "0x28" binds key 0x28 to controller input RIGHT_THUMB_DOWN.
+i> 0000C9FD keyboard: "0x27" binds key 0x27 to controller input RIGHT_THUMB_RIGHT.
+i> 0000C9FD keyboard: "0x25" binds key 0x25 to controller input RIGHT_THUMB_LEFT.
+i> 0000C9FD keyboard: "K" binds key 0x4B to controller input RIGHT_THUMB_PRESSED.
+i> 0000C9FD keyboard: "L" binds key 0x4C to controller input X.
+i> 0000C9FD keyboard: "0xDE" binds key 0xDE to controller input B.
+i> 0000C9FD keyboard: "0xBA" binds key 0xBA to controller input A.
+i> 0000C9FD keyboard: "P" binds key 0x50 to controller input Y.
+i> 0000C9FD keyboard: "Q" binds key 0x51 to controller input LEFT_TRIGGER.
+i> 0000C9FD keyboard: "I" binds key 0x49 to controller input LEFT_TRIGGER.
+i> 0000C9FD keyboard: "E" binds key 0x45 to controller input RIGHT_TRIGGER.
+i> 0000C9FD keyboard: "O" binds key 0x4F to controller input RIGHT_TRIGGER.
+i> 0000C9FD keyboard: "Z" binds key 0x5A to controller input BACK.
+i> 0000C9FD keyboard: "X" binds key 0x58 to controller input START.
+i> 0000C9FD keyboard: "1" binds key 0x31 to controller input LEFT_SHOULDER.
+i> 0000C9FD keyboard: "3" binds key 0x33 to controller input RIGHT_SHOULDER.
+i> 0000C9CC SDL Version 3.4.20 initialized.
+i> 0000C9CC SDL: App name: Xenia
+i> 0000C9CC SDL: App version: <unspecified>
+i> 0000C9CC SDL: App ID: <unspecified>
+i> 0000C9CC SDL: SDL revision: SDL-3.4.20-f00dc91
+w> 0000C9CC SDL GameControllerDB: file 'gamecontrollerdb.txt' does not exist.
+i> 0000C9FD Setup: Initializing VFS...
+i> 0000C9FD PatchDB: Loaded patches for 0 titles
+i> 0000C9FD Setup: Initializing Kernel...
+i> 0000C9FD ProfileManager: Found 0 Profiles
+w> 0000C9FD BaseHeap::AllocFixed attempting commit on unreserved page
+w> 0000C9FD BaseHeap::AllocFixed attempting commit on unreserved page
+w> 0000C9FD BaseHeap::AllocFixed attempting commit on unreserved page
+w> 0000C9FD BaseHeap::AllocFixed attempting commit on unreserved page
+i> 0000C9FD Setup: Starting graphics_system...
+i> 0000C9FD Vulkan instance API version 1.4.341. Enabled layers and extensions:
+i> 0000C9FD * VK_KHR_surface
+i> 0000C9FD * VK_KHR_xcb_surface
+i> 0000C9FD * VK_EXT_debug_utils
+i> 0000C9FD * VK_KHR_portability_enumeration
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message): linux_read_sorted_physical_devices: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Original order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060 (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Sorted order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060   (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message): linux_read_sorted_physical_devices: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Original order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060 (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Sorted order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060   (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message): linux_read_sorted_physical_devices: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Original order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060 (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Sorted order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060   (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message): linux_read_sorted_physical_devices: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Original order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060 (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      Sorted order: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):            [0] NVIDIA GeForce RTX 3060   (object 0: Instance 0x740fb02d4f80)
+w> 0000C9FD Available Vulkan physical devices (use the 'vulkan_device' configuration variable to force a specific device):
+w> 0000C9FD * 0: NVIDIA GeForce RTX 3060
+i> 0000C9FD Vulkan device 'NVIDIA GeForce RTX 3060': API 1.4.329 (1.3 used), vendor 0x10DE, device 0x2487, driver version 0x94D8C080
+i> 0000C9FD Enabled Vulkan device extensions:
+i> 0000C9FD * VK_KHR_swapchain
+i> 0000C9FD * VK_EXT_conditional_rendering
+i> 0000C9FD * VK_EXT_custom_border_color
+i> 0000C9FD * VK_EXT_depth_bias_control
+i> 0000C9FD * VK_EXT_fragment_shader_interlock
+i> 0000C9FD * VK_EXT_memory_budget
+i> 0000C9FD * VK_EXT_non_seamless_cube_map
+i> 0000C9FD * VK_EXT_sample_locations
+i> 0000C9FD Vulkan device properties and enabled features:
+i> 0000C9FD * driverID: NvidiaProprietary
+i> 0000C9FD * driverName: NVIDIA
+i> 0000C9FD * driverInfo: 595.99.02
+i> 0000C9FD * conformanceVersion: 1.4.3.3
+i> 0000C9FD * maxImageDimension2D: 32768
+i> 0000C9FD * maxImageDimension3D: 16384
+i> 0000C9FD * maxImageDimensionCube: 32768
+i> 0000C9FD * maxImageArrayLayers: 2048
+i> 0000C9FD * maxStorageBufferRange: 4294967295
+i> 0000C9FD * maxSamplerAllocationCount: 4000
+i> 0000C9FD * maxPerStageDescriptorSamplers: 1048576
+i> 0000C9FD * maxPerStageDescriptorStorageBuffers: 1048576
+i> 0000C9FD * maxPerStageDescriptorSampledImages: 1048576
+i> 0000C9FD * maxPerStageResources: 4294967295
+i> 0000C9FD * maxVertexOutputComponents: 128
+i> 0000C9FD * maxTessellationEvaluationOutputComponents: 128
+i> 0000C9FD * maxGeometryInputComponents: 128
+i> 0000C9FD * maxGeometryOutputComponents: 128
+i> 0000C9FD * maxFragmentInputComponents: 128
+i> 0000C9FD * maxFragmentCombinedOutputResources: 4294967295
+i> 0000C9FD * maxSamplerAnisotropy: 16
+i> 0000C9FD * maxViewportDimensions[0]: 32768
+i> 0000C9FD * maxViewportDimensions[1]: 32768
+i> 0000C9FD * minUniformBufferOffsetAlignment: 64
+i> 0000C9FD * minStorageBufferOffsetAlignment: 16
+i> 0000C9FD * maxFramebufferWidth: 32768
+i> 0000C9FD * maxFramebufferHeight: 32768
+i> 0000C9FD * framebufferColorSampleCounts: { 1 | 2 | 4 | 8 }
+i> 0000C9FD * framebufferDepthSampleCounts: { 1 | 2 | 4 | 8 }
+i> 0000C9FD * framebufferStencilSampleCounts: { 1 | 2 | 4 | 8 | 16 }
+i> 0000C9FD * framebufferNoAttachmentsSampleCounts: { 1 | 2 | 4 | 8 | 16 }
+i> 0000C9FD * sampledImageColorSampleCounts: { 1 | 2 | 4 | 8 }
+i> 0000C9FD * sampledImageIntegerSampleCounts: { 1 | 2 | 4 | 8 }
+i> 0000C9FD * sampledImageDepthSampleCounts: { 1 | 2 | 4 | 8 }
+i> 0000C9FD * sampledImageStencilSampleCounts: { 1 | 2 | 4 | 8 | 16 }
+i> 0000C9FD * standardSampleLocations: 1
+i> 0000C9FD * optimalBufferCopyOffsetAlignment: 1
+i> 0000C9FD * optimalBufferCopyRowPitchAlignment: 1
+i> 0000C9FD * nonCoherentAtomSize: 64
+i> 0000C9FD * robustBufferAccess
+i> 0000C9FD * fullDrawIndexUint32
+i> 0000C9FD * independentBlend
+i> 0000C9FD * geometryShader
+i> 0000C9FD * tessellationShader
+i> 0000C9FD * sampleRateShading
+i> 0000C9FD * depthClamp
+i> 0000C9FD * fillModeNonSolid
+i> 0000C9FD * samplerAnisotropy
+i> 0000C9FD * occlusionQueryPrecise
+i> 0000C9FD * vertexPipelineStoresAndAtomics
+i> 0000C9FD * fragmentStoresAndAtomics
+i> 0000C9FD * shaderClipDistance
+i> 0000C9FD * shaderCullDistance
+i> 0000C9FD * sparseBinding
+i> 0000C9FD * sparseResidencyBuffer
+i> 0000C9FD * samplerMirrorClampToEdge
+i> 0000C9FD * uniformBufferStandardLayout
+i> 0000C9FD * scalarBlockLayout
+i> 0000C9FD * hostQueryReset
+i> 0000C9FD * shaderDemoteToHelperInvocation
+i> 0000C9FD * constantAlphaColorBlendFactors
+i> 0000C9FD * imageViewFormatReinterpretation
+i> 0000C9FD * imageViewFormatSwizzle
+i> 0000C9FD * pointPolygons
+i> 0000C9FD * separateStencilMaskRef
+i> 0000C9FD * shaderSampleRateInterpolationFunctions
+i> 0000C9FD * triangleFans
+i> 0000C9FD * shaderSignedZeroInfNanPreserveFloat32: 1
+i> 0000C9FD * shaderDenormFlushToZeroFloat32: 0
+i> 0000C9FD * shaderRoundingModeRTEFloat32: 1
+i> 0000C9FD * fragmentShaderSampleInterlock
+i> 0000C9FD * fragmentShaderPixelInterlock
+i> 0000C9FD * sampleLocationSampleCounts: 31
+i> 0000C9FD * variableSampleLocations: 1
+i> 0000C9FD * nonSeamlessCubeMap
+i> 0000C9FD * customBorderColors
+i> 0000C9FD * customBorderColorWithoutFormat
+i> 0000C9FD * conditionalRendering
+i> 0000C9FD * depthBiasControl
+i> 0000C9FD * leastRepresentableValueForceUnormRepresentation
+i> 0000C9FD * depthBiasExact
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message): Failed to find vkGetDeviceProcAddr in layer "/usr/lib/x86_64-linux-gnu/libVkLayer_MESA_device_select.so" (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message): vkCreateDevice layer callstack setup to: (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):    <Application> (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      || (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):    <Loader> (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):      || (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):    <Device> (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD Vulkan Info ({ General }, ID 0: Loader Message):        Using "NVIDIA GeForce RTX 3060" with driver: "/usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.595.99.02" (object 0: Instance 0x740fb02d4f80)
+i> 0000C9FD XThread0100000C (1) Stack: 70010000-70030000
+K> 0100000C XThread::Execute thid 1 (handle=0100000C, 'GPU Commands (0100000C)', native=A59726C0, <host>)
+i> 0000C9FD XThread01000010 (2) Stack: 70050000-70070000
+i> 0000C9FD Setup: Starting audio_system...
+K> 01000010 XThread::Execute thid 2 (handle=01000010, 'GPU Frame limiter (01000010)', native=97FFF6C0, <host>)
+i> 0000C9FD XThread01000014 (3) Stack: 70090000-700B0000
+K> 01000014 XThread::Execute thid 3 (handle=01000014, 'XMA Decoder (01000014)', native=96FFE6C0, <host>)
+i> 0000C9FD XThread01000018 (4) Stack: 700D0000-700F0000
+K> 01000018 XThread::Execute thid 4 (handle=01000018, 'Audio Worker (01000018)', native=95FFD6C0, <host>)
+i> 0000C9CC VulkanPresenter: Created 1280x720 swapchain with format 44, color space 0, presentation mode 0
+
+** (xenia_canary:51660): WARNING **: 05:25:39.520: atk-bridge: get_device_events_reply: unknown signature

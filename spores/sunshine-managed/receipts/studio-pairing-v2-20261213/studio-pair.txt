@@ -1,0 +1,34 @@
+Warning: Permanently added '100.108.9.93' (ED25519) to the list of known hosts.
+{
+  "broker": "http://100.80.85.86:50991/v1/pair",
+  "broker_result": {
+    "action": "sunshine.pair",
+    "approved": true,
+    "expires_at": 1797162982,
+    "grant_id": "studio-moonlight-pairing",
+    "identity": "studio-macos",
+    "instance": "founder",
+    "ok": true,
+    "target": "sunshine-managed/founder"
+  },
+  "challenge": {
+    "action": "sunshine.pair",
+    "expires_at": 1797162982,
+    "identity": "studio",
+    "target": "sunshine-managed/founder"
+  },
+  "client_name": "studio-macos",
+  "credentials_exported": false,
+  "credentials_storage": "official Moonlight local settings; not read or copied",
+  "host": "100.80.85.86:47989",
+  "host_admin_secret_storage": "host-side Geode only; not sent to client",
+  "identity": null,
+  "identity_after": null,
+  "log": "/tmp/Moonlight-1797162936.log",
+  "moonlight": "/Applications/Moonlight.app/Contents/MacOS/Moonlight",
+  "ok": true,
+  "pin_generated": true,
+  "pin_persisted": false,
+  "schema": "fungos.sunshine.managed-client.v1",
+  "stage": "paired"
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "fungos.arcade.content-audit.v1",
+  "observed_at": "2026-12-12T09:03:18Z",
+  "source": {
+    "repo": "https://github.com/ajmwagar/arcade",
+    "commit": "4d3d8addb0c635919aa2cdc4bfee7681220cee4f",
+    "readme": "# Arcade\nA collection of my favorite retro games",
+    "license_file_present": false,
+    "authorization_statement_present": false,
+    "rom_blobs": 27,
+    "extensions": {"nes": 15, "smc": 7, "gba": 2, "z64": 2, "gb": 1, "srm": 1},
+    "metadata_only": true,
+    "rom_contents_retained": false,
+    "decision": "rejected: commercial/unauthorized titles; not used, published, copied or redistributed"
+  },
+  "selected_test_content": {
+    "content": "Freedoom Phase 1",
+    "package": "freedoom",
+    "version": "0.13.0-3",
+    "content_path": "/usr/share/games/doom/freedoom1.wad",
+    "license": "BSD-3-Clause",
+    "license_source": "/usr/share/doc/freedoom/copyright",
+    "core": "libretro-prboom",
+    "core_source": "https://github.com/libretro/libretro-prboom",
+    "core_commit": "ab781e6",
+    "core_license": "GPL-2.0",
+    "core_path": "/usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so",
+    "no_external_rom_download": true
+  },
+  "secondary_test_content": {
+    "content": "2048",
+    "core": "libretro-2048",
+    "core_commit": "39333f7b13dc4daea7c151d9c38d22b961246343",
+    "license": "Unlicense/public domain",
+    "core_path": "/usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so",
+    "note": "content is embedded in the core; no ROM file"
+  }
+}

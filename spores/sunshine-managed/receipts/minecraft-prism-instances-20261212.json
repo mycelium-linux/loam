@@ -1,0 +1,44 @@
+{
+  "schema": "fungos.minecraft.prism-setup.v1",
+  "observed_at": "2026-12-12T09:27:00Z",
+  "host": "agora-one",
+  "launcher": {
+    "name": "Prism Launcher",
+    "version": "10.0.5",
+    "binary": "/usr/bin/prismlauncher",
+    "root": "/home/ajmwagar/.local/share/PrismLauncher",
+    "official_microsoft_auth": true,
+    "offline_or_cracked_auth": false
+  },
+  "current_release": {
+    "source": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+    "latest_release": "26.4",
+    "release_time": "2026-12-08T09:55:40+00:00",
+    "java_major": 25,
+    "java_component": "java-runtime-epsilon"
+  },
+  "instances": [
+    {"id": "1.8.9", "minecraft": "1.8.9", "java": "/usr/lib/jvm/java-8-openjdk-amd64/jre/bin/java", "isolated": true, "memory_mb": 4096},
+    {"id": "1.12.2", "minecraft": "1.12.2", "java": "/usr/lib/jvm/java-8-openjdk-amd64/jre/bin/java", "isolated": true, "memory_mb": 4096},
+    {"id": "26.4", "minecraft": "26.4", "java": "/usr/lib/jvm/java-25-openjdk-amd64/bin/java", "isolated": true, "memory_mb": 4096}
+  ],
+  "app_resources": [
+    "Minecraft Prism Launcher (login)",
+    "Minecraft Java 1.8.9",
+    "Minecraft Java 1.12.2",
+    "Minecraft Java 26.4"
+  ],
+  "fabric": {
+    "preinstalled_mods": false,
+    "optional_path": "Prism instance Version page, then only reviewed Modrinth/CurseForge mods; no unknown JARs"
+  },
+  "authentication": {
+    "accounts_json_present": false,
+    "blocker": "interactive Microsoft account login required in Prism before any instance can download or launch"
+  },
+  "verification": {
+    "prism_gui_reached_on_isolated_display": true,
+    "screenshot": "minecraft-prism-login-20261212.png",
+    "instances_recognized_by_prism": true
+  }
+}

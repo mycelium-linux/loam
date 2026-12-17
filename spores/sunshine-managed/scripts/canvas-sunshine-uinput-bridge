@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build and run the managed Sunshine uinput -> Xorg XTEST bridge.
+# The compiled helper is cached beside the checkout; installers run this once
+# with --build to place a stable binary in ~/.local/bin.
+set -Eeuo pipefail
+PKG=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+SRC="$PKG/resources/xorg-sunshine-uinput-bridge.c"
+BIN="${CANVAS_UINPUT_BRIDGE_BIN:-$HOME/.local/bin/canvas-sunshine-uinput-bridge}"
+build() {
+  mkdir -p "$(dirname "$BIN")"
+  cc -O2 -Wall -Wextra -o "$BIN" "$SRC" -lX11 -ldl
+  echo "built: $BIN"
+}
+case "${1:-}" in
+  --build) build; exit 0 ;;
+  --build-only) build; exit 0 ;;
+  --list|--display|-v|--verbose|-h|--help)
+    [ -x "$BIN" ] || build >/dev/null
+    exec "$BIN" "$@"
+    ;;
+esac
+if [ ! -x "$BIN" ] || [ "$SRC" -nt "$BIN" ]; then
+  build >/dev/null
+fi
+exec "$BIN" "$@"

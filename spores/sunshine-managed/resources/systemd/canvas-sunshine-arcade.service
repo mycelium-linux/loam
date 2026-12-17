@@ -1,0 +1,26 @@
+[Unit]
+Description=Canvas Arcade Sunshine (scoped virtual input, supervised)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ajmwagar
+Group=ajmwagar
+SupplementaryGroups=sunshine-input
+Environment=HOME=/home/ajmwagar
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
+Environment=CANVAS_ARCADE_DISPLAY=:94
+Environment=CANVAS_ARCADE_RESOLUTION=1920x1080
+Environment=CANVAS_ARCADE_FPS=60
+Environment=CANVAS_ARCADE_BITRATE=20000
+WorkingDirectory=@PKG@
+ExecStart=@PKG@/scripts/canvas-sunshine-arcade-supervise.sh
+ExecStop=/bin/bash -lc 'bash scripts/sunshine-managed-adapter.sh stop --instance arcade'
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

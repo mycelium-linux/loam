@@ -1,0 +1,3 @@
+  Duration: 00:00:08.19, bitrate: 1536 kb/s
+[Parsed_volumedetect_0 @ 0x7ecf98003900] mean_volume: -17.6 dB
+[Parsed_volumedetect_0 @ 0x7ecf98003900] max_volume: -6.0 dB

@@ -1,0 +1,22 @@
+[Unit]
+Description=Canvas Arcade scoped virtual gamepad injector (delay %i s)
+After=systemd-udevd.service
+ConditionPathExists=/dev/uinput
+
+[Service]
+Type=oneshot
+User=ajmwagar
+Group=ajmwagar
+SupplementaryGroups=sunshine-input
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw
+DeviceAllow=char-input rw
+ExecStart=/home/ajmwagar/.local/bin/canvas-virtual-pad %i
+TimeoutStartSec=180
+
+[Install]
+WantedBy=graphical.target

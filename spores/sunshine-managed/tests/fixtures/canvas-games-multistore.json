@@ -1,0 +1,74 @@
+{
+  "schema": "canvas.arcade.games.v2",
+  "source": "disposable fixture only",
+  "metadata_only": true,
+  "games": [
+    {
+      "id": "fixture-itch-native",
+      "title": "Fixture Native",
+      "platform": "Linux",
+      "license": "MIT",
+      "store": "itch",
+      "authorization": "installed-manifest",
+      "app": "Fixture Native (itch)",
+      "controller": "gamepad",
+      "content": {
+        "kind": "native_linux",
+        "reference": "/fixture/native/run.sh",
+        "save_root": "/fixture/saves/native",
+        "launch_adapter": "native_linux"
+      }
+    },
+    {
+      "id": "fixture-gog-wine",
+      "title": "Fixture Wine",
+      "platform": "Windows",
+      "license": "NOASSERTION",
+      "store": "gog",
+      "authorization": "offline-installed-manifest",
+      "app": "Fixture Wine (GOG)",
+      "controller": "gamepad",
+      "content": {
+        "kind": "wine",
+        "reference": "/fixture/wine/game.exe",
+        "save_root": "/fixture/saves/wine",
+        "prefix": "/fixture/prefixes/gog",
+        "launch_adapter": "wine"
+      }
+    },
+    {
+      "id": "fixture-epic-proton",
+      "title": "Fixture Proton",
+      "platform": "Windows",
+      "license": "NOASSERTION",
+      "store": "epic",
+      "authorization": "account-authorization-required",
+      "app": "Fixture Proton (Epic)",
+      "controller": "gamepad",
+      "content": {
+        "kind": "proton",
+        "reference": "/fixture/proton/game.exe",
+        "save_root": "/fixture/saves/proton",
+        "prefix": "/fixture/prefixes/epic",
+        "launch_adapter": "proton"
+      }
+    },
+    {
+      "id": "fixture-standalone-browser",
+      "title": "Fixture Browser",
+      "platform": "Web",
+      "license": "MIT",
+      "store": "standalone",
+      "authorization": "installed-desktop-entry",
+      "app": "Fixture Browser",
+      "controller": "keyboard_mouse",
+      "content": {
+        "kind": "browser",
+        "reference": "https://example.invalid/game",
+        "save_root": "/fixture/saves/browser",
+        "browser_profile": "/fixture/saves/browser/profile",
+        "launch_adapter": "browser"
+      }
+    }
+  ]
+}

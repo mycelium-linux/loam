@@ -1,0 +1,10 @@
+Unit: canvas-sunshine-arcade.service (Type=simple supervisor).
+Supervisor: scripts/canvas-sunshine-arcade-supervise.sh.
+Start: Sunshine PID 1165153, Groups include 971 (sunshine-input), listeners
+  192.168.2.67:48999 and :49020.
+Killed PID 1165153 (simulated crash). Supervisor restarted Sunshine as PID
+  1167926 within the observed window; Groups still include 971; listeners back;
+  http://192.168.2.67:48999/serverinfo -> 200.
+This replaces the previous Type=oneshot RemainAfterExit=yes unit, where a crash
+left the unit active and systemctl start was a no-op. Use restart for deliberate
+unit reloads; a crash now recovers automatically.

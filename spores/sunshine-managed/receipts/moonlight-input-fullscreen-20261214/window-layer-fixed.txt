@@ -1,0 +1,24 @@
+owner=Moonlight name=Agora Canvas layer=2147483628 bounds={
+    Height = 1200;
+    Width = 1920;
+    X = 0;
+    Y = 0;
+}
+owner=Window Server name=Menubar layer=24 bounds={
+    Height = 24;
+    Width = 1200;
+    X = 3840;
+    Y = 0;
+}
+owner=Window Server name=Menubar layer=24 bounds={
+    Height = 24;
+    Width = 1920;
+    X = 1920;
+    Y = 0;
+}
+owner=Window Server name=Menubar layer=24 bounds={
+    Height = 24;
+    Width = 1920;
+    X = 0;
+    Y = 0;
+}

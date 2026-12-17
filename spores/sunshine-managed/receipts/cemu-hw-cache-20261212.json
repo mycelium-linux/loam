@@ -1,0 +1,47 @@
+{
+  "schema": "fungos.canvas.cemu-test-cache.v1",
+  "isolated_cache_root": "/home/ajmwagar/.local/share/mycelium/emulators/cemu-hw-cache-test",
+  "user_cache_root": "/home/ajmwagar/.cache/Cemu",
+  "user_cache_touched": false,
+  "title_id": "ffffffff-2d244330",
+  "renderer": "Vulkan",
+  "device": "NVIDIA GeForce RTX 3060",
+  "files": [
+    {
+      "path": "Cemu/shaderCache/driver/nvidia/GLCache/61f5fb60d33740dc5bc6da0ef0f7e3fc/e682b2cda272f795/043c783f305c53c2.bin",
+      "size": 30833,
+      "sha256": "5e16d9792274656d8bbd35a287324b9c91b0099ef89a7b9c7521d3bbd660bfdd",
+      "mtime": "2026-12-12T13:28:36Z"
+    },
+    {
+      "path": "Cemu/shaderCache/driver/nvidia/GLCache/61f5fb60d33740dc5bc6da0ef0f7e3fc/e682b2cda272f795/043c783f305c53c2.toc",
+      "size": 152,
+      "sha256": "2311d9a51cf2a2f9a45ab01f3355a27962231171ee7378ccf4710ca94798fcb9",
+      "mtime": "2026-12-12T13:28:36Z"
+    },
+    {
+      "path": "Cemu/shaderCache/driver/vk/ffffffff2d244330.bin",
+      "size": 30576,
+      "sha256": "34cc8902142cfcc601a784642651cb12c3bd3fa1c86983ec92c6e3581a4ace6f",
+      "mtime": "2026-12-12T13:28:51Z"
+    },
+    {
+      "path": "Cemu/shaderCache/precompiled/ffffffff2d244330_spirv.bin",
+      "size": 28,
+      "sha256": "34d7932483b9067984767899619505789fbf6cfc471c67a23645549bc4d40794",
+      "mtime": "2026-12-12T13:28:36Z"
+    },
+    {
+      "path": "Cemu/shaderCache/transferable/ffffffff2d244330_shaders.bin",
+      "size": 28,
+      "sha256": "2905fb30581302686219257c60454638450ef97e5b1486f9013832aed0a5522b",
+      "mtime": "2026-12-12T13:28:36Z"
+    },
+    {
+      "path": "Cemu/shaderCache/transferable/ffffffff2d244330_vkpipeline.bin",
+      "size": 28,
+      "sha256": "9b27d62f4f30d80b4a3c07985a95120e83b3e463debb44b3082f978d21ec17ce",
+      "mtime": "2026-12-12T13:28:36Z"
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+[05:57:31.581] ------- Init Cemu 2.6 -------
+[05:57:31.581] Init Wii U memory space (base: 0x00007d9600000000)
+[05:57:31.581] mlc01 path: /home/ajmwagar/.local/share/Cemu/mlc01
+[05:57:31.581] CPU: AMD Ryzen 5 3600 6-Core Processor              
+[05:57:31.581] RAM: 30987MB
+[05:57:31.581] Platform: Linux
+[05:57:31.581] Used CPU extensions: SSSE3, SSE4.1, AVX, AVX2, LZCNT, MOVBE, BMI2, AES-NI, INVARIANT-TSC
+[05:57:31.584] IOSU_CRYPTO: No otp.bin found. Online mode cannot be used
+[05:57:31.584] IOSU_CRYPTO: No Seeprom.bin found. Online mode cannot be used
+[05:57:31.672] Launching executable in standalone mode due to incorrect layout or missing meta files
+[05:57:31.675] Generated placeholder TitleId: ffffffff2d244330
+[05:57:31.675] Shared font CafeCn.ttf is not present
+[05:57:31.688] Recompiler initialized
+[05:57:31.701] ------- Init Vulkan graphics backend -------
+[05:57:31.722] Vulkan instance version: 1.4
+[05:57:31.761] Using GPU: NVIDIA GeForce RTX 3060
+[05:57:31.761] Driver version: 595.99.02
+[05:57:31.761] Vulkan: present_wait extension: supported
+[05:57:31.761] VulkanLimits: UBAlignment 64 nonCoherentAtomSize 64
+[05:57:31.874] Using available debug function: vkCreateDebugUtilsMessengerEXT()
+[05:57:31.874] Vulkan device memory info:
+[05:57:31.874] Heap 0 - Size 12288MB Flags 0x00000001
+[05:57:31.874] Heap 1 - Size 23240MB Flags 0x00000000
+[05:57:31.874] Heap 2 - Size 246MB Flags 0x00000001
+[05:57:31.874] Memory 0 - HeapIndex 1 Flags 0x00000000
+[05:57:31.874] Memory 1 - HeapIndex 0 Flags 0x00000001
+[05:57:31.874] Memory 2 - HeapIndex 0 Flags 0x00000001
+[05:57:31.874] Memory 3 - HeapIndex 1 Flags 0x00000006
+[05:57:31.874] Memory 4 - HeapIndex 1 Flags 0x0000000e
+[05:57:31.874] Memory 5 - HeapIndex 2 Flags 0x00000007
+[05:57:34.426] ------- Loaded title -------
+[05:57:34.427] TitleId: ffffffff-2d244330
+[05:57:34.427] TitleVersion: v0
+[05:57:34.427] TitleRegion: US
+[05:57:34.427] Save path:   /home/ajmwagar/.local/share/Cemu/mlc01/usr/save/FFFFFFFF/2D244330/user/ (not present)
+[05:57:34.427] Shader cache file: shaderCache/transferable/ffffffff2d244330.bin
+[05:57:34.427] gameprofile path:  (not present)
+[05:57:34.427] RPX hash (updated): 2d244330
+[05:57:34.427] RPX hash (base): 2d244330
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 0bda:9210
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0003
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0002
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0003
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1e71:2006
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1e71:3008
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 05e3:0608
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1462:7c37
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0002
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0003
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 8087:0aa7
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 2357:011e
+[05:57:34.439] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0002
+[05:57:34.439] RPL link time: 0ms
+[05:57:34.439] ------- Active settings -------
+[05:57:34.439] CPU-Mode: 3
+[05:57:34.439] Load shared libraries: true
+[05:57:34.439] Use precompiled shaders: 0
+[05:57:34.439] Full sync at GX2DrawDone: true
+[05:57:34.439] Strict shader mul: true
+[05:57:34.439] Async compile: true
+[05:57:34.439] Console language: 1
+[05:57:34.668] ------- Activate graphic packs -------
+[05:57:34.668] ------- Init Audio backend -------
+[05:57:34.668] DirectSound: not supported
+[05:57:34.668] XAudio 2.8: not supported
+[05:57:34.668] XAudio 2.7: not supported
+[05:57:34.668] Cubeb: available
+[05:57:34.668] ------- Init Audio input backend -------
+[05:57:34.668] Cubeb: available
+[05:57:34.668] ------- Run title -------

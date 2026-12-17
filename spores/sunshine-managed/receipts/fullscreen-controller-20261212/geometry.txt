@@ -1,0 +1,5 @@
+Host display: Xvfb :97 1280x720x24
+Cemu fullscreen window: 1280x721 at 0,0 (1px border), menu hidden, title fills frame
+Cemu windowed before fix: 1280x720 at 40,40, so Sunshine captured a cropped/offset frame
+RetroArch 2048 with -f: 1280x720 at 0,0 (the working comparison)
+Sunshine capture: 1280x720; Cemu -f matches it, no stretch; Cemu FullscreenScaling=0

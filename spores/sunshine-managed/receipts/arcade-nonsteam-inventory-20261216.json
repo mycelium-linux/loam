@@ -1,0 +1,21 @@
+{
+  "schema": "mycelium.library/canvas_game_inventory@1",
+  "catalog_schema": "canvas.arcade.games.v2",
+  "generated_at": "2026-12-17T02:48:00Z",
+  "host": "agora-one",
+  "read_only": true,
+  "stores_scanned": ["itch", "gog", "epic", "standalone"],
+  "stores_found": [],
+  "game_count": 0,
+  "manifest_count": 0,
+  "launches": false,
+  "reads_credentials": false,
+  "steam_preserved": true,
+  "warnings": [],
+  "note": "Read-only scan of Agora One installed non-Steam manifests via canvas-game-inventory.py. No itch/GOG/Epic/Heroic/standalone installed manifest was present outside Steam and emulator fixtures. No game was launched, no save written, no login or purchase attempted. Steam library/launch resources were not scanned or changed.",
+  "missing_account_authorization": [
+    {"store": "itch", "needed": "none for installed offline caves; store login only for purchases/updates"},
+    {"store": "gog", "needed": "none for installed offline manifests; store login only for purchases/updates"},
+    {"store": "epic", "needed": "Epic/Heroic account authorization required before launching Epic titles"}
+  ]
+}

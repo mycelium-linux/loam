@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sunshine managed host">
+  <rect width="64" height="64" rx="14" fill="#14161a"/>
+  <circle cx="32" cy="30" r="13" fill="none" stroke="#f5b642" stroke-width="3"/>
+  <path d="M32 10v6M32 44v6M12 30h6M46 30h6M18 16l4 4M42 40l4 4M46 16l-4 4M22 40l-4 4" stroke="#f5b642" stroke-width="3" stroke-linecap="round"/>
+  <rect x="18" y="50" width="28" height="4" rx="2" fill="#8bd5ca"/>
+</svg>

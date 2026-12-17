@@ -1,0 +1,13 @@
+test_authorized_pair_is_single_use_and_secret_free (__main__.PairingBrokerFixture.test_authorized_pair_is_single_use_and_secret_free) ... ok
+test_client_supplied_nonce_is_not_a_challenge (__main__.PairingBrokerFixture.test_client_supplied_nonce_is_not_a_challenge) ... ok
+test_desktop_acl_mismatch_is_denied (__main__.PairingBrokerFixture.test_desktop_acl_mismatch_is_denied) ... ok
+test_expired_challenge_is_denied (__main__.PairingBrokerFixture.test_expired_challenge_is_denied) ... ok
+test_local_revocation_command_is_audited_and_effective (__main__.PairingBrokerFixture.test_local_revocation_command_is_audited_and_effective) ... ok
+test_public_or_loopback_admin_bind_requires_explicit_test_flag (__main__.PairingBrokerFixture.test_public_or_loopback_admin_bind_requires_explicit_test_flag) ... ok
+test_revoked_device_cannot_use_an_issued_challenge (__main__.PairingBrokerFixture.test_revoked_device_cannot_use_an_issued_challenge) ... ok
+test_unauthorized_device_is_denied_before_sunshine (__main__.PairingBrokerFixture.test_unauthorized_device_is_denied_before_sunshine) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 4.162s
+
+OK

@@ -1,0 +1,7 @@
+Desktop fpl VFS:
+- artifacts/canvas/arcade/cemu-controller1-ps5-20261213.png
+  blake3:9b207c3af7b7084850a676eddfcf14267df5d9fdb35bec344fd245bd9d1138c7
+- artifacts/canvas/arcade/cemu-controller2-xbox-20261213.png
+  blake3:cd6c001a4c9a087f27cb83c4880556116bafa686c4b0b3af20ed6334a52414c7
+- artifacts/canvas/media/media-pcie-audit-20261213.json
+  blake3:318da36ebc600b9a1f959201d63b1ec5000b46f37b8b31e698c0e5f80b7167e6

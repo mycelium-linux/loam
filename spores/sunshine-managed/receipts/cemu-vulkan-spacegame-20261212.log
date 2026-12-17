@@ -1,0 +1,69 @@
+[03:32:31.506] can't create cubeb audio api
+[03:32:31.506] can't create cubeb audio api
+[03:32:31.598] ------- Init Cemu 2.6 -------
+[03:32:31.598] Init Wii U memory space (base: 0x000075f9f8000000)
+[03:32:31.600] mlc01 path: /home/ajmwagar/.local/share/Cemu/mlc01
+[03:32:31.600] CPU: AMD Ryzen 5 3600 6-Core Processor              
+[03:32:31.600] RAM: 30987MB
+[03:32:31.600] Platform: Linux
+[03:32:31.600] Used CPU extensions: SSSE3, SSE4.1, AVX, AVX2, LZCNT, MOVBE, BMI2, AES-NI, INVARIANT-TSC
+[03:32:31.630] IOSU_CRYPTO: No otp.bin found. Online mode cannot be used
+[03:32:31.630] IOSU_CRYPTO: No Seeprom.bin found. Online mode cannot be used
+[03:32:32.667] Launching executable in standalone mode due to incorrect layout or missing meta files
+[03:32:32.716] Generated placeholder TitleId: ffffffff2d244330
+[03:32:32.727] Shared font CafeCn.ttf is not present
+[03:32:32.760] Recompiler initialized
+[03:32:32.806] ------- Init Vulkan graphics backend -------
+[03:32:32.931] Vulkan instance version: 1.4
+[03:32:32.960] Using GPU: llvmpipe (LLVM 22.1.2, 256 bits)
+[03:32:32.960] Driver version: Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)
+[03:32:32.960] Vulkan: present_wait extension: unsupported
+[03:32:32.960] VulkanLimits: UBAlignment 16 nonCoherentAtomSize 64
+[03:32:33.022] Using available debug function: vkCreateDebugUtilsMessengerEXT()
+[03:32:33.022] Vulkan device memory info:
+[03:32:33.022] Heap 0 - Size 30987MB Flags 0x00000001
+[03:32:33.022] Memory 0 - HeapIndex 0 Flags 0x0000000f
+[03:32:33.022] VK_FORMAT_R4G4_UNORM_PACK8 not supported
+[03:32:34.540] ------- Loaded title -------
+[03:32:34.540] TitleId: ffffffff-2d244330
+[03:32:34.540] TitleVersion: v0
+[03:32:34.540] TitleRegion: US
+[03:32:34.540] Save path:   /home/ajmwagar/.local/share/Cemu/mlc01/usr/save/FFFFFFFF/2D244330/user/ (not present)
+[03:32:34.540] Shader cache file: shaderCache/transferable/ffffffff2d244330.bin
+[03:32:34.540] gameprofile path:  (not present)
+[03:32:34.540] RPX hash (updated): 2d244330
+[03:32:34.540] RPX hash (base): 2d244330
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 0bda:9210
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0003
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0002
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0003
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1e71:2006
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1e71:3008
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 05e3:0608
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1462:7c37
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0002
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0003
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 8087:0aa7
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 2357:011e
+[03:32:34.556] nsyshid::BackendLibusb: device not on whitelist: 1d6b:0002
+[03:32:34.556] RPL link time: 0ms
+[03:32:34.556] ------- Active settings -------
+[03:32:34.556] CPU-Mode: 3
+[03:32:34.556] Load shared libraries: true
+[03:32:34.556] Use precompiled shaders: 0
+[03:32:34.556] Full sync at GX2DrawDone: true
+[03:32:34.556] Strict shader mul: true
+[03:32:34.556] Async compile: true
+[03:32:34.556] Console language: 1
+[03:32:34.738] ------- Activate graphic packs -------
+[03:32:34.738] ------- Init Audio backend -------
+[03:32:34.738] DirectSound: not supported
+[03:32:34.738] XAudio 2.8: not supported
+[03:32:34.738] XAudio 2.7: not supported
+[03:32:34.738] Cubeb: not supported
+[03:32:34.738] ------- Init Audio input backend -------
+[03:32:34.738] Cubeb: not supported
+[03:32:34.738] ------- Run title -------
+[03:32:34.743] "/home/ajmwagar/.cache/Cemu/shaderCache/precompiled/ffffffff2d244330_spirv.bin" is corrupted (incomplete file table)
+[03:32:34.744] "/home/ajmwagar/.cache/Cemu/shaderCache/transferable/ffffffff2d244330_shaders.bin" is corrupted (incomplete file table)
+[03:32:34.744] "/home/ajmwagar/.cache/Cemu/shaderCache/transferable/ffffffff2d244330_vkpipeline.bin" is corrupted (incomplete file table)

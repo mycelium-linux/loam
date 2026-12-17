@@ -1,0 +1,15 @@
+captured_at=2026-12-12T14:03:15Z
+--- X displays after cleanup ---
+X1024
+X1025
+X95
+X98
+X99
+--- sunshine pid ---
+5053 /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf
+--- leftover emulator procs ---
+none
+--- active stream clients ---
+none
+--- user cemu cache mtime (unchanged) ---
+2026-12-12 03:38:42.732061406 -0800 /home/ajmwagar/.cache/Cemu
