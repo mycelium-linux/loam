@@ -49,6 +49,20 @@ pub struct Config {
     /// `soil:streams` listeners. Each transport is optional and independently
     /// configured; a host that names neither is not a stream host.
     pub stream: Option<StreamConfig>,
+    /// Signed Spore Store catalog and package source. Absent leaves the Store
+    /// offline; it never invents an unsigned fallback catalog.
+    pub store: Option<StoreConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreConfig {
+    pub index: Option<PathBuf>,
+    pub packages: Option<PathBuf>,
+    pub operator_key: Option<PathBuf>,
+    pub media: Option<PathBuf>,
+    pub policy: Option<PathBuf>,
+    pub node: Option<String>,
+    pub device_class: Option<String>,
 }
 
 /// Stream listeners this host runs.
@@ -108,6 +122,7 @@ impl Config {
                 }
                 "daemon" => config.parse_daemon(items)?,
                 "mycelium" => config.parse_mycelium(items)?,
+                "store" => config.parse_store(items)?,
                 other => bail!("loam.conf.soil: unknown top-level option {other:?}"),
             }
         }
@@ -282,6 +297,37 @@ impl Config {
             }
         }
         self.stream = Some(stream);
+        Ok(())
+    }
+
+    fn parse_store(&mut self, items: &[Sexp]) -> Result<()> {
+        let mut store = self.store.clone().unwrap_or_default();
+        for field in items.iter().skip(1) {
+            let Sexp::List(pair) = field else {
+                continue;
+            };
+            let Some(Sexp::Atom(key)) = pair.first() else {
+                continue;
+            };
+            match key.as_str() {
+                "index" => store.index = Some(path(pair.get(1), "store index")?),
+                "packages" => store.packages = Some(path(pair.get(1), "store packages")?),
+                "operator-key" => {
+                    store.operator_key = Some(path(pair.get(1), "store operator-key")?)
+                }
+                "media" => store.media = Some(path(pair.get(1), "store media")?),
+                "policy" => store.policy = Some(path(pair.get(1), "store policy")?),
+                "node" => {
+                    store.node = Some(string(pair.get(1)).context("store node needs a value")?)
+                }
+                "device-class" => {
+                    store.device_class =
+                        Some(string(pair.get(1)).context("store device-class needs a value")?)
+                }
+                other => bail!("loam.conf.soil: unknown store option {other:?}"),
+            }
+        }
+        self.store = Some(store);
         Ok(())
     }
 

@@ -44,6 +44,14 @@ pub struct InstallOptions {
     pub allow_unsigned_dev: bool,
     pub provider_roots: Vec<PathBuf>,
     pub composition_cache: Option<PathBuf>,
+    /// A host-verified publisher public key for a package staged from the
+    /// signed Store catalog. When present, package signatures are checked
+    /// directly against this key instead of the ambient GnuPG keyring. This is
+    /// still signature verification, never an unsigned bypass.
+    pub package_public_key: Option<Vec<u8>>,
+    /// The exact downloaded archive the signature was checked over. When
+    /// present, verification uses these bytes instead of repacking the tree.
+    pub package_archive: Option<Vec<u8>>,
 }
 
 /// A read-only, typed package lifecycle plan.
@@ -228,7 +236,13 @@ fn inspect_source(options: &InstallOptions) -> Result<InspectedPackage> {
     };
     let (id, version, package_digest, package_dir) =
         identity(&source, manifest.as_ref(), &entries)?;
-    let dev = verify_source(&source, is_spore, options.allow_unsigned_dev)?;
+    let dev = verify_source(
+        &source,
+        is_spore,
+        options.allow_unsigned_dev,
+        options.package_public_key.as_deref(),
+        options.package_archive.as_deref(),
+    )?;
     Ok(InspectedPackage {
         source,
         is_spore,
@@ -1031,6 +1045,10 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
     })
 }
 
+pub(crate) fn version_compare(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    compare_versions(left, right)
+}
+
 fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
     let parse = |value: &str| -> Option<Vec<u64>> {
         value
@@ -1339,7 +1357,13 @@ fn copy_signatures(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_source(source: &Path, is_spore: bool, allow_unsigned_dev: bool) -> Result<bool> {
+fn verify_source(
+    source: &Path,
+    is_spore: bool,
+    allow_unsigned_dev: bool,
+    package_public_key: Option<&[u8]>,
+    package_archive: Option<&[u8]>,
+) -> Result<bool> {
     let signatures = signatures(source)?;
     if allow_unsigned_dev {
         // `dev` means "not signed", not "the caller passed the flag". A signed
@@ -1354,7 +1378,19 @@ fn verify_source(source: &Path, is_spore: bool, allow_unsigned_dev: bool) -> Res
             "command packages cannot be signed yet; use --allow-unsigned-dev for this local install"
         );
     }
-    let archive = spore::pack_locked(source)?;
+    let archive = match package_archive {
+        Some(bytes) => bytes.to_vec(),
+        None => spore::pack_locked(source)?,
+    };
+    if let Some(public_key) = package_public_key {
+        for signature in signatures {
+            let detached =
+                fs::read(&signature).with_context(|| format!("read {}", signature.display()))?;
+            spore::verify_detached(public_key, &archive, &detached)
+                .with_context(|| format!("verify {}", signature.display()))?;
+        }
+        return Ok(false);
+    }
     let temp = tempfile::NamedTempFile::new()?;
     fs::write(temp.path(), archive)?;
     for signature in signatures {
@@ -1837,6 +1873,8 @@ mod tests {
             allow_unsigned_dev: dev,
             provider_roots: Vec::new(),
             composition_cache: None,
+            package_public_key: None,
+            package_archive: None,
         }
     }
 
