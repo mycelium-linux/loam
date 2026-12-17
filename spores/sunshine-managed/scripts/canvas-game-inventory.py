@@ -405,6 +405,10 @@ def import_existing():
 
 def record_inventory(inv: dict, args) -> dict:
     imp = import_existing()
+    # Reuse the existing steam_library_import VFS invocation seam so tests and
+    # operators can point at an explicit fungos-vfs binary without a new registry.
+    if os.environ.get("STEAM_VFS_BIN"):
+        imp.VFS = os.environ["STEAM_VFS_BIN"]
     records_root = pathlib.Path(args.records_root).expanduser()
     vfs_root = pathlib.Path(args.vfs_root).expanduser()
     db_path = records_root / "records.sqlite3"
