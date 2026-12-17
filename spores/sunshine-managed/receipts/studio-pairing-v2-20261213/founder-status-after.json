@@ -1,0 +1,364 @@
+{
+  "active_bitrate_kbps": 14988000,
+  "active_clients": 0,
+  "active_codec": "hevc_nvenc",
+  "config": {
+    "bind_address": "100.80.85.86",
+    "capture": "x11",
+    "encoder": "nvenc",
+    "lan_encryption_mode": "2",
+    "origin_web_ui_allowed": "lan",
+    "output_name": "0",
+    "port": "47989",
+    "upnp": "disabled",
+    "wan_encryption_mode": "2"
+  },
+  "contract": {
+    "apps": [
+      {
+        "command": [
+          "/home/ajmwagar/.local/bin/canvas-cemu",
+          "-f",
+          "-g",
+          "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"
+        ],
+        "game_ids": [
+          "space-game"
+        ],
+        "name": "Cemu Space Game (open-source homebrew)"
+      },
+      {
+        "command": [
+          "/usr/bin/retroarch",
+          "-f",
+          "-L",
+          "/usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so",
+          "/usr/share/games/doom/freedoom1.wad"
+        ],
+        "game_ids": [
+          "freedoom"
+        ],
+        "name": "RetroArch Freedoom (open source)"
+      },
+      {
+        "command": [
+          "/usr/bin/retroarch",
+          "-f",
+          "-L",
+          "/usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so"
+        ],
+        "game_ids": [
+          "2048"
+        ],
+        "name": "RetroArch 2048 (public domain)"
+      }
+    ],
+    "bind": {
+      "address": "100.80.85.86",
+      "encryption": "required",
+      "origin_web_ui_allowed": "lan",
+      "port": 47989,
+      "upnp": "disabled",
+      "web_ui": "https://100.80.85.86:47990"
+    },
+    "capabilities": [
+      "moonlight",
+      "gpu.lease",
+      "saves.persistent",
+      "display.local"
+    ],
+    "capture": {
+      "backend": "x11",
+      "display": ":95",
+      "output": "0"
+    },
+    "endpoints": [
+      {
+        "class": "overlay",
+        "host": "100.80.85.86",
+        "port": 47989,
+        "transport": "tcp"
+      }
+    ],
+    "host": {
+      "instance": "founder",
+      "name": "agora-one",
+      "node_id": "87a7134985e83ac40cbb0e3e3d4d889093f9c8564db4f3ec5aab28eeebe3a67f"
+    },
+    "lease": {
+      "kind": "sunshine",
+      "state": "published"
+    },
+    "node": "agora-one",
+    "observability": {
+      "config": "/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf",
+      "sunshine_log": "/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.log"
+    },
+    "pairing": {
+      "active_clients": 0,
+      "pin_ttl_seconds": 300,
+      "scope": "lan-or-overlay-only",
+      "state": "unpaired"
+    },
+    "preservation": {
+      "after_start": {
+        "captured_at": 1797156778.4824238,
+        "processes": [
+          {
+            "args": "gst-launch-1.0 -q mpegtsmux name=mux bitrate=8000000 alignment=7 ! fdsink fd=1 sync=false udpsrc address=192.168.2.67 buffer-size=4194304 port=35300 caps=application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96 ! rtpjitterbuffer latency=100 drop-on-latency=false ! rtph264depay wa",
+            "comm": "gst-launch-1.0",
+            "pid": 3769
+          },
+          {
+            "args": "/home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/python -m ipykernel_launcher -f /home/ajmwagar/.local/share/jupyter/runtime/kernel-071c0a0a-107c-4cfe-b02a-a7df59c15f64.json",
+            "comm": "python",
+            "pid": 473395
+          },
+          {
+            "args": "/opt/servo/servoshell --headless --webdriver=7102 --temporary-storage --config-dir /home/ajmwagar/work/surf-canonical/run/worker-state/sessions/qa-root/profile --window-size 1440x900",
+            "comm": "servoshell",
+            "pid": 1362562
+          },
+          {
+            "args": "/bin/bash -c cd /home/ajmwagar/swiss-watch/jupyter-preview && nohup /home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/jupyter-lab --config=/home/ajmwagar/swiss-watch/jupyter-preview/jupyter_server_config.py --no-browser >> logs/jupyter-image-picker-disabled.log 2>&1 & echo $! > /tmp/jupyter-previe",
+            "comm": "bash",
+            "pid": 1669348
+          },
+          {
+            "args": "/home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/python /home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/jupyter-lab --config=/home/ajmwagar/swiss-watch/jupyter-preview/jupyter_server_config.py --no-browser",
+            "comm": "jupyter-lab",
+            "pid": 1669350
+          },
+          {
+            "args": "/usr/bin/dbus-run-session -- /usr/bin/sway --unsupported-gpu --config /home/ajmwagar/.config/dock/sway/config",
+            "comm": "dbus-run-sessio",
+            "pid": 2362415
+          },
+          {
+            "args": "/usr/bin/sway --unsupported-gpu --config /home/ajmwagar/.config/dock/sway/config",
+            "comm": "sway",
+            "pid": 2362424
+          },
+          {
+            "args": "/home/ajmwagar/.local/lib/dock-wayvnc/0.10.1-hotplug1/bin/wayvnc --output=HEADLESS-1 --disable-resizing --log-level=info --config /home/ajmwagar/.config/dock/wayvnc/config",
+            "comm": "wayvnc",
+            "pid": 2366854
+          },
+          {
+            "args": "swaybg -o * -c #18191c -o HEADLESS-1 -c #18191c",
+            "comm": "swaybg",
+            "pid": 2366859
+          },
+          {
+            "args": "/home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/python -m ipykernel_launcher -f /home/ajmwagar/.local/share/jupyter/runtime/kernel-c42d07c4-27e8-4a42-b714-91bbbb982450.json",
+            "comm": "python",
+            "pid": 2807127
+          }
+        ]
+      },
+      "desktop_and_inference": {
+        "captured_at": 1797156777.5433645,
+        "processes": [
+          {
+            "args": "gst-launch-1.0 -q mpegtsmux name=mux bitrate=8000000 alignment=7 ! fdsink fd=1 sync=false udpsrc address=192.168.2.67 buffer-size=4194304 port=35300 caps=application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96 ! rtpjitterbuffer latency=100 drop-on-latency=false ! rtph264depay wa",
+            "comm": "gst-launch-1.0",
+            "pid": 3769
+          },
+          {
+            "args": "/home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/python -m ipykernel_launcher -f /home/ajmwagar/.local/share/jupyter/runtime/kernel-071c0a0a-107c-4cfe-b02a-a7df59c15f64.json",
+            "comm": "python",
+            "pid": 473395
+          },
+          {
+            "args": "/opt/servo/servoshell --headless --webdriver=7102 --temporary-storage --config-dir /home/ajmwagar/work/surf-canonical/run/worker-state/sessions/qa-root/profile --window-size 1440x900",
+            "comm": "servoshell",
+            "pid": 1362562
+          },
+          {
+            "args": "/bin/bash -c cd /home/ajmwagar/swiss-watch/jupyter-preview && nohup /home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/jupyter-lab --config=/home/ajmwagar/swiss-watch/jupyter-preview/jupyter_server_config.py --no-browser >> logs/jupyter-image-picker-disabled.log 2>&1 & echo $! > /tmp/jupyter-previe",
+            "comm": "bash",
+            "pid": 1669348
+          },
+          {
+            "args": "/home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/python /home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/jupyter-lab --config=/home/ajmwagar/swiss-watch/jupyter-preview/jupyter_server_config.py --no-browser",
+            "comm": "jupyter-lab",
+            "pid": 1669350
+          },
+          {
+            "args": "/usr/bin/dbus-run-session -- /usr/bin/sway --unsupported-gpu --config /home/ajmwagar/.config/dock/sway/config",
+            "comm": "dbus-run-sessio",
+            "pid": 2362415
+          },
+          {
+            "args": "/usr/bin/sway --unsupported-gpu --config /home/ajmwagar/.config/dock/sway/config",
+            "comm": "sway",
+            "pid": 2362424
+          },
+          {
+            "args": "/home/ajmwagar/.local/lib/dock-wayvnc/0.10.1-hotplug1/bin/wayvnc --output=HEADLESS-1 --disable-resizing --log-level=info --config /home/ajmwagar/.config/dock/wayvnc/config",
+            "comm": "wayvnc",
+            "pid": 2366854
+          },
+          {
+            "args": "swaybg -o * -c #18191c -o HEADLESS-1 -c #18191c",
+            "comm": "swaybg",
+            "pid": 2366859
+          },
+          {
+            "args": "/home/ajmwagar/swiss-watch/jupyter-preview/venv/bin/python -m ipykernel_launcher -f /home/ajmwagar/.local/share/jupyter/runtime/kernel-c42d07c4-27e8-4a42-b714-91bbbb982450.json",
+            "comm": "python",
+            "pid": 2807127
+          }
+        ]
+      }
+    },
+    "process": {
+      "managed": true,
+      "pid": 3272913
+    },
+    "schema": "fungos.sunshine.session.v1",
+    "session_id": "founder@agora-one",
+    "state": "running",
+    "updated_at": "2026-12-13T10:19:22Z",
+    "video": {
+      "actual_bitrate_kbps": null,
+      "actual_codec": null,
+      "encoder": "nvenc",
+      "fps": 60,
+      "max_bitrate_kbps": 20000,
+      "requested_codec": "hevc",
+      "resolution": "1920x1080"
+    }
+  },
+  "contract_path": "/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/session.json",
+  "encoders": [
+    {
+      "backend": "nvenc",
+      "codec": "H.264",
+      "name": "h264_nvenc"
+    },
+    {
+      "backend": "nvenc",
+      "codec": "HEVC",
+      "name": "hevc_nvenc"
+    },
+    {
+      "backend": "nvenc",
+      "codec": "H.264",
+      "name": "h264_nvenc"
+    },
+    {
+      "backend": "nvenc",
+      "codec": "HEVC",
+      "name": "hevc_nvenc"
+    },
+    {
+      "backend": "nvenc",
+      "codec": "H.264",
+      "name": "h264_nvenc"
+    },
+    {
+      "backend": "nvenc",
+      "codec": "HEVC",
+      "name": "hevc_nvenc"
+    }
+  ],
+  "instance": "founder",
+  "log": "/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.log",
+  "nvdec_or_nvenc_session": null,
+  "pairing_events": [
+    {
+      "approved": true,
+      "at": "2026-12-12T09:33:35Z",
+      "bind": "100.80.85.86",
+      "name": "verification-pris",
+      "pin_used": true,
+      "port": 49989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": false,
+      "at": "2026-12-12T09:35:05Z",
+      "bind": "100.80.85.86",
+      "name": "verification-pris-2",
+      "pin_used": true,
+      "port": 49989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T09:35:34Z",
+      "bind": "100.80.85.86",
+      "name": "verification-pris-3",
+      "pin_used": true,
+      "port": 49989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T09:36:23Z",
+      "bind": "100.80.85.86",
+      "name": "debug-pris",
+      "pin_used": true,
+      "port": 49989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T09:37:07Z",
+      "bind": "100.80.85.86",
+      "name": "verification-pris-5",
+      "pin_used": true,
+      "port": 49989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T09:53:58Z",
+      "bind": "100.80.85.86",
+      "name": "batty-remote-stream",
+      "pin_used": true,
+      "port": 47989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T09:54:43Z",
+      "bind": "100.80.85.86",
+      "name": "batty-remote-stream",
+      "pin_used": true,
+      "port": 47989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T09:56:51Z",
+      "bind": "100.80.85.86",
+      "name": "neo-macos",
+      "pin_used": true,
+      "port": 47989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T10:12:55Z",
+      "bind": "100.80.85.86",
+      "name": "neo-macos",
+      "pin_used": true,
+      "port": 47989,
+      "ttl_seconds": 300
+    },
+    {
+      "approved": true,
+      "at": "2026-12-12T10:25:47Z",
+      "bind": "100.80.85.86",
+      "name": "studio-macos",
+      "pin_used": true,
+      "port": 47989,
+      "ttl_seconds": 300
+    }
+  ],
+  "pid": 3272913,
+  "schema": "fungos.sunshine.status.v1",
+  "state": "running"
+}

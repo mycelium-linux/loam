@@ -1,0 +1,264 @@
+[2360657.003] 
+X.Org X Server 1.21.1.22
+X Protocol Version 11, Revision 0
+[2360657.003] Current Operating System: Linux agora-one 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:25:25 UTC 2026 x86_64
+[2360657.003] Kernel command line: BOOT_IMAGE=/boot/vmlinuz-7.0.0-43-generic root=UUID=51c57204-7d2b-4467-91d6-fc081a9e8e55 ro quiet splash crashkernel=2G-4G:320M,4G-32G:512M,32G-64G:1024M,64G-128G:2048M,128G-:4096M
+[2360657.003] xorg-server 2:21.1.22-1ubuntu1 (For technical support please see http://www.ubuntu.com/support) 
+[2360657.003] Current version of pixman: 0.46.4
+[2360657.003] 	Before reporting problems, check http://wiki.x.org
+	to make sure that you have the latest version.
+[2360657.003] Markers: (--) probed, (**) from config file, (==) default setting,
+	(++) from command line, (!!) notice, (II) informational,
+	(WW) warning, (EE) error, (NI) not implemented, (??) unknown.
+[2360657.003] (++) Log file: "/tmp/xorg-cemu.log", Time: Sat Dec 12 03:37:54 2026
+[2360657.004] (++) Using config file: "/tmp/xorg-cemu.conf"
+[2360657.004] (==) Using system config directory "/usr/share/X11/xorg.conf.d"
+[2360657.005] (==) ServerLayout "cemu-layout"
+[2360657.005] (**) |-->Screen "cemu-screen" (0)
+[2360657.005] (**) |   |-->Monitor "cemu-monitor"
+[2360657.005] (**) |   |-->Device "cemu-nvidia"
+[2360657.005] (**) Option "AutoAddDevices" "false"
+[2360657.005] (**) Option "AutoEnableDevices" "false"
+[2360657.005] (**) Allowing byte-swapped clients
+[2360657.005] (**) Not automatically adding devices
+[2360657.005] (**) Not automatically enabling devices
+[2360657.005] (==) Automatically adding GPU devices
+[2360657.005] (==) Automatically binding GPU devices
+[2360657.005] (==) Max clients allowed: 256, resource mask: 0x1fffff
+[2360657.005] (WW) The directory "/usr/share/fonts/X11/cyrillic" does not exist.
+[2360657.005] 	Entry deleted from font path.
+[2360657.005] (WW) The directory "/usr/share/fonts/X11/100dpi/" does not exist.
+[2360657.005] 	Entry deleted from font path.
+[2360657.005] (WW) The directory "/usr/share/fonts/X11/75dpi/" does not exist.
+[2360657.005] 	Entry deleted from font path.
+[2360657.005] (WW) The directory "/usr/share/fonts/X11/100dpi" does not exist.
+[2360657.005] 	Entry deleted from font path.
+[2360657.005] (WW) The directory "/usr/share/fonts/X11/75dpi" does not exist.
+[2360657.005] 	Entry deleted from font path.
+[2360657.005] (==) FontPath set to:
+	/usr/share/fonts/X11/misc,
+	/usr/share/fonts/X11/Type1,
+	built-ins
+[2360657.005] (==) ModulePath set to "/usr/lib/xorg/modules"
+[2360657.005] (==) |-->Input Device "<default pointer>"
+[2360657.005] (==) |-->Input Device "<default keyboard>"
+[2360657.005] (==) The core pointer device wasn't specified explicitly in the layout.
+	Using the default mouse configuration.
+[2360657.005] (==) The core keyboard device wasn't specified explicitly in the layout.
+	Using the default keyboard configuration.
+[2360657.005] (II) Loader magic: 0x5d5f8917f020
+[2360657.005] (II) Module ABI versions:
+[2360657.005] 	X.Org ANSI C Emulation: 0.4
+[2360657.005] 	X.Org Video Driver: 25.2
+[2360657.005] 	X.Org XInput driver : 24.4
+[2360657.005] 	X.Org Server Extension : 10.0
+[2360657.006] (--) using VT number 2
+
+[2360657.006] (II) systemd-logind: logind integration requires -keeptty and -keeptty was not provided, disabling logind integration
+[2360657.009] (II) xfree86: Adding drm device (/dev/dri/card1)
+[2360657.009] (II) Platform probe for /sys/devices/pci0000:00/0000:00:03.1/0000:2d:00.0/drm/card1
+[2360657.013] (**) OutputClass "nvidia" ModulePath extended to "/usr/lib/x86_64-linux-gnu/nvidia/xorg,/usr/lib/xorg/modules"
+[2360657.017] (--) PCI:*(45@0:0:0) 10de:2487:196e:138e rev 161, Mem @ 0xfb000000/16777216, 0xd0000000/268435456, 0xe0000000/33554432, I/O @ 0x0000f000/128, BIOS @ 0x????????/131072
+[2360657.017] (II) LoadModule: "glx"
+[2360657.019] (II) Loading /usr/lib/xorg/modules/extensions/libglx.so
+[2360657.024] (II) Module glx: vendor="X.Org Foundation"
+[2360657.024] 	compiled for 1.21.1.22, module version = 1.0.0
+[2360657.024] 	ABI class: X.Org Server Extension, version 10.0
+[2360657.024] (II) LoadModule: "nvidia"
+[2360657.024] (II) Loading /usr/lib/x86_64-linux-gnu/nvidia/xorg/nvidia_drv.so
+[2360657.028] (II) Module nvidia: vendor="NVIDIA Corporation"
+[2360657.028] 	compiled for 1.16.99.901, module version = 1.0.0
+[2360657.028] 	Module class: X.Org Video Driver
+[2360657.028] (II) LoadModule: "mouse"
+[2360657.028] (WW) Warning, couldn't open module mouse
+[2360657.028] (EE) Failed to load module "mouse" (module does not exist, 0)
+[2360657.028] (II) LoadModule: "kbd"
+[2360657.029] (WW) Warning, couldn't open module kbd
+[2360657.029] (EE) Failed to load module "kbd" (module does not exist, 0)
+[2360657.029] (II) NVIDIA dlloader X Driver  595.99.02  Wed Aug 26 05:06:48 UTC 2026
+[2360657.029] (II) NVIDIA Unified Driver for all Supported NVIDIA GPUs
+[2360657.033] (II) Loading sub module "fb"
+[2360657.033] (II) LoadModule: "fb"
+[2360657.033] (II) Module "fb" already built-in
+[2360657.033] (II) Loading sub module "wfb"
+[2360657.033] (II) LoadModule: "wfb"
+[2360657.033] (II) Loading /usr/lib/xorg/modules/libwfb.so
+[2360657.034] (II) Module wfb: vendor="X.Org Foundation"
+[2360657.034] 	compiled for 1.21.1.22, module version = 1.0.0
+[2360657.034] 	ABI class: X.Org ANSI C Emulation, version 0.4
+[2360657.035] (**) NVIDIA(0): Depth 24, (--) framebuffer bpp 32
+[2360657.035] (==) NVIDIA(0): RGB weight 888
+[2360657.035] (==) NVIDIA(0): Default visual is TrueColor
+[2360657.035] (==) NVIDIA(0): Using gamma correction (1.0, 1.0, 1.0)
+[2360657.035] (II) Applying OutputClass "nvidia" options to /dev/dri/card1
+[2360657.035] (**) NVIDIA(0): Option "AllowEmptyInitialConfiguration" "true"
+[2360657.035] (**) NVIDIA(0): Option "UseDisplayDevice" "none"
+[2360657.035] (**) NVIDIA(0): Enabling 2D acceleration
+[2360657.035] (**) NVIDIA(0): Option "UseDisplayDevice" set to "none"; enabling NoScanout
+[2360657.035] (**) NVIDIA(0):     mode
+[2360657.035] (II) Loading sub module "glxserver_nvidia"
+[2360657.035] (II) LoadModule: "glxserver_nvidia"
+[2360657.035] (II) Loading /usr/lib/x86_64-linux-gnu/nvidia/xorg/libglxserver_nvidia.so
+[2360657.122] (II) Module glxserver_nvidia: vendor="NVIDIA Corporation"
+[2360657.122] 	compiled for 1.16.99.901, module version = 1.0.0
+[2360657.122] 	Module class: X.Org Server Extension
+[2360657.122] (II) NVIDIA GLX Module  595.99.02  Wed Aug 26 05:07:00 UTC 2026
+[2360657.123] (II) NVIDIA: The X server supports PRIME Render Offload.
+[2360657.138] (II) NVIDIA(0): NVIDIA GPU NVIDIA GeForce RTX 3060 (GA104-A) at PCI:45:0:0
+[2360657.138] (II) NVIDIA(0):     (GPU-0)
+[2360657.138] (--) NVIDIA(0): Memory: 12582912 kBytes
+[2360657.139] (--) NVIDIA(0): VideoBIOS: 94.04.71.00.a5
+[2360657.139] (II) NVIDIA(0): Detected PCI Express Link width: 16X
+[2360657.139] (II) NVIDIA(0): Validated MetaModes:
+[2360657.139] (II) NVIDIA(0):     "NULL"
+[2360657.139] (II) NVIDIA(0): Virtual screen size determined to be 640 x 480
+[2360657.139] (WW) NVIDIA(0): Unable to get display device for DPI computation.
+[2360657.139] (==) NVIDIA(0): DPI set to (75, 75); computed from built-in default
+[2360657.141] (II) NVIDIA: Reserving 24576.00 MB of virtual memory for indirect memory
+[2360657.142] (II) NVIDIA:     access.
+[2360657.153] (II) NVIDIA(0): ACPI: failed to connect to the ACPI event daemon; the daemon
+[2360657.153] (II) NVIDIA(0):     may not be running or the "AcpidSocketPath" X
+[2360657.154] (II) NVIDIA(0):     configuration option may not be set correctly.  When the
+[2360657.154] (II) NVIDIA(0):     ACPI event daemon is available, the NVIDIA X driver will
+[2360657.154] (II) NVIDIA(0):     try to use it to receive ACPI event notifications.  For
+[2360657.154] (II) NVIDIA(0):     details, please see the "ConnectToAcpid" and
+[2360657.154] (II) NVIDIA(0):     "AcpidSocketPath" X configuration options in Appendix B: X
+[2360657.154] (II) NVIDIA(0):     Config Options in the README.
+[2360657.172] (II) NVIDIA(0): Setting mode "NULL"
+[2360657.191] (==) NVIDIA(0): Disabling shared memory pixmaps
+[2360657.191] (==) NVIDIA(0): Backing store enabled
+[2360657.191] (==) NVIDIA(0): Silken mouse enabled
+[2360657.192] (**) NVIDIA(0): DPMS enabled
+[2360657.193] (II) Loading sub module "dri2"
+[2360657.193] (II) LoadModule: "dri2"
+[2360657.193] (II) Module "dri2" already built-in
+[2360657.193] (II) NVIDIA(0): [DRI2] Setup complete
+[2360657.193] (II) NVIDIA(0): [DRI2]   VDPAU driver: nvidia
+[2360657.193] (II) Initializing extension Generic Event Extension
+[2360657.193] (II) Initializing extension SHAPE
+[2360657.193] (II) Initializing extension MIT-SHM
+[2360657.193] (II) Initializing extension XInputExtension
+[2360657.193] (II) Initializing extension XTEST
+[2360657.194] (II) Initializing extension BIG-REQUESTS
+[2360657.194] (II) Initializing extension SYNC
+[2360657.194] (II) Initializing extension XKEYBOARD
+[2360657.194] (II) Initializing extension XC-MISC
+[2360657.194] (II) Initializing extension SECURITY
+[2360657.194] (II) Initializing extension XFIXES
+[2360657.194] (II) Initializing extension RENDER
+[2360657.194] (II) Initializing extension RANDR
+[2360657.195] (II) Initializing extension COMPOSITE
+[2360657.195] (II) Initializing extension DAMAGE
+[2360657.195] (II) Initializing extension MIT-SCREEN-SAVER
+[2360657.195] (II) Initializing extension DOUBLE-BUFFER
+[2360657.195] (II) Initializing extension RECORD
+[2360657.195] (II) Initializing extension DPMS
+[2360657.195] (II) Initializing extension Present
+[2360657.195] (II) Initializing extension DRI3
+[2360657.195] (II) Initializing extension X-Resource
+[2360657.196] (II) Initializing extension XVideo
+[2360657.196] (II) Initializing extension XVideo-MotionCompensation
+[2360657.196] (II) Initializing extension SELinux
+[2360657.196] (II) SELinux: Disabled on system
+[2360657.196] (II) Initializing extension GLX
+[2360657.196] (II) Initializing extension GLX
+[2360657.196] (II) Indirect GLX disabled.
+[2360657.196] (II) GLX: Another vendor is already registered for screen 0
+[2360657.196] (II) Initializing extension XFree86-VidModeExtension
+[2360657.196] (II) Initializing extension XFree86-DGA
+[2360657.197] (II) Initializing extension XFree86-DRI
+[2360657.197] (II) Initializing extension DRI2
+[2360657.197] (II) Initializing extension NV-GLX
+[2360657.197] (II) Initializing extension NV-CONTROL
+[2360657.269] (II) LoadModule: "mouse"
+[2360657.270] (WW) Warning, couldn't open module mouse
+[2360657.270] (EE) Failed to load module "mouse" (module does not exist, 0)
+[2360657.270] (EE) No input driver matching `mouse'
+[2360657.270] (II) Falling back to input driver `libinput'
+[2360657.270] (II) LoadModule: "libinput"
+[2360657.270] (WW) Warning, couldn't open module libinput
+[2360657.270] (EE) Failed to load module "libinput" (module does not exist, 0)
+[2360657.270] (II) LoadModule: "kbd"
+[2360657.270] (WW) Warning, couldn't open module kbd
+[2360657.270] (EE) Failed to load module "kbd" (module does not exist, 0)
+[2360657.270] (EE) No input driver matching `kbd'
+[2360657.270] (II) Falling back to input driver `libinput'
+[2360657.270] (II) LoadModule: "libinput"
+[2360657.270] (WW) Warning, couldn't open module libinput
+[2360657.270] (EE) Failed to load module "libinput" (module does not exist, 0)
+[2360657.326] (II) config/udev: Adding input device MSI MYSTIC LIGHT  (/dev/input/event2)
+[2360657.326] (II) AutoAddDevices is off - not adding device.
+[2360657.328] (II) config/udev: Adding input device HDA NVidia HDMI/DP,pcm=3 (/dev/input/event3)
+[2360657.328] (II) AutoAddDevices is off - not adding device.
+[2360657.328] (II) config/udev: Adding input device HDA NVidia HDMI/DP,pcm=7 (/dev/input/event4)
+[2360657.329] (II) AutoAddDevices is off - not adding device.
+[2360657.329] (II) config/udev: Adding input device HDA NVidia HDMI/DP,pcm=8 (/dev/input/event5)
+[2360657.329] (II) AutoAddDevices is off - not adding device.
+[2360657.330] (II) config/udev: Adding input device HDA NVidia HDMI/DP,pcm=9 (/dev/input/event6)
+[2360657.330] (II) AutoAddDevices is off - not adding device.
+[2360657.331] (II) config/udev: Adding input device HD-Audio Generic Line Out Front (/dev/input/event10)
+[2360657.331] (II) AutoAddDevices is off - not adding device.
+[2360657.332] (II) config/udev: Adding input device HD-Audio Generic Line Out Surround (/dev/input/event11)
+[2360657.332] (II) AutoAddDevices is off - not adding device.
+[2360657.333] (II) config/udev: Adding input device HD-Audio Generic Line Out CLFE (/dev/input/event12)
+[2360657.333] (II) AutoAddDevices is off - not adding device.
+[2360657.334] (II) config/udev: Adding input device HD-Audio Generic Front Headphone (/dev/input/event13)
+[2360657.334] (II) AutoAddDevices is off - not adding device.
+[2360657.334] (II) config/udev: Adding input device HD-Audio Generic Rear Mic (/dev/input/event7)
+[2360657.334] (II) AutoAddDevices is off - not adding device.
+[2360657.335] (II) config/udev: Adding input device HD-Audio Generic Front Mic (/dev/input/event8)
+[2360657.335] (II) AutoAddDevices is off - not adding device.
+[2360657.336] (II) config/udev: Adding input device HD-Audio Generic Line (/dev/input/event9)
+[2360657.336] (II) AutoAddDevices is off - not adding device.
+[2360657.337] (II) config/udev: Adding input device Power Button (/dev/input/event1)
+[2360657.337] (II) AutoAddDevices is off - not adding device.
+[2360657.338] (II) config/udev: Adding input device Power Button (/dev/input/event0)
+[2360657.338] (II) AutoAddDevices is off - not adding device.
+[2360657.343] (II) config/udev: Adding input device Mouse passthrough (/dev/input/event14)
+[2360657.343] (II) AutoAddDevices is off - not adding device.
+[2360657.344] (II) config/udev: Adding input device Mouse passthrough (/dev/input/mouse0)
+[2360657.344] (II) AutoAddDevices is off - not adding device.
+[2360657.344] (II) config/udev: Adding input device Mouse passthrough (absolute) (/dev/input/event15)
+[2360657.344] (II) AutoAddDevices is off - not adding device.
+[2360657.345] (II) config/udev: Adding input device Mouse passthrough (absolute) (/dev/input/js0)
+[2360657.345] (II) AutoAddDevices is off - not adding device.
+[2360657.345] (II) config/udev: Adding input device Mouse passthrough (absolute) (/dev/input/mouse1)
+[2360657.345] (II) AutoAddDevices is off - not adding device.
+[2360657.346] (II) config/udev: Adding input device Keyboard passthrough (/dev/input/event16)
+[2360657.346] (II) AutoAddDevices is off - not adding device.
+[2366724.399] (II) config/udev: Adding input device Mouse passthrough (absolute) (/dev/input/mouse1)
+[2366724.399] (II) AutoAddDevices is off - not adding device.
+[2366724.404] (II) config/udev: Adding input device Mouse passthrough (absolute) (/dev/input/js0)
+[2366724.404] (II) AutoAddDevices is off - not adding device.
+[2366724.428] (II) config/udev: Adding input device Mouse passthrough (/dev/input/event14)
+[2366724.428] (II) AutoAddDevices is off - not adding device.
+[2366724.435] (II) config/udev: Adding input device Sunshine PS5 (virtual) pad Motion Sensors (/dev/input/event18)
+[2366724.435] (II) AutoAddDevices is off - not adding device.
+[2366724.442] (II) config/udev: Adding input device Mouse passthrough (/dev/input/mouse0)
+[2366724.443] (II) AutoAddDevices is off - not adding device.
+[2366724.447] (II) config/udev: Adding input device Mouse passthrough (absolute) (/dev/input/event15)
+[2366724.447] (II) AutoAddDevices is off - not adding device.
+[2366724.448] (II) config/udev: Adding input device Sunshine X-Box One (virtual) pad (/dev/input/js4)
+[2366724.448] (II) AutoAddDevices is off - not adding device.
+[2366724.449] (II) config/udev: Adding input device Sunshine PS5 (virtual) pad Motion Sensors (/dev/input/js2)
+[2366724.449] (II) AutoAddDevices is off - not adding device.
+[2366724.450] (II) config/udev: Adding input device Keyboard passthrough (/dev/input/event16)
+[2366724.450] (II) AutoAddDevices is off - not adding device.
+[2366724.450] (II) config/udev: Adding input device Sunshine Nintendo (virtual) pad (/dev/input/js3)
+[2366724.450] (II) AutoAddDevices is off - not adding device.
+[2366724.453] (II) config/udev: Adding input device Sunshine X-Box One (virtual) pad (/dev/input/event21)
+[2366724.453] (II) AutoAddDevices is off - not adding device.
+[2366724.455] (II) config/udev: Adding input device Sunshine PS5 (virtual) pad (/dev/input/js1)
+[2366724.455] (II) AutoAddDevices is off - not adding device.
+[2366724.456] (II) config/udev: Adding input device Sunshine PS5 (virtual) pad Touchpad (/dev/input/mouse2)
+[2366724.456] (II) AutoAddDevices is off - not adding device.
+[2366724.462] (II) config/udev: Adding input device Sunshine PS5 (virtual) pad Touchpad (/dev/input/event19)
+[2366724.462] (II) AutoAddDevices is off - not adding device.
+[2366724.469] (II) config/udev: Adding input device Sunshine PS5 (virtual) pad (/dev/input/event17)
+[2366724.469] (II) AutoAddDevices is off - not adding device.
+[2366724.474] (II) config/udev: Adding input device Sunshine Nintendo (virtual) pad (/dev/input/event20)
+[2366724.474] (II) AutoAddDevices is off - not adding device.
+[2367220.174] (II) config/udev: Adding input device Canvas Test Gamepad (/dev/input/js1)
+[2367220.174] (II) AutoAddDevices is off - not adding device.
+[2367220.195] (II) config/udev: Adding input device Canvas Test Gamepad (/dev/input/event17)
+[2367220.195] (II) AutoAddDevices is off - not adding device.

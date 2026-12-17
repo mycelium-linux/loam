@@ -1,0 +1,71 @@
+=== bridge --list ===
+/dev/input/event17	Mouse passthrough	readable
+/dev/input/event15	Mouse passthrough (absolute)	readable
+/dev/input/event18	Mouse passthrough (absolute)	readable
+/dev/input/event16	Keyboard passthrough	readable
+/dev/input/event14	Mouse passthrough	readable
+/dev/input/event19	Keyboard passthrough	readable
+
+=== service ===
+active
+MainPID=3545589
+DevicePolicy=closed
+SupplementaryGroups=sunshine-input
+
+=== udev ===
+crw-rw---- 1 root sunshine-input 13, 78 Dec 14 05:13 /dev/input/event14
+crw-rw---- 1 root sunshine-input 13, 79 Dec 14 05:13 /dev/input/event15
+crw-rw---- 1 root sunshine-input 13, 80 Dec 14 05:13 /dev/input/event16
+crw-rw---- 1 root sunshine-input 13, 81 Dec 14 05:13 /dev/input/event17
+crw-rw---- 1 root sunshine-input 13, 82 Dec 14 05:13 /dev/input/event18
+crw-rw---- 1 root sunshine-input 13, 83 Dec 14 05:13 /dev/input/event19
+
+=== processes ===
+ 335224 bash /home/ajmwagar/.steam/debian-installation/steam.sh -nominidumps -nobreakpad
+ 335467 /home/ajmwagar/.steam/debian-installation/steamrt64/steam -nominidumps -nobreakpad
+ 335486 /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/pressure-vessel/libexec/steam-runtime-tools-0/srt-logger --sh-syntax --rotate=8388608 --log-directory /home/ajmwagar/.steam/steam/logs --filename console-linux.txt --log-fd=10 --parse-level-prefix
+ 344195 /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/pressure-vessel/libexec/steam-runtime-tools-0/srt-client-container --pv-option=--terminate-idle-timeout=120 --pv-option=--terminate-timeout=2 -- /home/ajmwagar/.steam/debian-installation/steamrt64/steam -nominidumps -nobreakpad
+ 344219 /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/pressure-vessel/libexec/steam-runtime-tools-0/x86_64-linux-gnu-srt-launcher-service --alongside-steam --bus-name=com.steampowered.PressureVessel.LaunchAlongsideSteam.Instance344195
+ 344242 /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/pressure-vessel/libexec/steam-runtime-tools-0/srt-bwrap --args 26 /usr/lib/pressure-vessel/from-host/libexec/steam-runtime-tools-0/pv-adverb --prefix=/usr/lib/pressure-vessel/from-host --generate-locales --fd 11 --regenerate-ld.so-cache /var/pressure-vessel/ldso --add-ld.so-path /usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu --add-ld.so-path /usr/lib/pressure-vessel/overrides/lib/i386-linux-gnu --set-ld-library-path /usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu/aliases:/usr/lib/pressure-vessel/overrides/lib/i386-linux-gnu/aliases --overrides-path /usr/lib/pressure-vessel/overrides --terminate-idle-timeout=120 --terminate-timeout=2 --assign-fd=1=3 --assign-fd=2=4 -- /home/ajmwagar/.steam/debian-installation/steamrt64/steam -nominidumps -nobreakpad
+ 344611 /usr/lib/pressure-vessel/from-host/libexec/steam-runtime-tools-0/pv-adverb --prefix=/usr/lib/pressure-vessel/from-host --generate-locales --fd 11 --regenerate-ld.so-cache /var/pressure-vessel/ldso --add-ld.so-path /usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu --add-ld.so-path /usr/lib/pressure-vessel/overrides/lib/i386-linux-gnu --set-ld-library-path /usr/lib/pressure-vessel/overrides/lib/x86_64-linux-gnu/aliases:/usr/lib/pressure-vessel/overrides/lib/i386-linux-gnu/aliases --overrides-path /usr/lib/pressure-vessel/overrides --terminate-idle-timeout=120 --terminate-timeout=2 --assign-fd=1=3 --assign-fd=2=4 -- /home/ajmwagar/.steam/debian-installation/steamrt64/steam -nominidumps -nobreakpad
+ 344718 /home/ajmwagar/.steam/debian-installation/steamrt64/steam -nominidumps -nobreakpad
+ 345098 ./steamwebhelper -nocrashdialog -lang=en_US -cachedir=/home/ajmwagar/.steam/debian-installation/config/htmlcache -steampid=344718 -buildid=1794536281 -steamid=0 -logdir=/home/ajmwagar/.steam/debian-installation/logs -uimode=7 -startcount=0 -steamuniverse=Public -realm=Global -clientui=/home/ajmwagar/.steam/debian-installation/clientui -steampath=/home/ajmwagar/.steam/debian-installation/steamrt64/steam -launcher=0 -use_xcomposite_workaround --valve-enable-site-isolation --crl-sets-path=/home/ajmwagar/.steam/debian-installation/resource/crl-set --enable-smooth-scrolling --password-store=basic --disable-gpu-early-init --log-file=/home/ajmwagar/.steam/debian-installation/logs/cef_log.txt --disable-quick-menu --disable-component-update --gaia-url=http://disabled.invalid --enable-features=PlatformHEVCDecoderSupport --disable-features=WinRetrieveSuggestionsOnlyOnDemand,SpareRendererForSitePerProcess,BlockPromptsIfIgnoredOften,WebUsbDeviceDetection,ValveFFmpegAllowLowDelayHEVC
+ 345121 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --no-zygote-sandbox --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345124 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345131 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345170 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --no-zygote-sandbox --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345191 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --no-zygote-sandbox --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345267 /proc/self/exe --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US --service-sandbox-type=none --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0 --shared-files --field-trial-handle=3,i,2277398658804303375,20108877123876910,262144 --enable-features=PlatformHEVCDecoderSupport --disable-features=BlockPromptsIfIgnoredOften,SpareRendererForSitePerProcess,ValveFFmpegAllowLowDelayHEVC,WebUsbDeviceDetection,WinRetrieveSuggestionsOnlyOnDemand --variations-seed-version --log-file=/home/ajmwagar/.steam/debian-installation/logs/cef_log.txt
+ 345273 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345426 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 345727 /home/ajmwagar/.steam/debian-installation/steamrt64/steamwebhelper --type=zygote --enable-crash-reporter=, --change-stack-guard-on-fork=enable --enable-chrome-runtime --user-data-dir=/home/ajmwagar/.steam/debian-installation/config/htmlcache --user-agent-product=Valve Steam Client --buildid=1794536281 --steamid=0
+ 350566 steam-runtime-launch-client --alongside-steam --forward-fd=132 -- /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/bin/steam-runtime-supervisor --terminate-when-signaled --edit-env-fd=132 -- /bin/sh -c /home/ajmwagar/.steam/debian-installation/steamrt64/steam-launch-wrapper -- /home/ajmwagar/.steam/debian-installation/steamrt64/reaper SteamLaunch AppId=281990 -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime_soldier'/_v2-entry-point --verb=waitforexitandrun -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime'/scout-on-soldier-entry-point-v2 --  '/home/ajmwagar/.steam/debian-installation/steamapps/common/Stellaris/dowser'
+ 350583 /home/ajmwagar/.steam/debian-installation/steamrt64/pv-runtime/steam-runtime-steamrt/bin/steam-runtime-supervisor --terminate-when-signaled --edit-env-fd=132 -- /bin/sh -c /home/ajmwagar/.steam/debian-installation/steamrt64/steam-launch-wrapper -- /home/ajmwagar/.steam/debian-installation/steamrt64/reaper SteamLaunch AppId=281990 -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime_soldier'/_v2-entry-point --verb=waitforexitandrun -- '/home/ajmwagar/.steam/debian-installation/steamapps/common/SteamLinuxRuntime'/scout-on-soldier-entry-point-v2 --  '/home/ajmwagar/.steam/debian-installation/steamapps/common/Stellaris/dowser'
+
+=== audio ===
+1700	sink-sunshine-stereo	PipeWire	float32le 2ch 48000Hz	RUNNING
+1702	sink-sunshine-surround51	PipeWire	float32le 6ch 48000Hz	SUSPENDED
+1704	sink-sunshine-surround71	PipeWire	float32le 8ch 48000Hz	SUSPENDED
+1313	1700	1312	PipeWire	s16le 2ch 44100Hz
+
+=== sunshine audio log ===
+[2026-12-14 05:08:34.810]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY
+[2026-12-14 05:08:45.121]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:08:45.182]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:08:45.228]: Info: Found HEVC encoder: hevc_nvenc [nvenc]
+[2026-12-14 05:08:45.243]: Info: CLIENT CONNECTED
+[2026-12-14 05:08:45.250]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:08:46.487]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY
+[2026-12-14 05:08:57.979]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:08:58.040]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:08:58.085]: Info: Found HEVC encoder: hevc_nvenc [nvenc]
+[2026-12-14 05:08:58.106]: Info: CLIENT CONNECTED
+[2026-12-14 05:08:58.115]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:08:59.750]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY
+[2026-12-14 05:13:53.762]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:13:53.829]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:13:53.873]: Info: Found HEVC encoder: hevc_nvenc [nvenc]
+[2026-12-14 05:13:53.899]: Info: CLIENT CONNECTED
+[2026-12-14 05:13:53.904]: Info: Creating encoder [hevc_nvenc]
+[2026-12-14 05:13:55.193]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY
+[2026-12-14 05:13:55.193]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY

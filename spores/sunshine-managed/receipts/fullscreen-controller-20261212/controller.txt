@@ -1,0 +1,13 @@
+FireTV input: DualSense Wireless Controller (054c:0ce6) connected.
+Moonlight/Sunshine end-to-end synthetic evdev press created:
+  /dev/input/event22 Sunshine PS5 (virtual) pad
+  /dev/input/event23 ... Motion Sensors
+  /dev/input/event24 ... Touchpad
+  owner ajmwagar, group sunshine-input, mode 0660 (scoped owner rule)
+Cemu with SDL_JOYSTICK_HIDAPI=0 enumerates "PS5 Controller [SDLController]".
+Saved profile: ~/.config/Cemu/controllerProfiles/canvas-ps5.xml and controller0.xml
+  GUID 0_05002c7e4c050000e60c000011810000
+  Emulated controller: Wii U GamePad
+Xbox: no Xbox pad connected in this run; controller1.xml / Xbox profile remains to be
+saved when the Xbox controller is present. Cemu supports up to 8 slots.
+Physical test: NOT performed. The only presses sent were adb sendevent, not physical.

@@ -1,0 +1,208 @@
+# Sunshine managed Spore: a Soil manifest and a native lifecycle/pairing adapter.
+# Sunshine and Moonlight remain upstream software. This package owns only the
+# local manifest, the bounded host adapter, the pairing policy, and the shared
+# Canvas session contract.
+schema = 1
+
+[spore]
+id = "dev.fungos.sunshine.managed"
+name = "sunshine-managed"
+version = "0.1.0"
+license = "MIT"
+summary = "Managed Sunshine host with direct LAN/overlay binding, scoped pairing, an explicit Canvas session contract, and reviewed RetroArch/Minecraft/Cemu/Xenia launch resources"
+description = "A managed host Spore for the official Sunshine package. APT owns the system package; the native adapter owns one isolated per-instance lifecycle, never restarts the existing desktop or inference processes, binds only a selected LAN or overlay address, disables UPnP and WAN web origins, approves one pending Moonlight client per short-lived PIN, publishes a Mycelium service lease, and writes a versioned session contract for Canvas. Qualification reports the encoder actually negotiated by NVENC instead of assuming NVENC from the package name."
+homepage = "https://github.com/LizardByte/Sunshine"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+abi = { canvas = "1.0.0" }
+
+[ui]
+entry = "ui/status.lua"
+jit = true
+hot_reload = false
+
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+
+[docs]
+usage = [
+  "sunshine-managed-adapter.sh start --bind overlay",
+  "sunshine-managed-adapter.sh status --json",
+  "sunshine-managed-adapter.sh pair --pin 1234 --name canvas-firetv",
+  "sunshine-managed-adapter.sh contract --json",
+  "sunshine-managed-adapter.sh qualify --json",
+  "sunshine-managed-adapter.sh stop",
+  "python3 scripts/sunshine-managed-client.py --help",
+  "canvas-cemu [-g /path/to/game-or-homebrew]",
+  "canvas-game-inventory.py scan --home ~",
+  "canvas-game-inventory.py record  # optional; uses existing VFS/Records book",
+  "canvas-game-launch.sh native|wine|proton|browser ...",
+]
+man = "docs/man.md"
+
+[catalog]
+categories = ["system", "network", "games"]
+keywords = ["sunshine", "moonlight", "nvenc", "remote-desktop", "streaming", "managed", "canvas"]
+
+[assets.adapter]
+path = "scripts/sunshine-managed-adapter.sh"
+media_type = "text/x-shellscript"
+
+[assets.qualify]
+path = "scripts/sunshine_qualify.py"
+media_type = "text/x-python"
+
+[assets.runbook]
+path = "docs/RUNBOOK.md"
+media_type = "text/markdown"
+
+[assets.contract]
+path = "docs/session-contract.md"
+media_type = "text/markdown"
+
+[assets.client]
+path = "scripts/sunshine-managed-client.py"
+media_type = "text/x-python"
+
+[assets.recipe]
+path = "recipe/sunshine-apt.toml"
+media_type = "application/toml"
+
+[assets.canvas]
+path = "docs/CANVAS.md"
+media_type = "text/markdown"
+
+[assets.apps]
+path = "resources/sunshine-apps.json"
+media_type = "application/json"
+
+[assets.pair-broker]
+path = "scripts/sunshine-pair-broker.py"
+media_type = "text/x-python"
+
+[assets.pair-request]
+path = "scripts/sunshine-pair-request.py"
+media_type = "text/x-python"
+
+[assets.pair-acl]
+path = "resources/pairing-acl.example.json"
+media_type = "application/json"
+
+[assets.pair-tests]
+path = "tests/test_pairing_broker.py"
+media_type = "text/x-python"
+
+[assets.cemu-launch]
+path = "scripts/canvas-cemu-launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.xenia-launch]
+path = "scripts/canvas-xenia-launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.input-test]
+path = "resources/input-test.c"
+media_type = "text/x-c"
+
+[assets.emulators]
+path = "docs/EMULATORS.md"
+media_type = "text/markdown"
+
+[assets.canvas-arcade]
+path = "docs/CANVAS_ARCADE.md"
+media_type = "text/markdown"
+
+[assets.canvas-games]
+path = "resources/canvas-games.json"
+media_type = "application/json"
+
+[assets.canvas-game-launch]
+path = "scripts/canvas-game-launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.canvas-game-inventory]
+path = "scripts/canvas-game-inventory.py"
+media_type = "text/x-python"
+
+[assets.canvas-multistore-fixture]
+path = "tests/fixtures/canvas-games-multistore.json"
+media_type = "application/json"
+
+[assets.canvas-game-inventory-test]
+path = "tests/test_canvas_game_inventory.py"
+media_type = "text/x-python"
+
+[assets.canvas-game-launch-test]
+path = "tests/test_canvas_game_launch.sh"
+media_type = "text/x-shellscript"
+
+[assets.sunshine-input-udev]
+path = "resources/udev/70-sunshine-input-access.rules"
+media_type = "text/plain"
+
+[assets.canvas-sunshine-supervisor]
+path = "scripts/canvas-sunshine-arcade-supervise.sh"
+media_type = "text/x-shellscript"
+
+[assets.canvas-sunshine-service]
+path = "scripts/install-canvas-sunshine-service.sh"
+media_type = "text/x-shellscript"
+
+[assets.canvas-input-service]
+path = "scripts/install-canvas-input-service.sh"
+media_type = "text/x-shellscript"
+
+[assets.virtual-pad]
+path = "resources/virtual-pad.c"
+media_type = "text/x-c"
+
+[assets.xorg-uinput-bridge]
+path = "resources/xorg-sunshine-uinput-bridge.c"
+media_type = "text/x-c"
+
+[assets.xorg-uinput-bridge-service]
+path = "scripts/install-canvas-uinput-bridge.sh"
+media_type = "text/x-shellscript"
+
+[assets.xorg-uinput-bridge-unit]
+path = "resources/systemd/canvas-sunshine-uinput-bridge.service"
+media_type = "text/plain"
+
+[assets.moonlight-macos-fullscreen]
+path = "scripts/moonlight-macos-fullscreen.sh"
+media_type = "text/x-shellscript"
+
+[assets.moonlight-input-fullscreen]
+path = "docs/MOONLIGHT_INPUT_FULLSCREEN_HARDENING.md"
+media_type = "text/markdown"
+
+
+[assets.steam-studio]
+path = "docs/STEAM_STUDIO_P0.md"
+media_type = "text/markdown"
+
+[assets.xorg-nvidia-virtual-1080p]
+path = "resources/xorg/xorg-nvidia-virtual-1080p.conf"
+media_type = "text/plain"
+
+[assets.xorg-start-94]
+path = "scripts/start-canvas-xorg-94.sh"
+media_type = "text/x-shellscript"
+
+[assets.xorg-nvidia-headless]
+path = "resources/xorg-nvidia-headless.conf"
+media_type = "text/plain"
+
+
+[denied]
+host = ["process", "secrets", "environment", "raw-filesystem"]
+"soil:process" = ["the guest does not spawn Sunshine; the host-native adapter is explicit and reviewable"]
+transport = ["socket", "quic", "iroh", "wan"]
+
+[presentation]
+badge = "S"
+color = "#f5b642"
+mark = "assets/icon.svg"

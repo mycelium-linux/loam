@@ -1,0 +1,34 @@
+{
+  "schema": "fungos.browser-media-capture-audit.v1",
+  "observed_at": "2026-12-12T10:05:00Z",
+  "surf": {
+    "worker_pid": 2224494,
+    "capture_modes": {
+      "web_driver_png": "headless PNG compatibility path",
+      "window": "visible ServoShell window on host display",
+      "x11_raw": "isolated Xvfb display read as paced BGRA frames"
+    },
+    "frame_plane": "surf-peek typed FrameSource -> ffmpeg H.264 -> media.video_stream.v1 over Unibus",
+    "encoder": "h264_nvenc, preset p1, tune ull, 3 Mbps when NvidiaNvenc selected",
+    "defaults": {"width": 1280, "height": 720, "fps": 12, "fps_range": [1, 60], "dimensions_range": [[320, 240], [3840, 2160]]},
+    "transport": "Unibus H.264 MPEG-TS over udp:// or tcp://; no WebTransport/WebCodecs implementation found",
+    "credential_capture": "surf_fill_credential suppresses capture at exact origin; no secret input/output"
+  },
+  "remote_desktop_spore": {
+    "compositor": "headless Sway",
+    "transport": "wayvnc RFB on 127.0.0.1:5901",
+    "encoder": "CPU/pixman RFB, not NVENC",
+    "state": "dock-desktop and dock-wayvnc active"
+  },
+  "shared_adapter_recommendation": {
+    "do_not_duplicate": "Do not add a second Xvfb/Servo capture or a second screen grab for the browser surface; reuse Surf x11_raw/FrameSource and its single surf-peek encode plane.",
+    "browser_egress": "Add a WebTransport egress and WebCodecs-compatible chunk metadata at the media edge; current code has no WebTransport/WebCodecs path.",
+    "desktop_video": "Keep Sunshine X11/KMS + NVENC for the interactive desktop/game endpoint; use Surf capture only for browser-page media.",
+    "nvenc_note": "Sunshine and surf-peek can both use NVENC but must not capture the same surface twice. Current surf-peek defaults are 720p/12fps/3M; 1080p60 would require an explicit profile and capacity check."
+  },
+  "client_worker_coordination": {
+    "founder_game_endpoint": "100.80.85.86:47989",
+    "pairing_surface": "http://100.80.85.86:50991/",
+    "browser_media": "client worker should consume a single Surf-published media stream and decode with WebCodecs once WebTransport egress exists; no camera/screen capture duplication on the client"
+  }
+}

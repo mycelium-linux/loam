@@ -1,0 +1,11 @@
+Xenia Windows build under Wine on isolated NVIDIA Xorg :94 (fresh re-verification)
+Command: WINEDEBUG=+sync CANVAS_XENIA_BACKEND=wine canvas-xenia
+Result: VulkanPresenter created 1280x679 swapchain; process continued and rendered.
+One diagnostic at startup:
+0124:err:sync:RtlReleaseSRWLockExclusive Lock 00007FFFFE412BE8 is not owned exclusive!
+Swapchain/device lines:
+i> 00000130 Vulkan device 'NVIDIA GeForce RTX 3060': API 1.4.329 (1.3 used), vendor 0x10DE, device 0x2487, driver version 0x94D8C080
+i> 00000024 VulkanPresenter: Created 1280x679 swapchain with format 44, color space 0, presentation mode 0
+Analysis: the err:sync diagnostic occurs once at startup and does not stop rendering.
+Across 4 plain Wine runs plus this +sync run, swapchain creation succeeded 5/5.
+The earlier 'Failed to create a swapchain' line is not reproducible on the isolated :94 display.

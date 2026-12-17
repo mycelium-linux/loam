@@ -1,0 +1,97 @@
+# Steam managed Spore: a Soil manifest and native APT/process adapter.
+# Valve's Steam client and Proton remain proprietary upstream software. This
+# package owns only the manifest, the local lifecycle adapter and the recipe.
+schema = 1
+
+[spore]
+id = "com.valvesoftware.steam.managed"
+name = "steam-managed"
+version = "0.5.0"
+license = "MIT"
+summary = "Official Linux Steam, managed lifecycle, read-only library import, live placement discovery and Proton status"
+description = "A managed Spore for the official Ubuntu Steam package. APT owns the system package; the native adapter owns the per-user client start/stop/status state, a bounded read-only Windows-library import, and a reusable Soil-typed content lifecycle: incremental CID manifests into canonical VFS CAS, lease/budgeted staging, and writable Linux-library hydration by reflink or copy (never hardlink). Steam remains the depot verification/update authority. The placement policy uses canonical Mycelium node/resource discovery and existing VFS cache/pin/eviction/replica primitives. It never wakes the TV, never writes the Windows NTFS library or Steam ACF, and never auto-evicts original Windows files."
+homepage = "https://store.steampowered.com/linux"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+abi = { canvas = "1.0.0" }
+
+[ui]
+entry = "ui/status.lua"
+jit = true
+hot_reload = false
+
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+
+[docs]
+usage = [
+  "steam-lifecycle-adapter.sh status",
+  "steam-lifecycle-adapter.sh start",
+  "steam-lifecycle-adapter.sh stop",
+  "steam-lifecycle-adapter.sh proton-status",
+  "steam-lifecycle-adapter.sh login-vnc",
+  "steam-lifecycle-adapter.sh content-plan",
+  "steam-lifecycle-adapter.sh content-ingest",
+  "steam-lifecycle-adapter.sh content-hydrate",
+]
+man = "docs/man.md"
+
+[catalog]
+categories = ["games", "system"]
+keywords = ["steam", "proton", "games", "managed", "apt"]
+
+[assets.adapter]
+path = "scripts/steam-lifecycle-adapter.sh"
+media_type = "text/x-shellscript"
+
+[assets.import]
+path = "scripts/steam_library_import.py"
+media_type = "text/x-python"
+
+[assets.login-vnc]
+path = "scripts/steam-login-vnc.sh"
+media_type = "text/x-shellscript"
+
+[assets.policy]
+path = "scripts/steam_library_policy.py"
+media_type = "text/x-python"
+
+[assets.lifecycle]
+path = "scripts/steam_content_lifecycle.py"
+media_type = "text/x-python"
+
+[assets.contract]
+path = "contracts/steam-lifecycle.soil"
+media_type = "text/x-soil"
+
+[assets.content-lifecycle-doc]
+path = "docs/CONTENT-LIFECYCLE.md"
+media_type = "text/markdown"
+
+[assets.rust-host-cargo]
+path = "rust-host/Cargo.toml"
+media_type = "application/toml"
+
+[assets.rust-host-src]
+path = "rust-host/src/main.rs"
+media_type = "text/x-rust"
+
+[assets.recipe]
+path = "recipe/steam-linux.toml"
+media_type = "application/toml"
+
+[assets.runbook]
+path = "docs/RUNBOOK.md"
+media_type = "text/markdown"
+
+[denied]
+host = ["process", "secrets", "environment", "raw-filesystem"]
+"soil:process" = ["the guest does not spawn Steam; the host-native adapter is explicit and reviewable"]
+
+[presentation]
+badge = "S"
+color = "#171a21"
+mark = "assets/icon.svg"

@@ -1,0 +1,30 @@
+Dec 14 05:16:50 agora-one systemd[1]: Started canvas-sunshine-uinput-bridge.service - Canvas Sunshine uinput -> Xorg XTest bridge (scoped).
+Dec 14 05:16:50 agora-one canvas-sunshine-uinput-bridge[3543345]: bridge ready: display=:94 screen=1920x1080
+Dec 14 05:16:50 agora-one canvas-sunshine-uinput-bridge[3543345]: no Sunshine passthrough devices yet; waiting for a client
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3543345]: attached /dev/input/event17 (Mouse passthrough)
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3543345]: attached /dev/input/event15 (Mouse passthrough (absolute)) [absolute]
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3543345]: attached /dev/input/event18 (Mouse passthrough (absolute)) [absolute]
+Dec 14 05:17:05 agora-one systemd[1]: Stopping canvas-sunshine-uinput-bridge.service - Canvas Sunshine uinput -> Xorg XTest bridge (scoped)...
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3543345]: attached /dev/input/event16 (Keyboard passthrough)
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3543345]: attached /dev/input/event14 (Mouse passthrough)
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3543345]: attached /dev/input/event19 (Keyboard passthrough)
+Dec 14 05:17:05 agora-one systemd[1]: canvas-sunshine-uinput-bridge.service: Deactivated successfully.
+Dec 14 05:17:05 agora-one systemd[1]: Stopped canvas-sunshine-uinput-bridge.service - Canvas Sunshine uinput -> Xorg XTest bridge (scoped).
+Dec 14 05:17:05 agora-one systemd[1]: Started canvas-sunshine-uinput-bridge.service - Canvas Sunshine uinput -> Xorg XTest bridge (scoped).
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: bridge ready: display=:94 screen=1920x1080
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event17 (Mouse passthrough)
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event15 (Mouse passthrough (absolute)) [absolute]
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event18 (Mouse passthrough (absolute)) [absolute]
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event16 (Keyboard passthrough)
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event14 (Mouse passthrough)
+Dec 14 05:17:05 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event19 (Keyboard passthrough)
+Dec 14 05:17:14 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event22 (Mouse passthrough)
+Dec 14 05:17:19 agora-one canvas-sunshine-uinput-bridge[3545589]: detached /dev/input/event22 (Mouse passthrough)
+Dec 14 05:18:29 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event20 (Mouse passthrough)
+Dec 14 05:18:34 agora-one canvas-sunshine-uinput-bridge[3545589]: detached /dev/input/event20 (Mouse passthrough)
+Dec 14 05:18:36 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event20 (Mouse passthrough (absolute)) [absolute]
+Dec 14 05:18:39 agora-one canvas-sunshine-uinput-bridge[3545589]: detached /dev/input/event20 (Mouse passthrough (absolute))
+Dec 14 05:18:41 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event20 (Keyboard passthrough)
+Dec 14 05:18:44 agora-one canvas-sunshine-uinput-bridge[3545589]: detached /dev/input/event20 (Keyboard passthrough)
+Dec 14 05:18:46 agora-one canvas-sunshine-uinput-bridge[3545589]: attached /dev/input/event20 (Keyboard passthrough)
+Dec 14 05:18:49 agora-one canvas-sunshine-uinput-bridge[3545589]: detached /dev/input/event20 (Keyboard passthrough)

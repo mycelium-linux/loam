@@ -1,0 +1,12 @@
+Scope: two scoped synthetic uinput pads, not physical controllers.
+  Sunshine PS5 (virtual) pad   054c:0ce6 v1181  /dev/input/event20
+  Sunshine X-Box One (virtual) pad 045e:02fd v0300 /dev/input/event21
+Owner/group/mode: ajmwagar sunshine-input 0660 (owner-scoped udev rule).
+SDL evdev enumeration (SDL_JOYSTICK_HIDAPI=0):
+  PS5  guid=03002c7e4c050000e60c000081110000
+  Xbox guid=03008d205e040000fd02000000030000 name="Xbox One S Controller"
+Cemu Controller 1 profile canvas-sim-ps5: PS5 Controller [SDLController].
+Cemu Controller 2 profile canvas-sim-xbox: Xbox One S Controller [SDLController].
+Temporary profiles were used only for this enumeration and removed after capture.
+The production controller0.xml is the actual PS5 virtual-pad UUID 0_05002c7e...
+Physical PS5/Xbox user test remains pending; no physical press is claimed.

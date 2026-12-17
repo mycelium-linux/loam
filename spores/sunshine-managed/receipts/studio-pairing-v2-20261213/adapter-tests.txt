@@ -1,0 +1,6 @@
+ok - loopback requires an explicit test flag
+ok - wildcard bind is refused
+ok - starts an isolated instance with a non-public config and the reviewed RetroArch launch resource
+ok - status and contract describe the running instance; unrelated process survived
+ok - stop only stops the managed instance and leaves the contract tombstone
+all sunshine managed adapter fixture tests passed

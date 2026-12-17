@@ -16,9 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
           - os: macos-latest
             target: aarch64-apple-darwin
@@ -31,11 +31,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config binutils
       - name: build
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
           cargo build --release --target "${{ matrix.target }}" \
             -p loam --features loam/surface -p loam-ble-host -p soil-gitmyc
+      - name: verify glibc baseline
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          max_glibc=""
+          for binary in loam loamd loam-ble-host loam-mcp gitmycd gitmyc-askpass; do
+            path="target/${TARGET}/release/${binary}"
+            [ -f "$path" ] || continue
+            version=$(readelf -V "$path" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1 || true)
+            echo "${binary}: ${version:-none}"
+            if [ -n "$version" ] && { [ -z "$max_glibc" ] || [ "$(printf '%s\n%s\n' "$version" "$max_glibc" | sort -V | tail -1)" = "$version" ]; }; then
+              max_glibc="$version"
+            fi
+          done
+          echo "max_required_glibc=${max_glibc:-none}"
+          case "$max_glibc" in
+            ""|GLIBC_2.3[0-5]) ;;
+            *) echo "::error::release binary requires ${max_glibc}, expected <= GLIBC_2.35 for Debian 12 compatibility"; exit 1 ;;
+          esac
+        env:
+          TARGET: ${{ matrix.target }}
       - name: package
         run: |
           set -euo pipefail

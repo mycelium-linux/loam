@@ -1,0 +1,7 @@
+{"desktop": {"actor": "unix:1000", "host": "agora-one", "name": "ajmwagar", "uid": 1000}, "desktop_allowed": true, "devices": 2, "ok": true, "revoked": 0, "schema": "fungos.sunshine.pairing-acl.v2"}
+pair-broker: listening on 100.80.85.86:50991 instance=founder acl=/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/pairing-acl.json desktop=unix:1000
+pair-broker: "GET /health HTTP/1.1" 200 -
+pair-broker: "POST /v1/challenge HTTP/1.1" 200 -
+pair-broker: "POST /v1/pair HTTP/1.1" 200 -
+pair-broker: "POST /v1/challenge HTTP/1.1" 403 -
+pair-broker: "POST /v1/pair HTTP/1.1" 409 -

@@ -1,0 +1,78 @@
+schema = "mycelium.desktop-catalog.recipe.v1"
+
+[app]
+id = "com.valvesoftware.Steam"
+name = "Steam"
+version = "1:1.0.0.85~ds-2build1"
+channel = "stable"
+summary = "Valve's Steam client from the official Ubuntu package"
+description = "Official Linux Steam client packaged by Ubuntu (steam-installer). This recipe is catalog input only: APT owns the package and its dependency graph; the managed Spore adapter owns only per-user start/stop/status. Authentication remains Valve's interactive client login and Steam Guard. The existing Windows NTFS library is not adopted or modified."
+homepage = "https://store.steampowered.com/linux"
+license = "Valve Steam Subscriber Agreement"
+license_sources = ["https://store.steampowered.com/subscriber_agreement/"]
+source_repo = "https://store.steampowered.com/linux"
+release_url = "https://packages.ubuntu.com/resolute/steam-installer"
+asset_digest_source = "apt-cache show steam-installer (SHA256 field)"
+
+[catalog]
+categories = ["games", "system"]
+keywords = ["steam", "proton", "games", "apt", "managed"]
+status = "recipe_review"
+
+[lifecycle]
+install_scope = "system-managed"
+install_root_linux = "APT-managed /usr/games/steam + per-user ~/.steam/debian-installation"
+install_method = "apt"
+launch = "start the official /usr/games/steam client in an isolated process group"
+close = "stop only the process group this adapter started; never stop unrelated Steam processes"
+reopen = "stop then start the same manager-owned client"
+update = "manager-owned apt-get --only-upgrade steam-installer; no silent update"
+rollback = "manager-managed by APT; this adapter does not promise arbitrary rollback"
+uninstall = "manager-owned apt-get remove steam-installer; preserve ~/.steam user data and games"
+preserve_user_files = true
+preserve_paths = ["~/.steam", "~/.local/share/Steam", "Windows NTFS library (never mounted writable)"]
+headless = false
+gpu_optional = true
+
+[dependencies]
+probe = "dpkg-query status/version; /usr/games/steam executable; X display for client launch"
+linux_desktop_note = "the client needs a display; launch acceptance used the existing isolated Xvfb display"
+system_packages_required = ["steam-installer", "steam-libs", "steam-libs-i386:i386", "i386 foreign architecture"]
+
+[vfs]
+association_scope = "explicit-open-path"
+requested_grants = []
+acl_review_required = true
+note = "No VFS grant. The Windows NTFS library remains read-only and is not adopted as a Linux library."
+
+[mcp]
+native = false
+optional_plugin = false
+reviewed_code = false
+note = "No MCP/plugin is bundled or enabled."
+
+[credentials]
+geode_only = true
+stores_password = false
+stores_steam_guard = false
+stores_session_token = false
+operator_login = "Valve client interactive login plus Steam Guard"
+note = "No Steam credential or session entry was created in this slice. Geode is only for an explicitly supported scoped reference."
+
+[canary]
+linux_x86_64 = true
+macos_arm64 = false
+linux_aarch64 = false
+receipt = "APT package facts, real client launch under isolated Xvfb, adapter status/start/stop, Proton status truth, no NTFS write"
+
+[platforms."linux-x86_64"]
+available = true
+artifact = "apt:steam-installer=1:1.0.0.85~ds-2build1"
+sha256 = "b6a479ac6ccbf32d35d3a0ab4e41dd59bbcba7cc27268e09eb98508c0e51dc73"
+size = 50576
+package = "deb"
+manager = "apt"
+manager_package = "steam-installer"
+manager_version = "1:1.0.0.85~ds-2build1"
+requires_foreign_arch = ["i386"]
+canary_verified = true

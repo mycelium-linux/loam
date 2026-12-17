@@ -29,6 +29,7 @@ fn usage() -> &'static str {
        loamd window list [--socket PATH]
        loamd window stop ID [--socket PATH]
        loamd status [--socket PATH]
+       loamd operations [--socket PATH]
        loamd surface list [--socket PATH]
        loamd surface start ID [--title TITLE] [--size WxH] [--socket PATH]
        loamd surface update ID --payload FILE [--socket PATH]
@@ -60,7 +61,7 @@ fn run() -> Result<()> {
         Some(
             operation @ ("serve" | "ping" | "list" | "status" | "inspect" | "logs" | "start"
             | "stop" | "reload" | "shutdown" | "image" | "window" | "install"
-            | "surface"),
+            | "operations" | "surface"),
         ) => (operation.to_string(), args[1..].to_vec()),
         _ => ("serve".to_string(), args),
     };
@@ -773,6 +774,7 @@ fn parse_client(operation: &str, args: &[String]) -> Result<(PathBuf, Request)> 
     let request = match operation {
         "ping" => Request::Ping,
         "list" => Request::List,
+        "operations" => Request::Operations,
         "status" => Request::Status,
         "inspect" => Request::Inspect {
             id: id.context("inspect needs ID")?,

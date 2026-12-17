@@ -1,0 +1,13 @@
+Cemu profile mapping before:
+  mapping 1 (A) -> button 1 (east / Circle)
+  mapping 2 (B) -> button 0 (south / Cross)
+  mapping 3 (X) -> button 3 (north / Triangle)
+  mapping 4 (Y) -> button 2 (west / Square)
+After:
+  mapping 1 (A) -> button 0 (south / Cross)
+  mapping 2 (B) -> button 1 (east / Circle)
+  mapping 3 (X) -> button 2 (west / Square)
+  mapping 4 (Y) -> button 3 (north / Triangle)
+Profiles updated: canvas-ps5.xml, canvas-arcade.xml, controller0.xml.
+Verified in Cemu 2.6 Input Settings: Controller 1 (PS5) and Controller 2 (Xbox One S)
+both show A=a, B=b, X=x, Y=y. This is UI/device mapping evidence, not a physical press.

@@ -41,6 +41,12 @@ jobs:
         run: cargo clippy -p loam --features surface --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: sunshine arcade fixtures
+        if: runner.os == 'Linux'
+        run: |
+          bash spores/sunshine-managed/scripts/test-sunshine-managed-adapter.sh
+          bash spores/sunshine-managed/tests/test_canvas_game_launch.sh
+          python3 spores/sunshine-managed/tests/test_canvas_game_inventory.py -v
       - name: install activation test
         run: cargo test -p loam --features surface --test install_activation
       - name: architecture gate

@@ -1,0 +1,7 @@
+Authorized Desktop VFS (desktop fpl):
+- artifacts/canvas/arcade/cemu-fullscreen-20261212.png
+  blake3:4831b25c036b9b536cd567ec854652b96e2a9fd57829633060813006b3590172
+- artifacts/canvas/arcade/retroarch-2048-fullscreen-20261212.png
+  blake3:403a13e3174e31f7395829589c3d0fd8aead8910c98d959c0b4ae22948e76147
+- artifacts/canvas/arcade/cemu-ps5-input-settings-20261212.png
+  blake3:97ba3bee7e45d9fe17167a56e6e477d3ff672e990aaba0d09452a34df0547280

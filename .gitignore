@@ -7,3 +7,6 @@ target/
 *.component.wasm
 # The audio fixture is checked in for the native sink test.
 !crates/loam-audio/fixtures/tone.wasm
+
+__pycache__/
+*.py[co]

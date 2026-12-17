@@ -1,0 +1,7 @@
+[2026-12-12 00:53:17.628]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 00:53:17.682]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 00:53:17.795]: Info: CLIENT CONNECTED
+[2026-12-12 00:53:17.797]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 00:53:17.798]: Info: Streaming bitrate is 14988000
+[2026-12-12 00:53:17.830]: Info: Minimum FPS target set to ~30fps (33.3333ms)
+[2026-12-12 00:53:17.948]: Info: Gamepad 0 will be Xbox One controller (auto-selected by client-reported type)

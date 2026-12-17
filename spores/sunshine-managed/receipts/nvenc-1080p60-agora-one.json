@@ -1,0 +1,79 @@
+{
+  "benchmarks": [
+    {
+      "bitrate_kbps": 15000,
+      "codec": "hevc",
+      "elapsed_seconds": 2.587,
+      "encode_fps": 347.83,
+      "encoder": "hevc_nvenc",
+      "frames": 900,
+      "height": 1080,
+      "nvenc_latency_us": {
+        "average": 7079.5,
+        "max": 7353,
+        "median": 7353,
+        "min": 6806
+      },
+      "nvenc_observed_fps": {
+        "max": 397,
+        "min": 363
+      },
+      "nvenc_samples": 2,
+      "ok": true,
+      "requested_fps": 60,
+      "width": 1920
+    },
+    {
+      "bitrate_kbps": 15000,
+      "codec": "h264",
+      "elapsed_seconds": 1.829,
+      "encode_fps": 492.04,
+      "encoder": "h264_nvenc",
+      "frames": 900,
+      "height": 1080,
+      "nvenc_latency_us": {
+        "average": 4542.0,
+        "max": 4542,
+        "median": 4542,
+        "min": 4542
+      },
+      "nvenc_observed_fps": {
+        "max": 1173,
+        "min": 1173
+      },
+      "nvenc_samples": 1,
+      "ok": true,
+      "requested_fps": 60,
+      "width": 1920
+    }
+  ],
+  "ffmpeg_encoders": [
+    "h264_nvenc",
+    "hevc_nvenc",
+    "av1_nvenc"
+  ],
+  "gpu": "NVIDIA GeForce RTX 3060, 595.99.02, 12288 MiB, 216 MiB, 0 %",
+  "notes": [
+    "nvenc_latency_us is the encoder session latency reported by nvidia-smi, not client decode or network latency.",
+    "AV1 is only reported when this GPU/driver both advertises and successfully opens av1_nvenc.",
+    "A managed Sunshine session's active_codec is the encoder created after CLIENT CONNECTED; it is not inferred from configuration."
+  ],
+  "observed_at": 1797064871,
+  "requested": {
+    "bitrate_kbps": 15000,
+    "fps": 60,
+    "frames": 900,
+    "height": 1080,
+    "width": 1920
+  },
+  "schema": "fungos.sunshine.qualification.v1",
+  "sunshine": {
+    "active_bitrate_kbps": null,
+    "active_clients": 0,
+    "active_codec": null,
+    "encoders": [],
+    "log": "/home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/default/sunshine.log",
+    "pid": null,
+    "state": "stopped"
+  }
+}

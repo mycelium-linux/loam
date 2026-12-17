@@ -1,0 +1,33 @@
+{
+  "game_id": "space-game",
+  "title": "Space Game",
+  "license": "MIT",
+  "backend": "local_display",
+  "endpoint": null,
+  "app": "Cemu Space Game (open-source homebrew)",
+  "host_command": [
+    "/home/ajmwagar/.local/bin/canvas-cemu",
+    "-g",
+    "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf"
+  ],
+  "controller": "gamepad",
+  "saves": {
+    "root": "/home/ajmwagar/.local/share/Cemu/mlc01",
+    "persistent": true
+  },
+  "gpu_lease": {
+    "kind": "nvenc-session",
+    "exclusive": true,
+    "ttl_ms": 120000,
+    "width": 1920,
+    "height": 1080,
+    "fps": 60
+  },
+  "transport": {
+    "kind": "native",
+    "surface": "display::94"
+  }
+}
+exec: /home/ajmwagar/.local/bin/canvas-cemu -g /home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf
+
+(Cemu:135900): dbind-WARNING **: 16:50:27.974: Couldn't connect to accessibility bus: Failed to connect to socket /tmp/cemu-cache-qual002/at-spi/bus_94: No such file or directory

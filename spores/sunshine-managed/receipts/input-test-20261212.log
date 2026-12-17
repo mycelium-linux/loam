@@ -1,0 +1,15 @@
+Canvas Arcade input test receipt (2026-12-12)
+Command: canvas-input-test
+Display: isolated Xvfb :94
+Build: SDL2 2.32.10, local resources/input-test.c
+
+Observed window title after keyboard event:
+  Canvas Input Test | no joystick | key Right up
+
+Observed window:
+  "Canvas Input Test | no joystick | waiting for input" 960x540
+
+No physical gamepad is exposed to the desktop user. The host's /dev/input/js0 is
+the Sunshine "Mouse passthrough (absolute)" node (root:input). Sunshine's virtual
+pads appear through the existing sunshine-input udev rule when a Moonlight client
+connects; this test does not change that rule.

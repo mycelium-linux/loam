@@ -1,0 +1,11 @@
+[2026-12-12 02:13:14.254]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 02:13:14.311]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 02:18:37.889]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 02:18:37.971]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 02:18:38.343]: Info: New streaming session started [active sessions: 1]
+[2026-12-12 02:18:39.797]: Info: Opus initialized: 48 kHz, 2 channels, 512 kbps (total), LOWDELAY
+[2026-12-12 02:18:39.934]: Info: CLIENT CONNECTED
+[2026-12-12 02:18:39.937]: Info: Creating encoder [hevc_nvenc]
+[2026-12-12 02:18:39.938]: Info: Streaming bitrate is 14988000
+[2026-12-12 02:18:39.967]: Info: Minimum FPS target set to ~30fps (33.3333ms)
+[2026-12-12 02:18:39.967]: Info: Minimum FPS target set to ~30fps (33.3333ms)
