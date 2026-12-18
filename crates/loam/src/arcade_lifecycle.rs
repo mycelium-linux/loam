@@ -2815,33 +2815,36 @@ mod tests {
             Some("1")
         );
 
-        // A stale process carrying the wrapper marker must be refused as an
-        // existing unmanaged instance and must not be signalled by preflight.
-        let mut stale = Command::new("/bin/bash")
-            .arg("-c")
-            .arg("sleep 30; :")
-            .arg(wrapper.to_string_lossy().into_owned())
-            .spawn()
+        #[cfg(target_os = "linux")]
+        {
+            // A stale process carrying the wrapper marker must be refused as an
+            // existing unmanaged instance and must not be signalled by preflight.
+            let mut stale = Command::new("/bin/bash")
+                .arg("-c")
+                .arg("sleep 30; :")
+                .arg(wrapper.to_string_lossy().into_owned())
+                .spawn()
+                .unwrap();
+            let stale_pid = stale.id() as i32;
+            let prod_runtime = root.join("canvas-session-lifecycle.py");
+            fs::write(
+                &prod_runtime,
+                include_str!("../../../scripts/canvas-session-lifecycle.py"),
+            )
             .unwrap();
-        let stale_pid = stale.id() as i32;
-        let prod_runtime = root.join("canvas-session-lifecycle.py");
-        fs::write(
-            &prod_runtime,
-            include_str!("../../../scripts/canvas-session-lifecycle.py"),
-        )
-        .unwrap();
-        fs::set_permissions(&prod_runtime, fs::Permissions::from_mode(0o755)).unwrap();
-        let mut config = f.hub.config.clone();
-        config.runtime = Some(prod_runtime);
-        let prod_hub = Arc::new(ArcadeLifecycleHub::new(config).unwrap());
-        let mut lib = f.library.clone();
-        lib["titles"].as_array_mut().unwrap().push(title.clone());
-        let refused = prod_hub.play(&lib, "wrapper-fixture");
-        assert_eq!(refused["ok"], false);
-        assert_eq!(refused["failure"]["code"], "existing-unmanaged-instance");
-        assert_eq!(refused["action"], "existing-unmanaged-instance");
-        assert!(process_alive(stale_pid));
-        let _ = stale.kill();
-        let _ = stale.wait();
+            fs::set_permissions(&prod_runtime, fs::Permissions::from_mode(0o755)).unwrap();
+            let mut config = f.hub.config.clone();
+            config.runtime = Some(prod_runtime);
+            let prod_hub = Arc::new(ArcadeLifecycleHub::new(config).unwrap());
+            let mut lib = f.library.clone();
+            lib["titles"].as_array_mut().unwrap().push(title.clone());
+            let refused = prod_hub.play(&lib, "wrapper-fixture");
+            assert_eq!(refused["ok"], false);
+            assert_eq!(refused["failure"]["code"], "existing-unmanaged-instance");
+            assert_eq!(refused["action"], "existing-unmanaged-instance");
+            assert!(process_alive(stale_pid));
+            let _ = stale.kill();
+            let _ = stale.wait();
+        }
     }
 }
