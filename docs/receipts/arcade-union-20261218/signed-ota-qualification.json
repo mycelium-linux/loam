@@ -1,0 +1,138 @@
+{
+  "channel": "arcade-union-1218",
+  "date": "2026-12-18T10:39:15Z",
+  "host": "pris (isolated MYCELIUM_HOME; existing Bob builder, non-Agora)",
+  "installed": {
+    "loam": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loam/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loam/last-activation.json",
+          "sha256": "e4da7797ca167e6ed529013104205eb8d472eab9a60af7c0025ce880e1b40b54",
+          "size": 168
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loam/releases/0.1.0-arcade-union.1218/loam",
+          "sha256": "76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18",
+          "size": 69813392
+        }
+      ],
+      "source_sha256": "76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18"
+    },
+    "loamd": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loamd/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loamd/last-activation.json",
+          "sha256": "9c6f598e4d855bd767aecb993dec84b33200b77217244eed598da4f31240cb53",
+          "size": 168
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loamd/releases/0.1.0-arcade-union.1218/loamd",
+          "sha256": "db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70",
+          "size": 55308880
+        }
+      ],
+      "source_sha256": "db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70"
+    }
+  },
+  "installed_digest_matches": {
+    "loam": true,
+    "loamd": true
+  },
+  "isolated_home": "/tmp/arcade-ota-qual-union/home",
+  "key_material_logged": false,
+  "production_mycelium_home_touched": false,
+  "published": {
+    "loam": {
+      "publish": {
+        "artifact_digest": "76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18",
+        "artifact_size": 69813392,
+        "channel": "arcade-union-1218",
+        "name": "loam",
+        "protocol_version": 1,
+        "signature": "7ee8f22a2bf18bfa23fdb2542af6189805f5b89af7c40b86a52e51c8517abf80a0dc746418b40b29f5b9b1dd0e4c54b1e7f5683981bca014dbbf8a317d512d06",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-union.1218"
+      },
+      "source_sha256": "76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18"
+    },
+    "loamd": {
+      "publish": {
+        "artifact_digest": "db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70",
+        "artifact_size": 55308880,
+        "channel": "arcade-union-1218",
+        "name": "loamd",
+        "protocol_version": 1,
+        "signature": "8ea6dfe8003201fd95c93fe24fe10c1323387099f35f76fd1a9baeaf6b413ff28c7736a4c2b584ab75944be3f7c21bc856a898e5ee871e4c1f08ca6aa978b309",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-union.1218"
+      },
+      "source_sha256": "db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70"
+    }
+  },
+  "schema": "fpl.signed-fab-ota-qualification/1",
+  "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+  "software_status": [
+    {
+      "channel": "arcade-union-1218",
+      "desired_version": "0.1.0-arcade-union.1218",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-union-1218",
+      "desired_version": "0.1.0-arcade-union.1218",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "software_status_after_activate": [
+    {
+      "channel": "arcade-union-1218",
+      "desired_version": "0.1.0-arcade-union.1218",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-union-1218",
+      "desired_version": "0.1.0-arcade-union.1218",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "target": "x86_64-unknown-linux-gnu",
+  "version": "0.1.0-arcade-union.1218"
+}
