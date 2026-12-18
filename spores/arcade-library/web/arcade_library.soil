@@ -31,6 +31,8 @@
   (cond
     ((= state "ready") "READY")
     ((= state "record-only") "OWNED · HOST STEAM SESSION")
+    ((= state "installed-manifest") "INSTALLED · CANONICAL MANIFEST")
+    ((= state "managed-app") "INSTALLED · MANAGED SUNSHINE APP")
     ((= state "session-offline") "SESSION OFFLINE")
     ((= state "adapter-missing") "ADAPTER MISSING")
     ((= state "capability-missing") "CAPABILITY MISSING")
@@ -45,6 +47,8 @@
     ((= state "adapter-missing") "bad")
     ((= state "capability-missing") "bad")
     ((= state "record-only") "owned")
+    ((= state "installed-manifest") "neutral")
+    ((= state "managed-app") "neutral")
     (else "neutral")))
 
 (defun arcade/reason-row (reason)
@@ -74,8 +78,10 @@
           (status (arcade/str (arcade/or (field title :card_status) "LIBRARY")))
           (status-label (arcade/str (arcade/or (field title :status_label) (arcade/or (field title :card_status) "Library"))))
           (tone (arcade/str (arcade/or (field title :card_tone) "neutral")))
-          (art-source (arcade/str (arcade/or (arcade/get art :source) "pending-hydration")))
-          (provider (arcade/str (arcade/or (arcade/get art :provider) "unknown"))))
+          (art-source (arcade/str (arcade/or (arcade/get art :source) "fallback")))
+          (provider (arcade/str (arcade/or (field title :provider) (arcade/or (arcade/get art :provider) "unknown"))))
+          (fallback (arcade/get art :fallback))
+          (fallback-reason (arcade/str (arcade/or (arcade/get art :fallback_reason) ""))))
       (el "a"
         (list (attr :href (str "/title/" id))
               (attr :class "arcade-tile")
@@ -84,7 +90,9 @@
               (attr :data-card-tone tone)
               (attr :data-artwork-source art-source)
               (attr :data-artwork-provider provider)
-              (attr :aria-label (str name " — " status)))
+              (attr :data-artwork-fallback (if fallback "true" "false"))
+              (attr :title (if fallback fallback-reason nil))
+              (attr :aria-label (str name " — " status (if fallback " — artwork fallback" ""))))
         (list
           (el "div" (list (attr :class "arcade-tile-media"))
             (list
@@ -97,7 +105,10 @@
                       (attr :alt (str name " cover artwork"))
                       (attr :loading "lazy")
                       (attr :decoding "async")) nil)
-              (el "span" (list (attr :class (str "arcade-tile-status is-" tone))) (list (txt status)))))
+              (el "span" (list (attr :class (str "arcade-tile-status is-" tone))) (list (txt status)))
+              (if fallback
+                  (el "span" (list (attr :class "arcade-tile-fallback")) (list (txt "ART FALLBACK")))
+                  nil)))
           (el "div" (list (attr :class "arcade-tile-info"))
             (list
               (el "h2" nil (list (txt name)))
@@ -361,12 +372,21 @@
                               (list (txt (str (arcade/str (arcade/or (field title :store) "library")) " · " (arcade/str (arcade/or (field title :platform) "arcade"))))))
                             (el "h1" nil (list (txt name)))
                             (el "div" (list (attr :class "arcade-hero-badges"))
-                              (arcade/detail-badges title))
+                              (list
+                                (arcade/detail-badges title)
+                                (if (arcade/get art :fallback) (ui/badge "ART FALLBACK" "warn") nil)))
                             (el "p" (list (attr :class "arcade-detail-state"))
-                              (list (txt (str (arcade/str (arcade/or (field title :status_label) "")) " · " (arcade/state-label state)))))))))))
+                              (list (txt (str (arcade/str (arcade/or (field title :status_label) "")) " · " (arcade/state-label state)
+                                              " · " (arcade/str (arcade/or (field title :provider) "unknown"))))))))))))
                 (ui/stack
                   (list
-                    (if (nil? shot-list)
+                    (if (arcade/get art :fallback)
+                        (el "p" (list (attr :class "arcade-fallback-note") (attr :data-artwork-fallback "true"))
+                          (list (txt (str "Official artwork unavailable for this title. Provider: "
+                                          (arcade/str (arcade/or (field title :provider) "unknown"))
+                                          ". " (arcade/str (arcade/or (arcade/get art :fallback_reason) "No verified official artwork source configured."))))))
+                        nil)
+                    (if (= (arcade/count shot-list) 0)
                         nil
                         (el "section" (list (attr :class "arcade-detail-panel"))
                           (list
@@ -392,14 +412,14 @@
                             (arcade/reason-list reasons)
                             (if (arcade/get title :owned)
                                 (el "p" (list (attr :class "arcade-note"))
-                                  (list (txt "Owned library title. Launch remains owned by the existing host Steam session; no launch action is exposed here.")))
+                                  (list (txt "Owned library title. Launch remains owned by the existing host session; no launch action is exposed here.")))
                                 nil)))
                         (el "article" (list (attr :class "arcade-detail-panel arcade-provenance-panel"))
                           (list
                             (el "div" (list (attr :class "arcade-section-head"))
                               (list
-                                (el "h2" nil (list (txt "Official artwork & provenance")))
-                                (el "p" nil (list (txt "Only verified store or upstream artwork is cached; a generated monogram is used only when no official source is available.")))))
+                                (el "h2" nil (list (txt (if (arcade/get art :fallback) "Artwork fallback & provenance" "Official artwork & provenance"))))
+                                (el "p" nil (list (txt (if (arcade/get art :fallback) "No verified official artwork source is configured for this title; an explicit provider-labelled monogram fallback is shown instead of omitting the card." "Only verified store or upstream artwork is cached; a generated monogram is used only when no official source is available."))))))
                             (el "div" (list (attr :class "arcade-provenance-media"))
                               (list
                                 (if (nil? capsule)
@@ -422,11 +442,14 @@
                                 (list "Official title" (arcade/str (arcade/or (arcade/get art :official_title) "—")))
                                 (list "License / authorization" (str (arcade/str (arcade/or (arcade/get art :license) "—")) " · " (arcade/str (arcade/or (arcade/get art :authorization) "—"))))
                                 (list "Portrait CID" (arcade/str (arcade/or (arcade/get portrait :cid) "—")))
-                                (list "Screenshots" (str (arcade/str (arcade/or (arcade/get art :screenshot_count) 0)) " official images cached"))))
+                                (list "Screenshots" (str (arcade/str (arcade/or (arcade/get art :screenshot_count) 0)) " official images cached"))
+                                (list "Fallback reason" (if (arcade/get art :fallback) (arcade/str (arcade/or (arcade/get art :fallback_reason) "—")) "—"))))
                             (el "div" (list (attr :class "arcade-provenance-links"))
                               (list
-                                (el "a" (list (attr :href (arcade/str (arcade/or (arcade/get art :provenance_url) "/" ))))
-                                  (list (txt "Open artwork manifest JSON")))
+                                (if (arcade/get art :provenance_url)
+                                    (el "a" (list (attr :href (arcade/str (arcade/get art :provenance_url))))
+                                      (list (txt "Open artwork manifest JSON")))
+                                    nil)
                                 (if (arcade/get art :source_page)
                                     (el "a" (list (attr :href (arcade/str (arcade/get art :source_page)))
                                                   (attr :target "_blank")
@@ -517,6 +540,8 @@ a { color:inherit; }
 .arcade-tile-status.is-good { color:#082018; background:#7bdbb6ed; border-color:transparent; }
 .arcade-tile-status.is-owned { color:#0a1424; background:#8fb8ffee; border-color:transparent; }
 .arcade-tile-status.is-warn { color:#241a08; background:#e7b45cee; border-color:transparent; }
+.arcade-tile-fallback { position:absolute; bottom:10px; left:10px; right:10px; width:max-content; max-width:calc(100% - 20px); border-radius:999px; padding:5px 9px; font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; line-height:1; background:#e7b45cf2; color:#1d1407; border:1px solid #ffffff33; box-shadow:0 4px 12px #00000055; }
+.arcade-fallback-note { margin:0; padding:13px 16px; border:1px solid #e7b45c66; border-radius:14px; background:#2a211326; color:#f2d39d; font-size:13px; line-height:1.5; }
 .arcade-tile-info { padding:10px 3px 0; display:flex; flex-direction:column; gap:3px; }
 .arcade-tile-info h2 { margin:0; font-size:15px; line-height:1.22; letter-spacing:-.02em; font-weight:650; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .arcade-tile-info p { margin:0; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

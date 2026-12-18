@@ -194,6 +194,35 @@ GET /api/arcade/artwork/<id>/<role>/<variant>.jpg     lazy hydration / fallback 
 GET /api/arcade/artwork/cid/<blake3-hex>.jpg          immutable CID-addressed variant
 ```
 
+### Multi-source union, dedup and explicit fallbacks
+
+The `/api/arcade/library` projection is a union of three host sources, never a
+second registry:
+
+- installed `canvas.arcade.games.v2` catalog entries;
+- canonical Records book `fpl/avery/library`, including both
+  `mycelium.library/steam_app@1` rows and canonical
+  `mycelium.library/canvas_game_manifest@1` rows written by the existing
+  read-only `canvas-game-inventory.py record` path (for example
+  `itch-house-party`);
+- managed Sunshine `apps.json` files under the configured `--session-root`.
+
+Managed Sunshine applications are classified explicitly: game titles are
+merged into existing titles by session `game_ids` or normalized title, or added
+as `managed-app` titles (for example the three installed Prism Minecraft Java
+profiles); launchers, login entries, emulators, fixtures and the desktop shell
+are reported under `audit.managed_apps.non_title_apps` with reasons rather than
+silently dropped. Aliases are merged across IDs and normalized `(store, title)`
+identities: catalog `house-party` absorbs canonical record alias
+`itch-house-party` and the managed Sunshine app name, yielding one card.
+
+Titles with no configured verified official artwork source are never omitted:
+they carry `artwork.source = "fallback"`, `artwork.fallback = true`, an explicit
+provider, a `fallback_reason`, and an `ART FALLBACK` card badge/detail notice.
+The response includes an `audit` block listing source IDs, canonical Records
+schemas, managed title/non-title apps, `deduplicated` aliases, artwork
+fallbacks and `missing_targets` (empty when every audited title is rendered).
+
 The projection exposes responsive `srcset` URLs, `loading="lazy"` images and
 summary coverage counts (`artwork_vfs`, `artwork_coverage`,
 `artwork_portraits`, `artwork_heroes`, `artwork_capsules`,
