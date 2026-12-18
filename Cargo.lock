@@ -214,6 +214,9 @@ name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
 
 [[package]]
 name = "arc-swap"
@@ -1583,6 +1586,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "derive_builder"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2161,6 +2175,28 @@ dependencies = [
  "unibus",
  "ureq",
  "uuid",
+]
+
+[[package]]
+name = "fungos-vfs"
+version = "0.1.0"
+source = "git+https://github.com/mycelium-linux/fungos-vfs.git?rev=34846178bee3ebb1d8d8b6f197aba180938aeff0#34846178bee3ebb1d8d8b6f197aba180938aeff0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "blake3",
+ "clap",
+ "libc",
+ "pem",
+ "quick-xml 0.42.0",
+ "quinn",
+ "rcgen 0.13.2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -3440,7 +3476,7 @@ dependencies = [
  "bytes",
  "ed25519-dalek 2.2.0",
  "fungos-records",
- "fungos-vfs",
+ "fungos-vfs 0.1.0 (git+https://github.com/mycelium-linux/fungos-vfs.git?rev=8ad45a7fb1ce01fbbc6f764d10524baf5a24c0af)",
  "futures-util",
  "hex",
  "hmac",
@@ -6188,7 +6224,7 @@ dependencies = [
  "clap",
  "ed25519-dalek 2.2.0",
  "fungos-content",
- "fungos-vfs",
+ "fungos-vfs 0.1.0 (git+https://github.com/mycelium-linux/fungos-vfs.git?rev=34846178bee3ebb1d8d8b6f197aba180938aeff0)",
  "getrandom 0.2.17",
  "libc",
  "reqwest 0.12.28",
@@ -9122,6 +9158,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zip"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "crossbeam-utils",
+ "flate2",
+ "indexmap",
+ "memchr",
+ "zopfli",
+]
+
+[[package]]
 name = "zlib-rs"
 version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9132,6 +9183,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
+]
 
 [[package]]
 name = "zstd"

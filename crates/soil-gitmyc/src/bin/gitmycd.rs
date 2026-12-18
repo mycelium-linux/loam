@@ -308,6 +308,79 @@ enum Command {
         #[arg(long, default_value = "theseus: apply VFS edits")]
         message: String,
     },
+    /// Capture a worktree's dirty state into a keyed VFS overlay.
+    OverlayCapture {
+        #[arg(long, default_value_t = String::from("git-myc"))]
+        vfs: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "main")]
+        name: String,
+        #[arg(long, default_value = soil_gitmyc::overlay::DEFAULT_PREFIX)]
+        prefix: String,
+        #[arg(long, default_value = "gitmycd")]
+        owner: String,
+        #[arg(long)]
+        task: Option<String>,
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Watch a worktree and capture edits with bounded debounce.
+    OverlayWatch {
+        #[arg(long, default_value_t = String::from("git-myc"))]
+        vfs: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "main")]
+        name: String,
+        #[arg(long, default_value = soil_gitmyc::overlay::DEFAULT_PREFIX)]
+        prefix: String,
+        #[arg(long, default_value = "gitmycd")]
+        owner: String,
+        #[arg(long, default_value_t = 100)]
+        debounce_ms: u64,
+        #[arg(long, default_value_t = 800)]
+        max_wait_ms: u64,
+    },
+    /// Resume a captured overlay onto a fresh placement.
+    OverlayResume {
+        #[arg(long, default_value_t = String::from("git-myc"))]
+        vfs: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "main")]
+        name: String,
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long, default_value = soil_gitmyc::overlay::DEFAULT_PREFIX)]
+        prefix: String,
+    },
+    /// Fold an overlay into a commit, clear it, and push canonical + mirror.
+    OverlayFold {
+        #[arg(long, default_value_t = String::from("git-myc"))]
+        vfs: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "main")]
+        name: String,
+        #[arg(long, default_value = "gitmyc: fold worktree overlay")]
+        message: String,
+        /// Remote name or URL to push non-force; repeats for canonical + mirror.
+        #[arg(long = "push")]
+        push: Vec<String>,
+        /// Existing gitmyc refs authority (sqlite) for a CAS-fenced ref update.
+        #[arg(long)]
+        refs: Option<PathBuf>,
+    },
+    /// Show the latest keyed overlay and whether its base has moved.
+    OverlayStatus {
+        #[arg(long, default_value_t = String::from("git-myc"))]
+        vfs: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "main")]
+        name: String,
+    },
     /// Join exact accepted predecessor commits into an isolated integration checkout.
     ///
     /// The checkout must be clean. The target HEAD is CAS-checked before any
@@ -844,6 +917,110 @@ async fn main() -> Result<()> {
         } => {
             let local = LocalRepo::open(&repo)?;
             println!("{}", local.commit(expected.as_deref(), &message)?);
+            Ok(())
+        }
+        Command::OverlayCapture {
+            vfs,
+            repo,
+            name,
+            prefix,
+            owner,
+            task,
+            session,
+        } => {
+            let root = vfs_root(&vfs);
+            let mut store = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            let report = soil_gitmyc::overlay::capture(
+                &mut store,
+                &repo,
+                &name,
+                &prefix,
+                &owner,
+                task.as_deref(),
+                session.as_deref(),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        Command::OverlayWatch {
+            vfs,
+            repo,
+            name,
+            prefix,
+            owner,
+            debounce_ms,
+            max_wait_ms,
+        } => {
+            let root = vfs_root(&vfs);
+            let mut store = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            soil_gitmyc::overlay::watch_overlay(
+                &mut store,
+                &repo,
+                &name,
+                &prefix,
+                &owner,
+                debounce_ms,
+                max_wait_ms,
+                stop,
+                |event| match serde_json::to_string(&event) {
+                    Ok(line) => println!("{line}"),
+                    Err(error) => eprintln!("watch event encode: {error}"),
+                },
+            )?;
+            Ok(())
+        }
+        Command::OverlayResume {
+            vfs,
+            repo,
+            name,
+            path,
+            prefix,
+        } => {
+            let root = vfs_root(&vfs);
+            let mut store = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            let report = soil_gitmyc::overlay::resume(&mut store, &repo, &name, &path, &prefix)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        Command::OverlayFold {
+            vfs,
+            repo,
+            name,
+            message,
+            push,
+            refs,
+        } => {
+            let root = vfs_root(&vfs);
+            let mut store = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            match soil_gitmyc::overlay::fold_with_refs(
+                &mut store,
+                &repo,
+                &name,
+                &message,
+                &push,
+                refs.as_deref(),
+            ) {
+                Ok(report) => {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                    Ok(())
+                }
+                Err(error) => {
+                    eprintln!("{}", error.to_json());
+                    std::process::exit(2);
+                }
+            }
+        }
+        Command::OverlayStatus { vfs, repo, name } => {
+            let root = vfs_root(&vfs);
+            let store = fungos_vfs::Vfs::open_with_role(&root, fungos_vfs::NodeRole::Full)
+                .with_context(|| format!("open vfs {}", root.display()))?;
+            let report = soil_gitmyc::overlay::status(&store, &repo, &name)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
         Command::Join {
