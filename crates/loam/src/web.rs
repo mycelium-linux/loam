@@ -686,6 +686,16 @@ fn handle(
             } else {
                 ""
             });
+            let query_text = query_value(query, "q").unwrap_or_default();
+            let filter = query_value(query, "filter").unwrap_or_default();
+            library["return_to_library"] = json!(crate::arcade_library::return_to_library_url(
+                &query_text,
+                &filter
+            ));
+        } else if path == "/" {
+            let query_text = query_value(query, "q").unwrap_or_default();
+            let filter = query_value(query, "filter").unwrap_or_default();
+            crate::arcade_library::attach_library_view(&mut library, &query_text, &filter);
         }
         if let Some(hub) = context.arcade_lifecycle.as_ref() {
             library["arcade_lifecycle"] = hub.projection(&library);

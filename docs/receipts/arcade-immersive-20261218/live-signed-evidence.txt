@@ -1,0 +1,12 @@
+{
+  "id": "dev.fungos.arcade.library",
+  "version": "0.1.0",
+  "package_digest": "b239ef51f3df85657e0173723fc144a9bdb7f929a6d00e6dccde18dce4b601a3",
+  "current": "6d73230a13f630170fe163f091dc90d6e9ffc9ef9f9f5f4c8af6969ff4c4a41b",
+  "previous": "dd8166885c2abf6fb24c9dc9d2288f29b1d73d8afe48cbe69ce9c63742f1dbb0",
+  "dev": false
+}
+trust signed
+2161910 Fri Dec 18 09:49:24 2026 loamd
+2771552 Mon Dec 14 16:49:29 2026 sunshine
+2771799 Mon Dec 14 16:49:31 2026 gst-launch-1.0

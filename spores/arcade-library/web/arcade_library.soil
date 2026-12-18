@@ -78,6 +78,7 @@
     (let ((portrait (arcade/get art :portrait))
           (id (arcade/str (field title :id)))
           (name (arcade/str (field title :title)))
+          (card-href (arcade/str (arcade/or (field title :library_href) (str "/title/" id))))
           (status (arcade/str (arcade/or (field title :card_status) "LIBRARY")))
           (status-label (arcade/str (arcade/or (field title :status_label) (arcade/or (field title :card_status) "Library"))))
           (tone (arcade/str (arcade/or (field title :card_tone) "neutral")))
@@ -86,7 +87,8 @@
           (fallback (arcade/get art :fallback))
           (fallback-reason (arcade/str (arcade/or (arcade/get art :fallback_reason) ""))))
       (el "a"
-        (list (attr :href (str "/title/" id))
+        (list (attr :href card-href)
+              (attr :id (str "arcade-title-" id))
               (attr :class "arcade-tile")
               (attr :data-title-id id)
               (attr :data-status status)
@@ -181,46 +183,136 @@
       (el "strong" nil (list (txt value)))
       (el "span" nil (list (txt label))))))
 
+(defun arcade/view-value (data key fallback)
+  (let ((view (field data :view)))
+    (if (nil? view)
+        fallback
+        (arcade/or (arcade/get view key) fallback))))
+
+(defun arcade/view-titles (data)
+  (let ((view (field data :view)))
+    (if (nil? view)
+        (field data :titles)
+        (arcade/or (arcade/get view :titles) (field data :titles)))))
+
 (defun arcade/summary (data)
   (let ((summary (field data :summary))
         (catalog (field data :catalog))
         (sessions (field data :sessions)))
     (el "section" (list (attr :class "arcade-summary"))
       (list
-        (el "div" (list (attr :class "arcade-hero arcade-hero-compact"))
+        (el "div" (list (attr :class "arcade-shelf-title"))
           (list
             (el "p" (list (attr :class "arcade-eyebrow")) (list (txt "FPL Arcade · private library")))
-            (el "h1" nil (list (txt "Library")))
-            (el "p" (list (attr :class "arcade-lede"))
-              (list (txt "Official store and upstream artwork, canonical Records metadata and live Sunshine launch readiness — one visual library for browser, Canvas and TV.")))
-            (el "div" (list (attr :class "arcade-hero-badges"))
-              (list
-                (ui/badge "PRIVATE ROUTE" "good")
-                (ui/badge "READ ONLY" "neutral")
-                (ui/badge (if (arcade/get catalog :available) "CATALOG LIVE" "CATALOG UNAVAILABLE")
-                          (if (arcade/get catalog :available) "good" "bad"))
-                (ui/badge (str "SESSIONS " (arcade/str (arcade/or (arcade/get sessions :running) 0)))
-                          (if (= (arcade/str (arcade/or (arcade/get sessions :running) 0)) "0") "warn" "good"))))))
+            (el "h1" nil (list (txt "Library")))))
         (el "div" (list (attr :class "arcade-stats-strip"))
           (list
             (arcade/stat-pill "TITLES" (arcade/str (arcade/or (arcade/get summary :titles) 0)))
             (arcade/stat-pill "READY" (arcade/str (arcade/or (arcade/get summary :ready_titles) 0)))
             (arcade/stat-pill "OWNED" (arcade/str (arcade/or (arcade/get summary :owned_titles) 0)))
             (arcade/stat-pill "INSTALLED" (arcade/str (arcade/or (arcade/get summary :installed_titles) 0)))
-            (arcade/stat-pill "OFFICIAL ART" (str (arcade/str (arcade/or (arcade/get summary :artwork_vfs) 0)) " / " (arcade/str (arcade/or (arcade/get summary :titles) 0))))))))))
+            (arcade/stat-pill "OFFICIAL ART" (str (arcade/str (arcade/or (arcade/get summary :artwork_vfs) 0)) " / " (arcade/str (arcade/or (arcade/get summary :titles) 0))))))
+        (el "div" (list (attr :class "arcade-hero-badges"))
+          (list
+            (ui/badge "PRIVATE ROUTE" "good")
+            (if (arcade/get catalog :available)
+                (ui/badge "CATALOG LIVE" "good")
+                (ui/badge "CATALOG UNAVAILABLE" "bad"))
+            (ui/badge (str "SESSIONS " (arcade/str (arcade/or (arcade/get sessions :running) 0)))
+                      (if (= (arcade/str (arcade/or (arcade/get sessions :running) 0)) "0") "warn" "good"))))))))
+
+(defun arcade/filter-tab (filter)
+  (let ((key (arcade/str (arcade/get filter :key)))
+        (label (arcade/str (arcade/get filter :label)))
+        (count (arcade/str (arcade/or (arcade/get filter :count) 0)))
+        (active (arcade/get filter :active))
+        (href (arcade/str (arcade/get filter :href))))
+    (el "a"
+      (list (attr :href href)
+            (attr :id (str "arcade-filter-" key))
+            (attr :class (if active "arcade-filter is-active" "arcade-filter"))
+            (attr :data-filter key)
+            (attr :data-filter-count count)
+            (if active (attr :aria-current "page") nil))
+      (list
+        (el "span" (list (attr :class "arcade-filter-label")) (list (txt label)))
+        (el "span" (list (attr :class "arcade-filter-count")) (list (txt count)))))))
+
+(defun arcade/browse-controls (data)
+  (let ((query (arcade/str (arcade/view-value data :query "")))
+        (filter (arcade/str (arcade/view-value data :filter "all")))
+        (query-present (arcade/view-value data :query_present #f))
+        (summary (arcade/str (arcade/view-value data :result_summary "")))
+        (clear-href (arcade/str (arcade/view-value data :clear_search_href "/")))
+        (filters (arcade/view-value data :filters nil)))
+    (el "section" (list (attr :class "arcade-browse-bar") (attr :aria-label "Search and filter library"))
+      (list
+        (el "form" (list (attr :method "get") (attr :action "/") (attr :role "search")
+                         (attr :class "arcade-search") (attr :id "arcade-search-form"))
+          (list
+            (el "label" (list (attr :class "arcade-sr-only") (attr :for "arcade-search"))
+              (list (txt "Search titles and aliases")))
+            (el "input" (list (attr :type "search")
+                              (attr :id "arcade-search")
+                              (attr :name "q")
+                              (attr :value query)
+                              (attr :placeholder "Search titles or aliases")
+                              (attr :autocomplete "off")
+                              (attr :inputmode "search")
+                              (attr :aria-label "Search titles and aliases")) nil)
+            (el "input" (list (attr :type "hidden") (attr :name "filter") (attr :value filter)) nil)
+            (el "button" (list (attr :type "submit") (attr :id "arcade-search-submit")
+                               (attr :class "arcade-search-submit"))
+              (list (txt "Search")))
+            (if query-present
+                (el "a" (list (attr :href clear-href) (attr :id "arcade-search-clear")
+                              (attr :class "arcade-search-clear"))
+                  (list (txt "Clear")))
+                nil)))
+        (el "div" (list (attr :class "arcade-result-count") (attr :id "arcade-result-count")
+                        (attr :role "status") (attr :aria-live "polite"))
+          (list (txt summary)))
+        (el "nav" (list (attr :class "arcade-filters") (attr :aria-label "Library filters"))
+          (map 'arcade/filter-tab filters))))))
+
+(defun arcade/empty-state (data)
+  (let ((title (arcade/str (arcade/view-value data :empty_title "No titles match")))
+        (message (arcade/str (arcade/view-value data :empty_message "")))
+        (query-present (arcade/view-value data :query_present #f))
+        (clear-href (arcade/str (arcade/view-value data :clear_search_href "/")))
+        (all-href (arcade/str (arcade/view-value data :all_href "/"))))
+    (el "section" (list (attr :class "arcade-empty-state") (attr :data-empty-state "true")
+                        (attr :role "status"))
+      (list
+        (el "p" (list (attr :class "arcade-eyebrow")) (list (txt "No results")))
+        (el "h2" nil (list (txt title)))
+        (el "p" nil (list (txt message)))
+        (el "div" (list (attr :class "arcade-empty-actions"))
+          (list
+            (if query-present
+                (el "a" (list (attr :href clear-href) (attr :id "arcade-empty-clear")
+                              (attr :class "ui-button"))
+                  (list (txt "Clear search")))
+                nil)
+            (el "a" (list (attr :href all-href) (attr :id "arcade-empty-all")
+                          (attr :class "ui-button ui-button-primary"))
+              (list (txt "Show all titles")))))))))
 
 (defun arcade/library-grid (data)
-  (let ((titles (field data :titles)))
-    (if (nil? titles)
-        (ui/empty "No titles yet" "The merged Arcade catalog and canonical library records are empty.")
-        (el "section" (list (attr :class "arcade-library-section"))
-          (list
-            (el "div" (list (attr :class "arcade-section-head"))
+  (let ((titles (arcade/view-titles data))
+        (no-matches (arcade/view-value data :no_matches #f))
+        (section-title (arcade/str (arcade/view-value data :section_title "All titles"))))
+    (if no-matches
+        (arcade/empty-state data)
+        (if (nil? titles)
+            (ui/empty "No titles yet" "The merged Arcade catalog and canonical library records are empty.")
+            (el "section" (list (attr :class "arcade-library-section") (attr :aria-labelledby "arcade-grid-heading"))
               (list
-                (el "h2" nil (list (txt "All titles")))
-                (el "p" nil (list (txt "Ready open-license titles and owned/installed library games in one grid. Select a card for official hero art, screenshots and readiness details.")))))
-            (el "div" (list (attr :class "arcade-grid"))
-              (map 'arcade/title-card titles)))))))
+                (el "div" (list (attr :class "arcade-section-head"))
+                  (list
+                    (el "h2" (list (attr :id "arcade-grid-heading")) (list (txt section-title)))))
+                (el "div" (list (attr :class "arcade-grid") (attr :id "arcade-library-grid"))
+                  (map 'arcade/title-card titles))))))))
 
 (defun arcade/connections-disclosure (data)
   (let ((instances (field (field data :sessions) :instances)))
@@ -264,14 +356,22 @@
     (list
       (el "header" (list (attr :class "arcade-topbar"))
         (list
-          (el "span" nil (list (txt "FPL · Arcade Library · private frontdoor route")))
-          (el "span" (list (attr :class "arcade-topbar-links"))
+          (el "a" (list (attr :href "/") (attr :id "arcade-brand") (attr :class "arcade-brand"))
+            (list (txt "FPL Arcade")))
+          (el "nav" (list (attr :class "arcade-topbar-links") (attr :aria-label "Arcade navigation"))
             (list
-              (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Live test pattern →")))
-              (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Refresh")))))))
+              (el "a" (list (attr :href "/") (attr :id "arcade-nav-library")
+                            (attr :class "is-current") (attr :aria-current "page"))
+                (list (txt "Library")))
+              (el "a" (list (attr :href "/stream") (attr :id "arcade-nav-stream") (attr :rel "noreferrer"))
+                (list (txt "Live stream →")))
+              (el "a" (list (attr :href "/") (attr :id "arcade-nav-refresh"))
+                (list (txt "Refresh")))))))
       (arcade/summary data)
+      (arcade/browse-controls data)
       (arcade/library-grid data)
-      (arcade/connections-disclosure data))))
+      (arcade/connections-disclosure data)
+      (el "script" (list (attr :src "/arcade-bindings.js") (attr :defer #t)) nil))))
 
 (defun arcade/hero-image-attrs (hero name)
   (list (attr :src (arcade/role-url hero :url nil))
@@ -451,7 +551,7 @@
                                              (attr :class "ui-button ui-button-danger"))
                             (list (txt "Quit · clean up & release")))))
                       nil)
-                  (el "a" (list (attr :href "/")
+                  (el "a" (list (attr :href (arcade/str (arcade/or (field data :return_to_library) "/")))
                                 (attr :id "arcade-return-library")
                                 (attr :class "ui-button arcade-return-library")
                                 (if (not (nil? failure)) (attr :autofocus #t) nil))
@@ -463,7 +563,10 @@
         (el "div" (list (attr :class "arcade-shell") (attr :data-arcade-surface "arcade-detail"))
           (list
             (el "header" (list (attr :class "arcade-topbar"))
-              (list (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "← Library")))))
+              (list
+                (el "a" (list (attr :href "/") (attr :id "arcade-brand") (attr :class "arcade-brand")) (list (txt "FPL Arcade")))
+                (el "nav" (list (attr :class "arcade-topbar-links") (attr :aria-label "Arcade navigation"))
+                  (list (el "a" (list (attr :href "/") (attr :id "arcade-back-library") (attr :rel "noreferrer")) (list (txt "← Library")))))))
             (el "h1" nil (list (txt "Title not found")))
             (el "p" nil (list (txt "This title is not in the live Arcade projection.")))))
         (let ((art (field title :artwork)))
@@ -482,11 +585,16 @@
               (list
                 (el "header" (list (attr :class "arcade-topbar"))
                   (list
-                    (el "span" nil (list (txt "FPL · Arcade Library · title detail")))
-                    (el "span" (list (attr :class "arcade-topbar-links"))
+                    (el "a" (list (attr :href (arcade/str (arcade/or (field data :return_to_library) "/")))
+                                  (attr :id "arcade-brand") (attr :class "arcade-brand"))
+                      (list (txt "FPL Arcade")))
+                    (el "nav" (list (attr :class "arcade-topbar-links") (attr :aria-label "Arcade navigation"))
                       (list
-                        (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "← Back to Library")))
-                        (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Live test pattern →")))))))
+                        (el "a" (list (attr :href (arcade/str (arcade/or (field data :return_to_library) "/")))
+                                      (attr :id "arcade-back-library") (attr :rel "noreferrer"))
+                          (list (txt "← Back to Library")))
+                        (el "a" (list (attr :href "/stream") (attr :id "arcade-nav-stream") (attr :rel "noreferrer"))
+                          (list (txt "Live stream →")))))))
                 (el "section" (list (attr :class "arcade-detail-hero"))
                   (list
                     (el "img" (arcade/hero-image-attrs hero name) nil)
@@ -600,11 +708,12 @@
     (list
       (el "header" (list (attr :class "arcade-topbar"))
         (list
-          (el "span" nil (list (txt "FPL · Arcade Library · WebTransport test pattern")))
-          (el "span" (list (attr :class "arcade-topbar-links"))
+          (el "a" (list (attr :href "/") (attr :id "arcade-brand") (attr :class "arcade-brand") (attr :rel "noreferrer"))
+            (list (txt "FPL Arcade")))
+          (el "nav" (list (attr :class "arcade-topbar-links") (attr :aria-label "Arcade navigation"))
             (list
-              (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Back to Library")))
-              (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Reload")))))))
+              (el "a" (list (attr :href "/") (attr :id "arcade-back-library") (attr :rel "noreferrer")) (list (txt "Back to Library")))
+              (el "a" (list (attr :href "/stream") (attr :id "arcade-nav-stream") (attr :rel "noreferrer")) (list (txt "Reload")))))))
       (el "section" (list (attr :class "arcade-stream-hero"))
         (list
           (el "p" (list (attr :class "arcade-eyebrow")) (list (txt "Disposable non-game fixture")))
@@ -644,50 +753,73 @@
 
 (defun arcade/css ()
   "
-:root { color-scheme:dark; --bg:#090b0d; --panel:#111519; --panel-2:#161c21; --line:#26303a; --text:#f4f0e7; --muted:#98a4ae; --accent:#e7b45c; --accent-2:#7bdbb6; --focus:#ffd27a; --owned:#8fb8ff; --good:#7bdbb6; --bad:#ff8d7a; }
+:root { color-scheme:dark; --bg:#080a0c; --panel:#101418; --panel-2:#151b20; --line:#26303a; --text:#f4f0e7; --muted:#98a4ae; --accent:#e7b45c; --accent-2:#7bdbb6; --focus:#ffd27a; --owned:#8fb8ff; --good:#7bdbb6; --bad:#ff8d7a; }
 * { box-sizing:border-box; }
-html { background:var(--bg); }
-body { margin:0; background:radial-gradient(1200px 640px at 14% -12%, #1c2622 0%, transparent 58%), radial-gradient(900px 520px at 92% 4%, #1b2028 0%, transparent 62%), var(--bg); color:var(--text); font:15px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
+html { background:var(--bg); overflow-x:hidden; }
+body { margin:0; background:radial-gradient(1000px 520px at 10% -16%, #1a2521 0%, transparent 58%), radial-gradient(900px 480px at 96% 0%, #181d25 0%, transparent 60%), var(--bg); color:var(--text); font:15px/1.45 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
 a { color:inherit; }
-.arcade-shell { max-width:1580px; margin:0 auto; padding:26px 24px 80px; }
-.arcade-topbar { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:22px; color:var(--muted); font-size:12px; letter-spacing:.08em; text-transform:uppercase; }
-.arcade-topbar-links { display:flex; flex-wrap:wrap; gap:8px; }
-.arcade-topbar a, .arcade-provenance-links a { color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:8px 13px; letter-spacing:.04em; background:#0e1216; }
-.arcade-topbar a:focus, .arcade-topbar a:focus-visible, .arcade-tile:focus, .arcade-tile:focus-visible, .arcade-provenance-links a:focus, .arcade-provenance-links a:focus-visible, summary:focus, summary:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
-.arcade-summary { display:flex; flex-direction:column; gap:18px; margin-bottom:24px; }
-.arcade-hero { max-width:900px; }
-.arcade-hero-compact h1 { margin:0; font:800 clamp(44px,6vw,82px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
-.arcade-eyebrow { margin:0 0 8px; color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.18em; text-transform:uppercase; }
+.arcade-shell { --arcade-gutter:clamp(10px, 1.35vw, 22px); width:100%; max-width:none; margin:0; padding:0 var(--arcade-gutter) 54px; }
+.arcade-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.arcade-topbar { position:sticky; top:0; z-index:50; display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 calc(-1 * var(--arcade-gutter)); padding:8px var(--arcade-gutter); background:#080a0ce8; backdrop-filter:blur(18px); border-bottom:1px solid #ffffff14; color:var(--muted); font-size:11px; letter-spacing:.06em; text-transform:uppercase; }
+.arcade-brand { color:var(--text); text-decoration:none; font-weight:850; font-size:13px; letter-spacing:.12em; line-height:1; padding:8px 4px; white-space:nowrap; }
+.arcade-topbar-links { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
+.arcade-topbar-links a { color:var(--muted); text-decoration:none; border:1px solid transparent; border-radius:999px; padding:7px 11px; letter-spacing:.06em; background:transparent; font-weight:650; white-space:nowrap; }
+.arcade-topbar-links a:hover { color:var(--text); background:#ffffff0d; }
+.arcade-topbar-links a.is-current { color:var(--text); background:#ffffff12; border-color:#ffffff1c; }
+.arcade-brand:focus, .arcade-brand:focus-visible, .arcade-topbar-links a:focus, .arcade-topbar-links a:focus-visible, .arcade-filter:focus, .arcade-filter:focus-visible, .arcade-search input:focus, .arcade-search input:focus-visible, .arcade-search-submit:focus, .arcade-search-submit:focus-visible, .arcade-search-clear:focus, .arcade-search-clear:focus-visible, .arcade-empty-actions a:focus, .arcade-empty-actions a:focus-visible, .arcade-provenance-links a:focus, .arcade-provenance-links a:focus-visible, summary:focus, summary:focus-visible, .arcade-tile:focus, .arcade-tile:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
+.arcade-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:14px 0 8px; margin:0; }
+.arcade-shelf-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-right:auto; }
+.arcade-shelf-title h1 { margin:0; font:800 clamp(25px,2.7vw,38px)/1 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.05em; }
+.arcade-eyebrow { margin:0; color:var(--accent); font-size:10px; font-weight:750; letter-spacing:.16em; text-transform:uppercase; }
 .arcade-lede { max-width:760px; margin:14px 0 16px; color:#c8c3b6; font-size:16px; line-height:1.55; }
-.arcade-hero-badges { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-.arcade-stats-strip { display:flex; flex-wrap:wrap; gap:8px; }
-.arcade-stat-pill { display:inline-flex; align-items:baseline; gap:8px; border:1px solid var(--line); border-radius:999px; background:#0f1418; padding:8px 13px; color:var(--muted); font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
-.arcade-stat-pill strong { color:var(--text); font-size:15px; letter-spacing:-.02em; }
-.arcade-library-section { margin-top:10px; }
-.arcade-section-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:10px 22px; margin-bottom:14px; }
-.arcade-section-head h2 { margin:0; font-size:24px; letter-spacing:-.04em; }
+.arcade-hero-badges { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.arcade-stats-strip { display:flex; flex-wrap:wrap; gap:6px; }
+.arcade-stat-pill { display:inline-flex; align-items:baseline; gap:6px; border:1px solid var(--line); border-radius:999px; background:#0c1115; padding:5px 10px; color:var(--muted); font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
+.arcade-stat-pill strong { color:var(--text); font-size:13px; letter-spacing:-.02em; }
+.arcade-browse-bar { display:flex; flex-wrap:wrap; align-items:center; gap:9px 14px; padding:10px 0 8px; margin:0 0 8px; border-top:1px solid #ffffff10; }
+.arcade-search { display:flex; align-items:center; gap:6px; flex:1 1 320px; max-width:620px; margin:0; }
+.arcade-search input[type='search'] { flex:1; min-width:0; min-height:40px; border-radius:10px; border:1px solid var(--line); background:#0b1014; color:var(--text); padding:8px 12px; font:inherit; font-size:14px; }
+.arcade-search input[type='search']::placeholder { color:#7f8c96; }
+.arcade-search-submit, .arcade-search-clear, .arcade-empty-actions a, .arcade-lifecycle-actions .ui-button, .arcade-return-library { display:inline-flex; align-items:center; justify-content:center; min-height:40px; padding:8px 13px; border-radius:10px; border:1px solid var(--line); background:#10161b; color:var(--text); text-decoration:none; font:inherit; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; }
+.arcade-search-submit { background:var(--accent); color:#1c1406; border-color:transparent; }
+.arcade-search-clear { color:var(--muted); }
+.arcade-result-count { color:var(--muted); font-size:12px; white-space:nowrap; }
+.arcade-filters { display:flex; flex-wrap:wrap; gap:6px; flex:1 1 100%; align-items:center; }
+.arcade-filter { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:#0c1115; color:#c8c3b6; text-decoration:none; font-size:12px; font-weight:700; white-space:nowrap; }
+.arcade-filter:hover { color:var(--text); border-color:#3c4a57; }
+.arcade-filter.is-active { background:var(--text); color:#081016; border-color:transparent; }
+.arcade-filter-count { font-size:10px; opacity:.72; font-variant-numeric:tabular-nums; }
+.arcade-filter.is-active .arcade-filter-count { opacity:.82; }
+.arcade-section-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 18px; margin:4px 0 9px; }
+.arcade-section-head h2 { margin:0; font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); font-weight:750; }
 .arcade-section-head p { margin:0; color:var(--muted); font-size:12px; max-width:760px; }
-.arcade-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(205px, 1fr)); gap:24px 18px; align-items:start; }
-.arcade-tile { display:flex; flex-direction:column; gap:0; text-decoration:none; border-radius:16px; outline:none; transition:transform .18s ease; }
-.arcade-tile:hover, .arcade-tile:focus { transform:translateY(-3px); }
-.arcade-tile-media { position:relative; aspect-ratio:2/3; overflow:hidden; border-radius:16px; border:1px solid var(--line); background:#0c1014; box-shadow:0 14px 32px #00000038; }
+.arcade-library-section { margin-top:0; }
+.arcade-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(168px, 1fr)); gap:clamp(10px, 1vw, 16px); align-items:start; }
+.arcade-tile { display:flex; flex-direction:column; gap:0; text-decoration:none; border-radius:12px; outline:none; transition:transform .15s ease; scroll-margin-top:74px; }
+.arcade-tile:hover, .arcade-tile:focus, .arcade-tile:focus-visible { transform:scale(1.025); z-index:3; }
+.arcade-tile:focus, .arcade-tile:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
+.arcade-tile-media { position:relative; aspect-ratio:2/3; overflow:hidden; border-radius:12px; border:1px solid #ffffff18; background:#0b0e12; box-shadow:0 12px 28px #00000042; }
 .arcade-tile-media img { width:100%; height:100%; object-fit:cover; display:block; transition:transform .35s ease; }
 .arcade-tile:hover .arcade-tile-media img { transform:scale(1.035); }
-.arcade-tile-status { position:absolute; top:10px; left:10px; right:auto; border-radius:999px; padding:5px 9px; font-size:10px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; line-height:1; backdrop-filter:blur(8px); background:#0a0d10d9; color:var(--text); border:1px solid #ffffff24; }
-.arcade-tile-status.is-good { color:#082018; background:#7bdbb6ed; border-color:transparent; }
-.arcade-tile-status.is-owned { color:#0a1424; background:#8fb8ffee; border-color:transparent; }
-.arcade-tile-status.is-warn { color:#241a08; background:#e7b45cee; border-color:transparent; }
-.arcade-tile-fallback { position:absolute; bottom:10px; left:10px; right:10px; width:max-content; max-width:calc(100% - 20px); border-radius:999px; padding:5px 9px; font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; line-height:1; background:#e7b45cf2; color:#1d1407; border:1px solid #ffffff33; box-shadow:0 4px 12px #00000055; }
-.arcade-fallback-note { margin:0; padding:13px 16px; border:1px solid #e7b45c66; border-radius:14px; background:#2a211326; color:#f2d39d; font-size:13px; line-height:1.5; }
-.arcade-tile-info { padding:10px 3px 0; display:flex; flex-direction:column; gap:3px; }
-.arcade-tile-info h2 { margin:0; font-size:15px; line-height:1.22; letter-spacing:-.02em; font-weight:650; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.arcade-tile-info p { margin:0; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.arcade-disclosure { margin-top:34px; border-top:1px solid var(--line); padding-top:18px; }
-.arcade-disclosure > summary { cursor:pointer; color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; list-style:none; }
+.arcade-tile-status { position:absolute; top:8px; left:8px; right:auto; border-radius:999px; padding:4px 8px; font-size:9px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; line-height:1; backdrop-filter:blur(8px); background:#080b0ee6; color:var(--text); border:1px solid #ffffff26; }
+.arcade-tile-status.is-good { color:#082018; background:#7bdbb6f2; border-color:transparent; }
+.arcade-tile-status.is-owned { color:#0a1424; background:#8fb8fff2; border-color:transparent; }
+.arcade-tile-status.is-warn { color:#241a08; background:#e7b45cf2; border-color:transparent; }
+.arcade-tile-fallback { position:absolute; bottom:8px; left:8px; right:8px; width:max-content; max-width:calc(100% - 16px); border-radius:999px; padding:4px 8px; font-size:8px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; line-height:1; background:#e7b45cf2; color:#1d1407; border:1px solid #ffffff33; box-shadow:0 4px 12px #00000055; }
+.arcade-tile-info { padding:6px 2px 0; display:flex; flex-direction:column; gap:2px; }
+.arcade-tile-info h2 { margin:0; font-size:13px; line-height:1.2; letter-spacing:-.015em; font-weight:700; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.arcade-tile-info p { margin:0; color:var(--muted); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.arcade-empty-state { border:1px solid var(--line); border-radius:18px; background:linear-gradient(180deg,#12181d,#0e1216); padding:26px 24px; margin:8px 0 0; display:flex; flex-direction:column; gap:9px; align-items:flex-start; }
+.arcade-empty-state h2 { margin:0; font-size:clamp(24px,3vw,38px); letter-spacing:-.04em; }
+.arcade-empty-state p { margin:0; color:var(--muted); max-width:720px; }
+.arcade-empty-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.arcade-empty-actions .ui-button-primary { background:var(--accent-2); color:#071b14; border-color:transparent; }
+.arcade-disclosure { margin-top:28px; border-top:1px solid var(--line); padding-top:14px; }
+.arcade-disclosure > summary { cursor:pointer; color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; list-style:none; }
 .arcade-disclosure > summary::-webkit-details-marker { display:none; }
 .arcade-disclosure > summary::before { content:'+ '; }
 .arcade-disclosure[open] > summary::before { content:'− '; }
-.arcade-disclosure-body { margin-top:18px; display:flex; flex-direction:column; gap:20px; }
+.arcade-disclosure-body { margin-top:14px; display:flex; flex-direction:column; gap:18px; }
 .arcade-connection-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; }
 .arcade-connection { background:var(--panel-2); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:7px; min-width:0; }
 .arcade-connection h3 { margin:0; font-size:17px; letter-spacing:-.02em; }
@@ -696,12 +828,12 @@ a { color:inherit; }
 .arcade-connection .arcade-connection-state { color:var(--text); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; letter-spacing:.04em; text-transform:uppercase; }
 .arcade-connection .arcade-connection-action { color:#c8c3b6; }
 .arcade-connection-flags { display:flex; flex-wrap:wrap; gap:5px; margin-top:auto; padding-top:7px; }
-.ui-stack { display:flex; flex-direction:column; gap:22px; }
-.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:22px; overflow:hidden; }
-.ui-card-head { margin:0; padding:20px 22px 16px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#151b1f,#12161a); }
-.ui-card-head h2 { font-size:22px; letter-spacing:-.03em; }
+.ui-stack { display:flex; flex-direction:column; gap:18px; }
+.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:20px; overflow:hidden; }
+.ui-card-head { margin:0; padding:18px 20px 14px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#151b1f,#12161a); }
+.ui-card-head h2 { font-size:20px; letter-spacing:-.03em; }
 .ui-card-head p { max-width:760px; font-size:13px; color:var(--muted); }
-.ui-card-body { padding:20px 22px; }
+.ui-card-body { padding:18px 20px; }
 .ui-kv { margin:0; display:flex; flex-direction:column; gap:7px; }
 .ui-kv > div { display:grid; grid-template-columns:minmax(108px, 0.34fr) minmax(0, 1fr); gap:12px; border-top:1px solid #ffffff0c; padding-top:6px; font-size:12px; }
 .ui-kv dt { color:var(--muted); }
@@ -712,9 +844,9 @@ a { color:inherit; }
 .arcade-session-pill { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border:1px solid var(--line); border-radius:999px; padding:8px 13px; background:#0f1418; font-size:12px; }
 .arcade-session-pill small { color:var(--muted); }
 .arcade-session-dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
-.arcade-session-dot[data-state=\"running\"] { background:var(--accent-2); box-shadow:0 0 0 4px #7bdbb622; }
-.arcade-stream-hero { max-width:880px; margin-bottom:22px; }
-.arcade-stream-hero h1 { margin:0; font:800 clamp(48px,7vw,92px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
+.arcade-session-dot[data-state='running'] { background:var(--accent-2); box-shadow:0 0 0 4px #7bdbb622; }
+.arcade-stream-hero { max-width:880px; margin:18px 0 20px; }
+.arcade-stream-hero h1 { margin:0; font:800 clamp(42px,6vw,78px)/.94 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
 .arc-stream-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; }
 .arc-stream-stage { background:#050607; border:1px solid var(--line); border-radius:16px; overflow:hidden; display:grid; place-items:center; min-height:220px; }
 .arc-stream-canvas { width:100%; max-width:960px; aspect-ratio:16/9; display:block; background:#050607; cursor:crosshair; }
@@ -723,68 +855,95 @@ a { color:inherit; }
 .arc-stream-metrics dt { color:var(--muted); }
 .arc-stream-metrics dd { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; }
 .arc-stream-detail { margin:0; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#0b0f12; color:var(--muted); font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
-.arcade-detail-shell { max-width:1500px; }
-.arcade-detail-hero { position:relative; min-height:430px; border-radius:24px; overflow:hidden; border:1px solid var(--line); background:#0c1014; margin-bottom:22px; box-shadow:0 24px 60px #00000055; }
+.arcade-detail-shell { max-width:none; }
+.arcade-detail-hero { position:relative; min-height:380px; border-radius:20px; overflow:hidden; border:1px solid var(--line); background:#0c1014; margin:14px 0 18px; box-shadow:0 24px 60px #00000055; }
 .arcade-detail-hero > img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.78; }
 .arcade-detail-hero-shade { position:absolute; inset:0; background:linear-gradient(90deg, #07090bef 0%, #07090bcc 42%, #07090b33 78%, #07090b66 100%), linear-gradient(0deg, #07090be6 0%, transparent 48%); }
-.arcade-detail-hero-content { position:relative; z-index:1; display:flex; align-items:flex-end; gap:26px; padding:38px 36px; min-height:430px; }
-.arcade-detail-poster { width:180px; aspect-ratio:2/3; object-fit:cover; border-radius:14px; border:1px solid #ffffff33; box-shadow:0 20px 46px #00000088; flex:0 0 auto; }
-.arcade-detail-heading { display:flex; flex-direction:column; gap:10px; max-width:760px; }
-.arcade-detail-heading h1 { margin:0; font:800 clamp(42px,6vw,86px)/.9 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; text-wrap:balance; }
-.arcade-detail-state { margin:0; color:#d8d3c5; font-size:14px; }
-.arcade-detail-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:22px; align-items:start; }
-.arcade-detail-panel { background:var(--panel); border:1px solid var(--line); border-radius:20px; padding:22px; display:flex; flex-direction:column; gap:14px; min-width:0; }
+.arcade-detail-hero-content { position:relative; z-index:1; display:flex; align-items:flex-end; gap:26px; padding:34px 30px; min-height:380px; }
+.arcade-detail-poster { width:170px; aspect-ratio:2/3; object-fit:cover; border-radius:12px; border:1px solid #ffffff33; box-shadow:0 20px 46px #00000088; flex:0 0 auto; }
+.arcade-detail-heading { display:flex; flex-direction:column; gap:9px; max-width:760px; }
+.arcade-detail-heading h1 { margin:0; font:800 clamp(38px,5.5vw,78px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; text-wrap:balance; }
+.arcade-detail-state { margin:0; color:#d8d3c5; font-size:13px; }
+.arcade-detail-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:18px; align-items:start; }
+.arcade-detail-panel { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:18px; display:flex; flex-direction:column; gap:13px; min-width:0; }
 .arcade-detail-status-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--muted); font-size:13px; }
 .arcade-facts { margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--line); }
 .arcade-fact { display:flex; flex-direction:column; gap:4px; padding:10px 12px; background:#11161a; min-width:0; }
 .arcade-fact dt { color:var(--muted); font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
 .arcade-fact dd { margin:0; font-size:12px; overflow-wrap:anywhere; }
-.arcade-shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
-.arcade-shot { margin:0; border-radius:14px; overflow:hidden; border:1px solid var(--line); background:#0a0e11; aspect-ratio:16/9; }
+.arcade-shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.arcade-shot { margin:0; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0a0e11; aspect-ratio:16/9; }
 .arcade-shot img { width:100%; height:100%; object-fit:cover; display:block; }
 .arcade-provenance-media { display:flex; flex-direction:column; gap:10px; }
 .arcade-detail-capsule { width:100%; max-width:360px; aspect-ratio:460/215; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:#0a0e11; }
 .arcade-provenance-links { display:flex; flex-wrap:wrap; gap:9px; margin-top:2px; }
-.arcade-provenance-links a { font-size:12px; }
-@media (min-width: 1800px) {
-  .arcade-grid { grid-template-columns:repeat(auto-fill, minmax(255px, 1fr)); gap:30px 22px; }
-  .arcade-tile-info h2 { font-size:18px; }
-  .arcade-tile-info p { font-size:12px; }
-}
-@media (max-width: 1040px) {
-  .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .arcade-detail-grid { grid-template-columns:1fr; }
-}
+.arcade-provenance-links a { font-size:12px; color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:8px 13px; letter-spacing:.04em; background:#0e1216; }
+.arcade-fallback-note { margin:0; padding:13px 16px; border:1px solid #e7b45c66; border-radius:14px; background:#2a211326; color:#f2d39d; font-size:13px; line-height:1.5; }
 .arcade-lifecycle-panel { border-color:#31404c; background:linear-gradient(180deg,#12181d,#111519); }
 .arcade-lifecycle-status { display:flex; flex-wrap:wrap; align-items:center; gap:9px; color:var(--muted); font-size:12px; }
-.arcade-lifecycle-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.arcade-lifecycle-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .arcade-lifecycle-actions form { margin:0; display:inline-flex; }
-.arcade-lifecycle-actions .ui-button, .arcade-return-library { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:38px; padding:9px 14px; border-radius:999px; border:1px solid var(--line); background:#0f1418; color:var(--text); text-decoration:none; font-size:12px; font-weight:700; letter-spacing:.02em; cursor:pointer; }
 .arcade-lifecycle-actions .ui-button-primary { background:var(--accent-2); color:#071b14; border-color:transparent; }
 .arcade-lifecycle-actions .ui-button-danger { border-color:#ff8d7a88; color:#ffb3a6; }
-.arcade-lifecycle-actions .ui-button:focus, .arcade-lifecycle-actions .ui-button:focus-visible, .arcade-return-library:focus, .arcade-return-library:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
 .arcade-failure-box { border:1px solid #ff8d7a88; border-radius:14px; background:#2a1513; padding:14px 16px; display:flex; flex-direction:column; gap:6px; }
 .arcade-failure-box strong { color:#ffc1b6; font-size:13px; letter-spacing:.02em; }
 .arcade-failure-box p { margin:0; font-size:12px; line-height:1.5; color:#f3d9d3; }
 .arcade-failure-box .arcade-failure-action { color:#ffd27a; }
 .arcade-lifecycle-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+@media (min-width: 1700px) {
+  .arcade-shell { --arcade-gutter:clamp(38px, 3.3vw, 76px); }
+  .arcade-topbar { padding-top:10px; padding-bottom:10px; }
+  .arcade-topbar-links a { min-height:44px; padding:10px 16px; font-size:12px; }
+  .arcade-brand { font-size:15px; }
+  .arcade-summary { padding-top:20px; padding-bottom:14px; gap:10px 22px; }
+  .arcade-shelf-title h1 { font-size:44px; }
+  .arcade-stat-pill { padding:7px 13px; font-size:11px; }
+  .arcade-search input[type='search'] { min-height:46px; font-size:16px; }
+  .arcade-search-submit, .arcade-search-clear { min-height:46px; padding:10px 16px; font-size:13px; }
+  .arcade-filter { min-height:44px; padding:10px 16px; font-size:14px; }
+  .arcade-grid { grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:clamp(14px,1.1vw,22px); }
+  .arcade-tile-media { border-radius:14px; }
+  .arcade-tile-info h2 { font-size:17px; }
+  .arcade-tile-info p { font-size:12px; }
+  .arcade-tile-status { font-size:10px; padding:5px 9px; }
+  .arcade-detail-hero-content { padding:44px 42px; }
+  .arcade-detail-panel { padding:22px; }
+}
+@media (max-width: 1040px) {
+  .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .arcade-detail-grid { grid-template-columns:1fr; }
+}
 @media (max-width: 700px) {
-  .arcade-shell { padding:18px 14px 56px; }
-  .arcade-topbar { align-items:flex-start; flex-direction:column; gap:10px; }
-  .arcade-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px 12px; }
-  .arcade-tile-media { border-radius:13px; }
-  .arcade-tile-info h2 { font-size:13px; }
-  .arcade-tile-info p { font-size:10px; }
+  .arcade-shell { --arcade-gutter:10px; padding-bottom:44px; }
+  .arcade-topbar { padding-top:6px; padding-bottom:6px; gap:6px; }
+  .arcade-brand { font-size:12px; padding:8px 2px; }
+  .arcade-topbar-links a { padding:7px 8px; font-size:10px; }
+  .arcade-summary { gap:7px 10px; padding:10px 0 6px; }
+  .arcade-shelf-title { margin-right:0; flex:1 1 100%; }
+  .arcade-shelf-title h1 { font-size:26px; }
+  .arcade-hero-badges { flex:1 1 100%; }
+  .arcade-browse-bar { gap:8px; padding-top:8px; }
+  .arcade-search { flex:1 1 100%; max-width:none; }
+  .arcade-search input[type='search'] { min-height:42px; font-size:15px; }
+  .arcade-result-count { flex:1 1 auto; }
+  .arcade-filters { flex-wrap:nowrap; overflow-x:auto; padding:2px 0 4px; scrollbar-width:none; }
+  .arcade-filters::-webkit-scrollbar { display:none; }
+  .arcade-filter { flex:0 0 auto; min-height:38px; }
+  .arcade-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .arcade-tile-media { border-radius:10px; }
+  .arcade-tile-info h2 { font-size:12px; }
+  .arcade-tile-info p { font-size:9px; }
   .arcade-connection-grid { grid-template-columns:1fr; }
-  .arcade-detail-hero-content { flex-direction:column; align-items:flex-start; padding:24px 20px; min-height:0; }
-  .arcade-detail-hero { min-height:0; }
-  .arcade-detail-poster { width:126px; }
-  .arcade-detail-heading h1 { font-size:42px; }
+  .arcade-detail-hero-content { flex-direction:column; align-items:flex-start; padding:20px 16px; min-height:0; }
+  .arcade-detail-hero { min-height:0; margin-top:10px; }
+  .arcade-detail-poster { width:120px; }
+  .arcade-detail-heading h1 { font-size:38px; }
   .arcade-shots { grid-template-columns:1fr; }
   .arcade-facts { grid-template-columns:1fr; }
   .arc-stream-metrics { grid-template-columns:1fr; }
+  .arcade-empty-state { padding:20px 16px; }
 }
-@media (max-width: 380px) {
+@media (max-width: 340px) {
   .arcade-grid { grid-template-columns:1fr; }
 }
 ")
