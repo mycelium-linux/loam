@@ -297,6 +297,8 @@ fn safe_hash_id(value: &str) -> String {
 
 fn safe_id(value: &str) -> bool {
     !value.is_empty()
+        && value != "."
+        && value != ".."
         && value.len() <= 96
         && value
             .bytes()
@@ -512,42 +514,78 @@ pub fn build(roots: &[PathBuf], sources: &Sources, vfs_prefix: &str) -> Value {
     let (sessions, running_sessions, session_errors) =
         read_sessions(sources.session_root.as_deref());
     let (mut games, ready_games) = build_games(catalog_document, &sessions);
-    if !vfs_prefix.is_empty() {
-        for game in &mut games {
-            let id = game
-                .get("id")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            if let Some(id) = id
-                && let Some((source, path)) = lookup_vfs_artwork(vfs_prefix, &id)
-            {
-                game["artwork_source"] = json!(source);
-                game["artwork_url"] = json!(format!("/api/arcade/artwork/{id}.svg?path={path}"));
-            }
-        }
-    }
     let (mut records_items, records_available, records_error) =
         read_library_records(sources.records.as_ref());
-    if !vfs_prefix.is_empty() {
-        for item in &mut records_items {
-            let id = item
-                .get("id")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            if let Some(id) = id
-                && let Some((source, path)) = lookup_vfs_artwork(vfs_prefix, &id)
-            {
-                item["artwork_source"] = json!(source);
-                item["artwork_url"] = json!(format!("/api/arcade/artwork/{id}.svg?path={path}"));
-            }
-        }
-    }
-    let artwork_vfs = games
+    let artwork_ids: Vec<String> = games
         .iter()
         .chain(records_items.iter())
-        .filter(|item| item.get("artwork_source").and_then(Value::as_str) == Some("vfs"))
+        .filter_map(|item| {
+            item.get("id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .collect();
+    let manifests = crate::arcade_art::load_manifests(vfs_prefix, &artwork_ids);
+    for game in &mut games {
+        let id = game
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let title = game
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(&id)
+            .to_owned();
+        let art = crate::arcade_art::projection(&id, &title, &manifests);
+        game["artwork_url"] = art["portrait"]["url"].clone();
+        game["artwork_source"] = art["source"].clone();
+        game["artwork"] = art;
+    }
+    for item in &mut records_items {
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(&id)
+            .to_owned();
+        let art = crate::arcade_art::projection(&id, &title, &manifests);
+        item["artwork_url"] = art["portrait"]["url"].clone();
+        item["artwork_source"] = art["source"].clone();
+        item["artwork"] = art;
+    }
+    let artwork_vfs = artwork_ids
+        .iter()
+        .filter(|id| manifests.contains_key(*id))
         .count();
-    let artwork_generated = games.len() + records_items.len() - artwork_vfs;
+    let artwork_generated = artwork_ids.len() - artwork_vfs;
+    let artwork_screenshots = manifests
+        .values()
+        .filter_map(|manifest| {
+            manifest
+                .pointer("/assets/screenshots")
+                .and_then(Value::as_array)
+        })
+        .map(Vec::len)
+        .sum::<usize>();
+    let artwork_role_count = |role: &str| {
+        manifests
+            .values()
+            .filter(|manifest| {
+                manifest
+                    .pointer(&format!("/assets/{role}/variants"))
+                    .and_then(Value::as_object)
+                    .is_some_and(|variants| !variants.is_empty())
+            })
+            .count()
+    };
+    let artwork_portraits = artwork_role_count("portrait");
+    let artwork_heroes = artwork_role_count("hero");
+    let artwork_capsules = artwork_role_count("capsule");
     let (catalog_available, catalog_digest, catalog_source) = match &catalog_found {
         Some((_, document, digest)) => (
             true,
@@ -564,6 +602,104 @@ pub fn build(roots: &[PathBuf], sources: &Sources, vfs_prefix: &str) -> Value {
         .as_ref()
         .map(|binding| binding.book.clone())
         .unwrap_or_else(|| "fpl/avery/library".into());
+    let mut titles = Vec::new();
+    for game in &games {
+        let ready = game
+            .pointer("/launch_readiness/ready")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let installed = game
+            .pointer("/launch_readiness/session_app_configured")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let card_status = if ready {
+            "READY"
+        } else if installed {
+            "INSTALLED"
+        } else {
+            "AVAILABLE"
+        };
+        let status_label = if ready {
+            "Ready to play"
+        } else if installed {
+            "Installed · readiness unavailable"
+        } else {
+            "Catalog title"
+        };
+        titles.push(json!({
+            "id": game.get("id").cloned().unwrap_or(Value::Null),
+            "title": game.get("title").cloned().unwrap_or(Value::Null),
+            "kind": "catalog-game",
+            "store": game.get("store").cloned().unwrap_or(Value::Null),
+            "platform": game.get("platform").cloned().unwrap_or(Value::Null),
+            "license": game.get("license").cloned().unwrap_or(Value::Null),
+            "app": game.get("app").cloned().unwrap_or(Value::Null),
+            "authorization": game.get("authorization").cloned().unwrap_or(Value::Null),
+            "controller": game.get("controller").cloned().unwrap_or(Value::Null),
+            "content_kind": game.get("content_kind").cloned().unwrap_or(Value::Null),
+            "launch_adapter": game.get("launch_adapter").cloned().unwrap_or(Value::Null),
+            "owned": false,
+            "installed": installed,
+            "ready": ready,
+            "card_status": card_status,
+            "card_tone": if ready { "good" } else if installed { "neutral" } else { "warn" },
+            "status_label": status_label,
+            "detail_url": format!("/title/{}", game.get("id").and_then(Value::as_str).unwrap_or_default()),
+            "artwork": game.get("artwork").cloned().unwrap_or(Value::Null),
+            "launch_readiness": game.get("launch_readiness").cloned().unwrap_or(Value::Null),
+            "gpu_lease": game.get("gpu_lease").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    for item in &records_items {
+        let owned = true;
+        let installed = item
+            .get("has_manifest")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || item
+                .get("installed_bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                > 0;
+        let card_status = if installed { "INSTALLED" } else { "OWNED" };
+        titles.push(json!({
+            "id": item.get("id").cloned().unwrap_or(Value::Null),
+            "title": item.get("title").cloned().unwrap_or(Value::Null),
+            "kind": "library-record",
+            "store": "steam",
+            "platform": item.get("platform").cloned().unwrap_or(Value::Null),
+            "license": Value::Null,
+            "app": Value::Null,
+            "authorization": Value::Null,
+            "controller": Value::Null,
+            "content_kind": Value::Null,
+            "launch_adapter": Value::Null,
+            "appid": item.get("appid").cloned().unwrap_or(Value::Null),
+            "has_manifest": item.get("has_manifest").cloned().unwrap_or(Value::Null),
+            "installed_bytes": item.get("installed_bytes").cloned().unwrap_or(Value::Null),
+            "owned": owned,
+            "installed": installed,
+            "ready": false,
+            "card_status": card_status,
+            "card_tone": "owned",
+            "status_label": if installed { "Installed on host · owned" } else { "Owned in library" },
+            "detail_url": format!("/title/{}", item.get("id").and_then(Value::as_str).unwrap_or_default()),
+            "artwork": item.get("artwork").cloned().unwrap_or(Value::Null),
+            "launch_readiness": item.get("launch_readiness").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    let owned_titles = titles
+        .iter()
+        .filter(|title| title.get("owned").and_then(Value::as_bool) == Some(true))
+        .count();
+    let installed_titles = titles
+        .iter()
+        .filter(|title| title.get("installed").and_then(Value::as_bool) == Some(true))
+        .count();
+    let ready_titles = titles
+        .iter()
+        .filter(|title| title.get("ready").and_then(Value::as_bool) == Some(true))
+        .count();
     json!({
         "schema": "fungos.arcade.library.v1",
         "generated_at_ms": now_ms(),
@@ -590,13 +726,23 @@ pub fn build(roots: &[PathBuf], sources: &Sources, vfs_prefix: &str) -> Value {
             "instances": sessions,
         },
         "games": games,
+        "titles": titles,
         "summary": {
             "games": games.len(),
             "ready_games": ready_games,
             "library_records": records_items.len(),
+            "titles": artwork_ids.len(),
+            "ready_titles": ready_titles,
+            "owned_titles": owned_titles,
+            "installed_titles": installed_titles,
             "sessions_running": running_sessions,
             "artwork_vfs": artwork_vfs,
             "artwork_generated": artwork_generated,
+            "artwork_coverage": if artwork_ids.is_empty() { 0 } else { artwork_vfs * 100 / artwork_ids.len() },
+            "artwork_portraits": artwork_portraits,
+            "artwork_heroes": artwork_heroes,
+            "artwork_capsules": artwork_capsules,
+            "artwork_screenshots": artwork_screenshots,
         },
         "store_connections": store_connections(),
         "privacy": {

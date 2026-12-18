@@ -307,6 +307,100 @@ fn handle(
             );
             return json_response(&mut stream, 200, &library, origin);
         }
+        let vfs_prefix = site
+            .web
+            .as_ref()
+            .map(|web| web.vfs_root.as_str())
+            .unwrap_or_default();
+        let (title, requested_path) = crate::arcade_library::parse_artwork_query(query);
+        if let Some(hex) = crate::arcade_art::cid_from_path(path) {
+            return match crate::arcade_art::read_cid_asset(vfs_prefix, hex) {
+                Some((mime, bytes)) => respond_immutable(
+                    &mut stream,
+                    200,
+                    &mime,
+                    if request.method == "HEAD" {
+                        b""
+                    } else {
+                        &bytes
+                    },
+                    origin,
+                ),
+                None => json_response(
+                    &mut stream,
+                    404,
+                    &json!({"error": "artwork CID is not cached in the canonical VFS"}),
+                    origin,
+                ),
+            };
+        }
+        if let Some(id) = crate::arcade_art::manifest_id_from_path(path) {
+            let store = if id.starts_with("steam-") {
+                Some("steam")
+            } else {
+                Some("standalone")
+            };
+            let appid = id.strip_prefix("steam-");
+            return match crate::arcade_art::ensure_manifest(
+                vfs_prefix,
+                id,
+                title.as_deref(),
+                store,
+                appid,
+            ) {
+                Ok(manifest) => json_response(&mut stream, 200, &manifest, origin),
+                Err(error) => json_response(
+                    &mut stream,
+                    404,
+                    &json!({"error": error, "fallback": "generated-monogram-only-when-official-art-missing"}),
+                    origin,
+                ),
+            };
+        }
+        if let Some((id, role, variant)) = crate::arcade_art::variant_from_path(path) {
+            let store = if id.starts_with("steam-") {
+                Some("steam")
+            } else {
+                Some("standalone")
+            };
+            let appid = id.strip_prefix("steam-");
+            let _ =
+                crate::arcade_art::ensure_manifest(vfs_prefix, id, title.as_deref(), store, appid);
+            if let Some((mime, bytes)) =
+                crate::arcade_art::read_variant_for_request(vfs_prefix, id, role, variant, None)
+            {
+                return respond_immutable(
+                    &mut stream,
+                    200,
+                    &mime,
+                    if request.method == "HEAD" {
+                        b""
+                    } else {
+                        &bytes
+                    },
+                    origin,
+                );
+            }
+            return match crate::arcade_library::artwork(
+                id,
+                title.as_deref(),
+                Some("__official_artwork_missing__"),
+                vfs_prefix,
+            ) {
+                Ok((mime, bytes)) => respond(
+                    &mut stream,
+                    200,
+                    &mime,
+                    if request.method == "HEAD" {
+                        b""
+                    } else {
+                        &bytes
+                    },
+                    origin,
+                ),
+                Err(error) => json_response(&mut stream, 404, &json!({"error": error}), origin),
+            };
+        }
         let Some(id) = crate::arcade_library::safe_query_id_from_path(path) else {
             return json_response(
                 &mut stream,
@@ -315,12 +409,6 @@ fn handle(
                 origin,
             );
         };
-        let (title, requested_path) = crate::arcade_library::parse_artwork_query(query);
-        let vfs_prefix = site
-            .web
-            .as_ref()
-            .map(|web| web.vfs_root.as_str())
-            .unwrap_or_default();
         return match crate::arcade_library::artwork(
             id,
             title.as_deref(),
@@ -417,7 +505,7 @@ fn handle(
         );
     }
 
-    if (path == "/" || path == "/stream")
+    if (path == "/" || path == "/stream" || path.starts_with("/title/"))
         && let Some(template) = site.web.as_ref().and_then(|web| web.template.as_deref())
     {
         let vfs_prefix = site
@@ -435,6 +523,14 @@ fn handle(
         );
         if path == "/stream" {
             library["page"] = json!("stream");
+        } else if let Some(selected) = path.strip_prefix("/title/") {
+            let selected = selected.trim_matches('/').split('/').next().unwrap_or("");
+            library["page"] = json!("detail");
+            library["selected_id"] = json!(if crate::arcade_art::safe_id(selected) {
+                selected
+            } else {
+                ""
+            });
         }
         return match render_template(site, template, context, &library) {
             Ok(html) => respond(
@@ -522,14 +618,34 @@ fn render_template(
         }
     }
     let json = serde_json::to_string(payload).map_err(|error| error.to_string())?;
-    let output = Command::new(&soil_lang)
+    let mut command = Command::new(&soil_lang);
+    command
         .arg("--prelude")
         .arg(&prelude)
         .arg(&ui)
         .arg(&cli)
         .arg(&template_path)
-        .arg("--")
-        .arg(json)
+        .arg("--");
+    // Linux caps a single argv string at 128 KiB. Split the projection into
+    // UTF-8-safe chunks and let the template join them, so richer library
+    // payloads do not fail with E2BIG.
+    const CHUNK: usize = 64 * 1024;
+    let mut start = 0usize;
+    while start < json.len() {
+        let mut end = (start + CHUNK).min(json.len());
+        while end > start && !json.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == start {
+            end = (start + 4).min(json.len());
+            while end < json.len() && !json.is_char_boundary(end) {
+                end += 1;
+            }
+        }
+        command.arg(&json[start..end]);
+        start = end;
+    }
+    let output = command
         .output()
         .map_err(|error| format!("run {}: {error}", soil_lang.display()))?;
     if !output.status.success() {
@@ -1611,6 +1727,31 @@ fn respond(
     );
     stream.write_all(head.as_bytes())?;
     if status != 204 && !body.is_empty() {
+        stream.write_all(body)?;
+    }
+    stream.flush()?;
+    Ok(())
+}
+
+fn respond_immutable(
+    stream: &mut TcpStream,
+    status: u16,
+    mime: &str,
+    body: &[u8],
+    origin: Option<&str>,
+) -> Result<()> {
+    let reason = match status {
+        200 => "OK",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: public, max-age=31536000, immutable\r\n{}X-Content-Type-Options: nosniff\r\n\r\n",
+        body.len(),
+        cors(origin)
+    );
+    stream.write_all(head.as_bytes())?;
+    if !body.is_empty() {
         stream.write_all(body)?;
     }
     stream.flush()?;

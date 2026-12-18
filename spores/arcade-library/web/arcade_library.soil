@@ -3,7 +3,8 @@
 ;
 ; Canonical Loam passes the read-only `fungos.arcade.library.v1` projection as
 ; the first argument. Layout, status labels and every surface are rendered by
-; Soil core/ui; there is no browser JavaScript application.
+; Soil core/ui. There is no browser JavaScript application for the library;
+; the streaming page keeps only its platform bindings script.
 
 (defun arcade/or (value fallback)
   (if (nil? value) fallback value))
@@ -29,12 +30,12 @@
 (defun arcade/state-label (state)
   (cond
     ((= state "ready") "READY")
-    ((= state "record-only") "RECORD ONLY")
+    ((= state "record-only") "OWNED · HOST STEAM SESSION")
     ((= state "session-offline") "SESSION OFFLINE")
     ((= state "adapter-missing") "ADAPTER MISSING")
     ((= state "capability-missing") "CAPABILITY MISSING")
     ((= state "authorization-required") "AUTHORIZATION REQUIRED")
-    (else "UNKNOWN")))
+    (else "LIBRARY")))
 
 (defun arcade/state-tone (state)
   (cond
@@ -43,6 +44,7 @@
     ((= state "authorization-required") "warn")
     ((= state "adapter-missing") "bad")
     ((= state "capability-missing") "bad")
+    ((= state "record-only") "owned")
     (else "neutral")))
 
 (defun arcade/reason-row (reason)
@@ -54,72 +56,52 @@
       (el "ul" (list (attr :class "arcade-reasons"))
         (map 'arcade/reason-row reasons))))
 
-(defun arcade/session-pill (session)
-  (el "div" (list (attr :class "arcade-session-pill")
-                  (attr :data-session-instance (arcade/str (field session :instance))))
-    (list
-      (el "span" (list (attr :class "arcade-session-dot")
-                       (attr :data-state (arcade/str (field session :state)))) nil)
-      (el "span" nil (list (txt (str (arcade/str (field session :instance)) " · " (arcade/str (field session :state))))))
-      (el "small" nil
-        (let ((video (field session :video)))
-          (list (txt (str (arcade/str (arcade/get video :encoder)) " / "
-                          (arcade/str (arcade/or (arcade/get video :actual_codec) "idle"))
-                          " · " (arcade/str (arcade/or (arcade/get video :resolution) "—"))))))))))
+(defun arcade/find-title (titles id)
+  (if (nil? titles)
+      nil
+      (if (= (arcade/str (arcade/get (first titles) :id)) (arcade/str id))
+          (first titles)
+          (arcade/find-title (rest titles) id))))
 
-(defun arcade/game-card (game)
-  (let ((id (arcade/str (field game :id)))
-        (title (arcade/str (field game :title)))
-        (readiness (field game :launch_readiness))
-        (state (arcade/str (arcade/or (arcade/get readiness :state) "unknown")))
-        (lease (field game :gpu_lease))
-        (reasons (arcade/get readiness :reasons)))
-    (el "article"
-      (list (attr :class "arcade-card")
-            (attr :data-game-id id)
-            (attr :data-readiness state))
-      (list
-        (el "div" (list (attr :class "arcade-card-cover"))
-          (list (ui/cover (arcade/str (field game :artwork_url))
-                          (str title " artwork")
-                          "AR")))
-        (el "div" (list (attr :class "arcade-card-body"))
-          (list
-            (el "div" (list (attr :class "arcade-card-kicker"))
-              (list
-                (txt (str (arcade/str (arcade/or (field game :platform) "Arcade")) " · "
-                          (arcade/str (arcade/or (field game :license) "open"))))
-                (ui/badge (arcade/state-label state) (arcade/state-tone state))))
-            (el "h3" nil (list (txt title)))
-            (el "p" (list (attr :class "arcade-app")) (list (txt (arcade/str (field game :app)))))
-            (el "dl" (list (attr :class "arcade-meta"))
-              (list
-                (el "div" nil (list (el "dt" nil (list (txt "Store"))) (el "dd" nil (list (txt (arcade/str (field game :store)))))))
-                (el "div" nil (list (el "dt" nil (list (txt "Adapter"))) (el "dd" nil (list (txt (str (arcade/str (field game :launch_adapter)) " · " (arcade/str (field game :content_kind))))))))
-                (el "div" nil (list (el "dt" nil (list (txt "Controller"))) (el "dd" nil (list (txt (arcade/str (field game :controller)))))))
-                (el "div" nil (list (el "dt" nil (list (txt "GPU lease"))) (el "dd" nil (list (txt (if (nil? lease) "—" (str (arcade/str (arcade/get lease :kind)) " · " (if (arcade/get lease :exclusive) "exclusive" "shared"))))))))
-                (el "div" nil (list (el "dt" nil (list (txt "Auth"))) (el "dd" nil (list (txt (arcade/str (field game :authorization)))))))))
-            (el "div" (list (attr :class "arcade-readiness"))
-              (list
-                (el "strong" nil (list (txt (if (arcade/get readiness :ready) "Launch path ready" "Launch path not ready"))))
-                (arcade/reason-list reasons)))))))))
+(defun arcade/role-url (role key fallback)
+  (arcade/str (arcade/or (arcade/get role key) fallback)))
 
-(defun arcade/library-row (item)
-  (list
-    (el "img" (list (attr :class "arcade-thumb")
-                    (attr :src (arcade/str (field item :artwork_url)))
-                    (attr :alt (str (arcade/str (field item :title)) " artwork"))
-                    (attr :loading "lazy")) nil)
-    (txt (arcade/str (field item :title)))
-    (txt (arcade/str (arcade/or (field item :platform) "steam")))
-    (txt (arcade/bytes (field item :installed_bytes)))
-    (el "span" (list (attr :class "arcade-row-state"))
-      (list
-        (ui/badge (if (arcade/get item :has_manifest) "MANIFEST" "RECORD")
-                  (if (arcade/get item :has_manifest) "good" "neutral"))
-        (if (arcade/get item :appid)
-            (el "small" nil (list (txt (str "app " (arcade/str (field item :appid))))))
-            nil)))))
+(defun arcade/title-card (title)
+  (let ((art (field title :artwork)))
+    (let ((portrait (arcade/get art :portrait))
+          (id (arcade/str (field title :id)))
+          (name (arcade/str (field title :title)))
+          (status (arcade/str (arcade/or (field title :card_status) "LIBRARY")))
+          (status-label (arcade/str (arcade/or (field title :status_label) (arcade/or (field title :card_status) "Library"))))
+          (tone (arcade/str (arcade/or (field title :card_tone) "neutral")))
+          (art-source (arcade/str (arcade/or (arcade/get art :source) "pending-hydration")))
+          (provider (arcade/str (arcade/or (arcade/get art :provider) "unknown"))))
+      (el "a"
+        (list (attr :href (str "/title/" id))
+              (attr :class "arcade-tile")
+              (attr :data-title-id id)
+              (attr :data-status status)
+              (attr :data-card-tone tone)
+              (attr :data-artwork-source art-source)
+              (attr :data-artwork-provider provider)
+              (attr :aria-label (str name " — " status)))
+        (list
+          (el "div" (list (attr :class "arcade-tile-media"))
+            (list
+              (el "img"
+                (list (attr :src (arcade/role-url portrait :url (arcade/get art :fallback_url)))
+                      (attr :srcset (arcade/str (arcade/get portrait :srcset)))
+                      (attr :sizes "(min-width: 1800px) 15vw, (min-width: 1200px) 19vw, (min-width: 700px) 24vw, 46vw")
+                      (attr :width (arcade/str (arcade/or (arcade/get portrait :width) 600)))
+                      (attr :height (arcade/str (arcade/or (arcade/get portrait :height) 900)))
+                      (attr :alt (str name " cover artwork"))
+                      (attr :loading "lazy")
+                      (attr :decoding "async")) nil)
+              (el "span" (list (attr :class (str "arcade-tile-status is-" tone))) (list (txt status)))))
+          (el "div" (list (attr :class "arcade-tile-info"))
+            (list
+              (el "h2" nil (list (txt name)))
+              (el "p" nil (list (txt status-label))))))))))
 
 (defun arcade/connection-tone (state)
   (cond
@@ -166,19 +148,37 @@
               (arcade/connection-row data :epic "epic" "Epic / Heroic")
               (arcade/connection-row data :standalone "standalone" "Standalone")))))))
 
+(defun arcade/session-pill (session)
+  (el "div" (list (attr :class "arcade-session-pill")
+                  (attr :data-session-instance (arcade/str (field session :instance))))
+    (list
+      (el "span" (list (attr :class "arcade-session-dot")
+                       (attr :data-state (arcade/str (field session :state)))) nil)
+      (el "span" nil (list (txt (str (arcade/str (field session :instance)) " · " (arcade/str (field session :state))))))
+      (el "small" nil
+        (let ((video (field session :video)))
+          (list (txt (str (arcade/str (arcade/get video :encoder)) " / "
+                          (arcade/str (arcade/or (arcade/get video :actual_codec) "idle"))
+                          " · " (arcade/str (arcade/or (arcade/get video :resolution) "—"))))))))))
+
+(defun arcade/stat-pill (label value)
+  (el "span" (list (attr :class "arcade-stat-pill"))
+    (list
+      (el "strong" nil (list (txt value)))
+      (el "span" nil (list (txt label))))))
+
 (defun arcade/summary (data)
   (let ((summary (field data :summary))
         (catalog (field data :catalog))
-        (records (field data :records))
         (sessions (field data :sessions)))
     (el "section" (list (attr :class "arcade-summary"))
       (list
-        (el "div" (list (attr :class "arcade-hero"))
+        (el "div" (list (attr :class "arcade-hero arcade-hero-compact"))
           (list
-            (el "p" (list (attr :class "arcade-eyebrow")) (list (txt "FPL Arcade · canonical Loam Spore")))
+            (el "p" (list (attr :class "arcade-eyebrow")) (list (txt "FPL Arcade · private library")))
             (el "h1" nil (list (txt "Library")))
             (el "p" (list (attr :class "arcade-lede"))
-              (list (txt "Merged multistore catalog, canonical Records, VFS artwork and the live Sunshine session contract — read-only, host-path-free, and ready for native Canvas/Hysteresis reuse.")))
+              (list (txt "Official store and upstream artwork, canonical Records metadata and live Sunshine launch readiness — one visual library for browser, Canvas and TV.")))
             (el "div" (list (attr :class "arcade-hero-badges"))
               (list
                 (ui/badge "PRIVATE ROUTE" "good")
@@ -187,54 +187,47 @@
                           (if (arcade/get catalog :available) "good" "bad"))
                 (ui/badge (str "SESSIONS " (arcade/str (arcade/or (arcade/get sessions :running) 0)))
                           (if (= (arcade/str (arcade/or (arcade/get sessions :running) 0)) "0") "warn" "good"))))))
-        (el "div" (list (attr :class "arcade-stats"))
+        (el "div" (list (attr :class "arcade-stats-strip"))
           (list
-            (ui/stat "Catalog titles" (arcade/str (arcade/or (arcade/get summary :games) 0)) "canvas.arcade.games.v2")
-            (ui/stat "Launch ready" (arcade/str (arcade/or (arcade/get summary :ready_games) 0)) "host launch path checked")
-            (ui/stat "Library records" (arcade/str (arcade/or (arcade/get summary :library_records) 0)) "fpl/avery/library")
-            (ui/stat "Running sessions" (arcade/str (arcade/or (arcade/get summary :sessions_running) 0)) "fungos.sunshine.session.v1")))))))
+            (arcade/stat-pill "TITLES" (arcade/str (arcade/or (arcade/get summary :titles) 0)))
+            (arcade/stat-pill "READY" (arcade/str (arcade/or (arcade/get summary :ready_titles) 0)))
+            (arcade/stat-pill "OWNED" (arcade/str (arcade/or (arcade/get summary :owned_titles) 0)))
+            (arcade/stat-pill "INSTALLED" (arcade/str (arcade/or (arcade/get summary :installed_titles) 0)))
+            (arcade/stat-pill "OFFICIAL ART" (str (arcade/str (arcade/or (arcade/get summary :artwork_vfs) 0)) " / " (arcade/str (arcade/or (arcade/get summary :titles) 0))))))))))
 
-(defun arcade/sessions-section (data)
-  (let ((sessions (field data :sessions))
-        (instances (field (field data :sessions) :instances)))
-    (ui/card "Host sessions"
-             "Read from managed Sunshine session contracts; no process control is exposed."
-      (if (nil? instances)
-          (ui/empty "No session contracts found"
-                    "Set the canonical Loam session root to the managed Sunshine state directory.")
-          (el "div" (list (attr :class "arcade-session-list"))
-            (map 'arcade/session-pill instances))))))
-
-(defun arcade/catalog-section (data)
-  (let ((games (field data :games)))
-    (ui/card "Arcade catalog"
-             "The merged multistore catalog, with launch readiness resolved from live session contracts and explicit authorization state."
-      (if (nil? games)
-          (ui/empty "No catalog titles"
-                    "The installed sunshine-managed Spore did not expose a canvas.arcade.games.v2 catalog.")
-          (el "div" (list (attr :class "arcade-grid"))
-            (map 'arcade/game-card games))))))
-
-(defun arcade/records-section (data)
-  (let ((records (field data :records))
-        (items (field records :items)))
-    (ui/card "Steam library records"
-             "Read-only projection of the canonical fpl/avery/library Records book."
-      (if (not (arcade/get records :available))
-          (ui/empty "Records unavailable"
-                    (arcade/or (field records :error) "No canonical Records binding is configured for this host."))
+(defun arcade/library-grid (data)
+  (let ((titles (field data :titles)))
+    (if (nil? titles)
+        (ui/empty "No titles yet" "The merged Arcade catalog and canonical library records are empty.")
+        (el "section" (list (attr :class "arcade-library-section"))
           (list
-            (el "p" (list (attr :class "arcade-note"))
-              (list (txt (str (arcade/str (arcade/or (arcade/get records :count) 0)) " library records; Steam launch remains owned by the existing host Steam session. No Steam path, ACF or save root is exposed."))))
-            (el "details" (list (attr :class "arcade-details") (attr :open #t))
+            (el "div" (list (attr :class "arcade-section-head"))
               (list
-                (el "summary" nil (list (txt "Show canonical library records")))
-                (ui/table (list "Cover" "Title" "Platform" "Installed" "Evidence")
-                          (map 'arcade/library-row items)))))))))
+                (el "h2" nil (list (txt "All titles")))
+                (el "p" nil (list (txt "Ready open-license titles and owned/installed library games in one grid. Select a card for official hero art, screenshots and readiness details.")))))
+            (el "div" (list (attr :class "arcade-grid"))
+              (map 'arcade/title-card titles)))))))
+
+(defun arcade/connections-disclosure (data)
+  (let ((instances (field (field data :sessions) :instances)))
+    (el "details" (list (attr :class "arcade-disclosure") (attr :id "connections-and-provenance"))
+      (list
+        (el "summary" nil (list (txt "Store connections, live sessions & provenance")))
+        (el "div" (list (attr :class "arcade-disclosure-body"))
+          (list
+            (arcade/accounts-section data)
+            (ui/card "Host sessions"
+                     "Read from managed Sunshine session contracts; no process control is exposed."
+              (if (nil? instances)
+                  (ui/empty "No session contracts found" "Set the canonical Loam session root to the managed Sunshine state directory.")
+                  (el "div" (list (attr :class "arcade-session-list"))
+                    (map 'arcade/session-pill instances))))
+            (arcade/provenance data)))))))
 
 (defun arcade/provenance (data)
   (let ((catalog (field data :catalog))
         (records (field data :records))
+        (summary (field data :summary))
         (privacy (field data :privacy))
         (generated (field data :generated_at_ms)))
     (ui/card "Provenance & boundary"
@@ -245,10 +238,201 @@
           (list "Catalog digest" (arcade/str (arcade/or (arcade/get catalog :digest) "unavailable")))
           (list "Records book" (arcade/str (arcade/or (arcade/get records :book) "fpl/avery/library")))
           (list "Session contract" (arcade/str (arcade/or (arcade/get (field data :sessions) :schema) "fungos.sunshine.session.v1")))
+          (list "Official artwork coverage" (str (arcade/str (arcade/or (arcade/get summary :artwork_vfs) 0)) " / " (arcade/str (arcade/or (arcade/get summary :titles) 0)) " titles; " (arcade/str (arcade/or (arcade/get summary :artwork_screenshots) 0)) " screenshots cached by CID"))
           (list "Host paths exposed" (arcade/str (arcade/or (arcade/get privacy :host_paths_exposed) #f)))
           (list "Save roots exposed" (arcade/str (arcade/or (arcade/get privacy :save_roots_exposed) #f)))
           (list "Launch argv exposed" (arcade/str (arcade/or (arcade/get privacy :launch_argv_exposed) #f)))
           (list "Generated at" (arcade/str generated)))))))
+
+(defun arcade/shell (data)
+  (el "div" (list (attr :class "arcade-shell")
+                  (attr :data-arcade-surface "arcade-library"))
+    (list
+      (el "header" (list (attr :class "arcade-topbar"))
+        (list
+          (el "span" nil (list (txt "FPL · Arcade Library · private frontdoor route")))
+          (el "span" (list (attr :class "arcade-topbar-links"))
+            (list
+              (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Live test pattern →")))
+              (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Refresh")))))))
+      (arcade/summary data)
+      (arcade/library-grid data)
+      (arcade/connections-disclosure data))))
+
+(defun arcade/hero-image-attrs (hero name)
+  (list (attr :src (arcade/role-url hero :url nil))
+        (attr :srcset (arcade/str (arcade/get hero :srcset)))
+        (attr :sizes "100vw")
+        (attr :width (arcade/str (arcade/or (arcade/get hero :width) 1440)))
+        (attr :height (arcade/str (arcade/or (arcade/get hero :height) 640)))
+        (attr :alt (str name " official hero artwork"))
+        (attr :loading "eager")
+        (attr :decoding "async")))
+
+(defun arcade/shot-row (shot)
+  (el "figure" (list (attr :class "arcade-shot"))
+    (list
+      (el "img"
+        (list (attr :src (arcade/role-url shot :url nil))
+              (attr :srcset (arcade/str (arcade/get shot :srcset)))
+              (attr :sizes "(min-width: 1100px) 48vw, 92vw")
+              (attr :width (arcade/str (arcade/or (arcade/get shot :width) 1440)))
+              (attr :height (arcade/str (arcade/or (arcade/get shot :height) 810)))
+              (attr :alt "Official artwork screenshot")
+              (attr :loading "lazy")
+              (attr :decoding "async")) nil))))
+
+(defun arcade/detail-badges (title)
+  (list
+    (if (arcade/get title :ready) (ui/badge "READY" "good") nil)
+    (if (arcade/get title :owned) (ui/badge "OWNED" "owned") nil)
+    (if (arcade/get title :installed) (ui/badge "INSTALLED" "neutral") nil)))
+
+(defun arcade/fact (label value)
+  (el "div" (list (attr :class "arcade-fact"))
+    (list
+      (el "dt" nil (list (txt label)))
+      (el "dd" nil (list (txt (if (= (arcade/str value) "") "—" (arcade/str value))))))))
+
+(defun arcade/detail-facts (title)
+  (let ((readiness (field title :launch_readiness))
+        (lease (field title :gpu_lease)))
+    (el "dl" (list (attr :class "arcade-facts"))
+      (list
+        (arcade/fact "Status" (arcade/str (arcade/or (field title :status_label) (field title :card_status))))
+        (arcade/fact "Store" (arcade/str (arcade/or (field title :store) "standalone")))
+        (arcade/fact "Platform" (arcade/str (field title :platform)))
+        (arcade/fact "License" (arcade/str (field title :license)))
+        (arcade/fact "Launch adapter" (arcade/str (arcade/or (field title :launch_adapter) "—")))
+        (arcade/fact "Controller" (arcade/str (arcade/or (field title :controller) "—")))
+        (arcade/fact "Readiness" (arcade/str (arcade/or (arcade/get readiness :state) "—")))
+        (arcade/fact "GPU lease" (if (nil? lease) "—" (str (arcade/str (arcade/get lease :kind)) " · " (if (arcade/get lease :exclusive) "exclusive" "shared"))))
+        (arcade/fact "Authorization" (arcade/str (field title :authorization)))
+        (arcade/fact "App ID" (arcade/str (field title :appid)))))))
+
+(defun arcade/detail-page (data selected-id)
+  (let ((title (arcade/find-title (field data :titles) selected-id)))
+    (if (nil? title)
+        (el "div" (list (attr :class "arcade-shell") (attr :data-arcade-surface "arcade-detail"))
+          (list
+            (el "header" (list (attr :class "arcade-topbar"))
+              (list (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "← Library")))))
+            (el "h1" nil (list (txt "Title not found")))
+            (el "p" nil (list (txt "This title is not in the live Arcade projection.")))))
+        (let ((art (field title :artwork)))
+          (let ((hero (arcade/get art :hero))
+                (portrait (arcade/get art :portrait))
+                (capsule (arcade/get art :capsule))
+                (shot-list (arcade/get art :screenshots))
+                (name (arcade/str (field title :title)))
+                (readiness (field title :launch_readiness))
+                (state (arcade/str (arcade/or (arcade/get readiness :state) "record-only")))
+                (reasons (arcade/get readiness :reasons)))
+            (el "div" (list (attr :class "arcade-shell arcade-detail-shell")
+                            (attr :data-arcade-surface "arcade-detail")
+                            (attr :data-detail-id (arcade/str (field title :id)))
+                            (attr :data-detail-status state))
+              (list
+                (el "header" (list (attr :class "arcade-topbar"))
+                  (list
+                    (el "span" nil (list (txt "FPL · Arcade Library · title detail")))
+                    (el "span" (list (attr :class "arcade-topbar-links"))
+                      (list
+                        (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "← Back to Library")))
+                        (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Live test pattern →")))))))
+                (el "section" (list (attr :class "arcade-detail-hero"))
+                  (list
+                    (el "img" (arcade/hero-image-attrs hero name) nil)
+                    (el "div" (list (attr :class "arcade-detail-hero-shade")) nil)
+                    (el "div" (list (attr :class "arcade-detail-hero-content"))
+                      (list
+                        (el "img" (list (attr :class "arcade-detail-poster")
+                                        (attr :src (arcade/role-url portrait :url (arcade/get art :fallback_url)))
+                                        (attr :srcset (arcade/str (arcade/get portrait :srcset)))
+                                        (attr :sizes "240px")
+                                        (attr :width (arcade/str (arcade/or (arcade/get portrait :width) 600)))
+                                        (attr :height (arcade/str (arcade/or (arcade/get portrait :height) 900)))
+                                        (attr :alt (str name " cover artwork"))
+                                        (attr :loading "eager")
+                                        (attr :decoding "async")) nil)
+                        (el "div" (list (attr :class "arcade-detail-heading"))
+                          (list
+                            (el "p" (list (attr :class "arcade-eyebrow"))
+                              (list (txt (str (arcade/str (arcade/or (field title :store) "library")) " · " (arcade/str (arcade/or (field title :platform) "arcade"))))))
+                            (el "h1" nil (list (txt name)))
+                            (el "div" (list (attr :class "arcade-hero-badges"))
+                              (arcade/detail-badges title))
+                            (el "p" (list (attr :class "arcade-detail-state"))
+                              (list (txt (str (arcade/str (arcade/or (field title :status_label) "")) " · " (arcade/state-label state)))))))))))
+                (ui/stack
+                  (list
+                    (if (nil? shot-list)
+                        nil
+                        (el "section" (list (attr :class "arcade-detail-panel"))
+                          (list
+                            (el "div" (list (attr :class "arcade-section-head"))
+                              (list
+                                (el "h2" nil (list (txt "Screenshots")))
+                                (el "p" nil (list (txt "Official media cached in the canonical VFS by content id; responsive variants load on demand.")))))
+                            (el "div" (list (attr :class "arcade-shots"))
+                              (map 'arcade/shot-row shot-list)))))
+                    (el "div" (list (attr :class "arcade-detail-grid"))
+                      (list
+                        (el "article" (list (attr :class "arcade-detail-panel"))
+                          (list
+                            (el "div" (list (attr :class "arcade-section-head"))
+                              (list
+                                (el "h2" nil (list (txt "Play & install readiness")))
+                                (el "p" nil (list (txt "Read-only readiness from the host session contract; launching stays in the existing host session.")))))
+                            (el "div" (list (attr :class "arcade-detail-status-line"))
+                              (list
+                                (ui/badge (arcade/state-label state) (arcade/state-tone state))
+                                (el "span" nil (list (txt (arcade/str (arcade/or (field title :app) "")))))))
+                            (arcade/detail-facts title)
+                            (arcade/reason-list reasons)
+                            (if (arcade/get title :owned)
+                                (el "p" (list (attr :class "arcade-note"))
+                                  (list (txt "Owned library title. Launch remains owned by the existing host Steam session; no launch action is exposed here.")))
+                                nil)))
+                        (el "article" (list (attr :class "arcade-detail-panel arcade-provenance-panel"))
+                          (list
+                            (el "div" (list (attr :class "arcade-section-head"))
+                              (list
+                                (el "h2" nil (list (txt "Official artwork & provenance")))
+                                (el "p" nil (list (txt "Only verified store or upstream artwork is cached; a generated monogram is used only when no official source is available.")))))
+                            (el "div" (list (attr :class "arcade-provenance-media"))
+                              (list
+                                (if (nil? capsule)
+                                    nil
+                                    (el "img" (list (attr :class "arcade-detail-capsule")
+                                                    (attr :src (arcade/role-url capsule :url nil))
+                                                    (attr :srcset (arcade/str (arcade/get capsule :srcset)))
+                                                    (attr :sizes "320px")
+                                                    (attr :width (arcade/str (arcade/or (arcade/get capsule :width) 920)))
+                                                    (attr :height (arcade/str (arcade/or (arcade/get capsule :height) 430)))
+                                                    (attr :alt (str name " official capsule artwork"))
+                                                    (attr :loading "lazy")
+                                                    (attr :decoding "async")) nil))))
+                            (ui/kv
+                              (list
+                                (list "Provider" (arcade/str (arcade/or (arcade/get art :provider) "unknown")))
+                                (list "Verified" (str (arcade/str (arcade/or (arcade/get art :verified) #f))))
+                                (list "Verification" (arcade/str (arcade/get art :verification)))
+                                (list "Title match" (arcade/str (arcade/or (arcade/get art :title_match) "—")))
+                                (list "Official title" (arcade/str (arcade/or (arcade/get art :official_title) "—")))
+                                (list "License / authorization" (str (arcade/str (arcade/or (arcade/get art :license) "—")) " · " (arcade/str (arcade/or (arcade/get art :authorization) "—"))))
+                                (list "Portrait CID" (arcade/str (arcade/or (arcade/get portrait :cid) "—")))
+                                (list "Screenshots" (str (arcade/str (arcade/or (arcade/get art :screenshot_count) 0)) " official images cached"))))
+                            (el "div" (list (attr :class "arcade-provenance-links"))
+                              (list
+                                (el "a" (list (attr :href (arcade/str (arcade/or (arcade/get art :provenance_url) "/" ))))
+                                  (list (txt "Open artwork manifest JSON")))
+                                (if (arcade/get art :source_page)
+                                    (el "a" (list (attr :href (arcade/str (arcade/get art :source_page)))
+                                                  (attr :target "_blank")
+                                                  (attr :rel "noreferrer"))
+                                      (list (txt "Official source page ↗")))
+                                    nil))))))))))))))))
 
 (defun arcade/stream-page (data)
   (el "div" (list (attr :class "arcade-shell")
@@ -296,72 +480,52 @@
                 (list (txt "Click the canvas after starting to request pointer lock; gamepad state uses the browser Gamepad API. Input is scoped to this disposable test-pattern session, never injected into host input, and released on stop or disconnect.")))
               (el "pre" (list (attr :id "arc-stream-detail") (attr :class "arc-stream-detail")) (list (txt "Session not started.")))))
           (arcade/provenance data)
-      (el "script" (list (attr :src "/stream-bindings.js") (attr :defer #t)) nil))))))
+          (el "script" (list (attr :src "/stream-bindings.js") (attr :defer #t)) nil))))))
 
 (defun arcade/css ()
   "
-:root { color-scheme:dark; --bg:#0a0c0e; --panel:#12161a; --panel-2:#171d22; --line:#28313a; --text:#f2efe6; --muted:#98a3ad; --accent:#e7b45c; --accent-2:#7bdbb6; --bad:#ff8d7a; }
+:root { color-scheme:dark; --bg:#090b0d; --panel:#111519; --panel-2:#161c21; --line:#26303a; --text:#f4f0e7; --muted:#98a4ae; --accent:#e7b45c; --accent-2:#7bdbb6; --focus:#ffd27a; --owned:#8fb8ff; --good:#7bdbb6; --bad:#ff8d7a; }
 * { box-sizing:border-box; }
-body { margin:0; background:radial-gradient(1100px 520px at 12% -10%, #1d2421 0%, transparent 60%), var(--bg); color:var(--text); font:15px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
-.arcade-shell { max-width:1320px; margin:0 auto; padding:28px 24px 72px; }
+html { background:var(--bg); }
+body { margin:0; background:radial-gradient(1200px 640px at 14% -12%, #1c2622 0%, transparent 58%), radial-gradient(900px 520px at 92% 4%, #1b2028 0%, transparent 62%), var(--bg); color:var(--text); font:15px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
+a { color:inherit; }
+.arcade-shell { max-width:1580px; margin:0 auto; padding:26px 24px 80px; }
 .arcade-topbar { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:22px; color:var(--muted); font-size:12px; letter-spacing:.08em; text-transform:uppercase; }
-.arcade-topbar a { color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:8px 13px; letter-spacing:.04em; }
-.arcade-summary { display:flex; flex-direction:column; gap:22px; margin-bottom:22px; }
-.arcade-hero { max-width:880px; }
-.arcade-eyebrow { margin:0 0 8px; color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.18em; text-transform:uppercase; }
-.arcade-hero h1 { margin:0; font:800 clamp(52px,8vw,108px)/.9 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.065em; }
-.arcade-lede { max-width:760px; margin:18px 0 18px; color:#c8c3b6; font-size:17px; line-height:1.55; }
-.arcade-hero-badges { display:flex; flex-wrap:wrap; gap:8px; }
-.arcade-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; border:1px solid var(--line); border-radius:18px; overflow:hidden; background:var(--line); }
-.arcade-stats .ui-stat { background:var(--panel); padding:20px 22px; }
-.arcade-stats .ui-stat-value { font-size:44px; letter-spacing:-.05em; color:var(--text); }
-.arcade-stats .ui-stat-label { color:var(--accent); }
-.ui-stack { gap:22px; }
-.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:22px; overflow:hidden; }
-.ui-card-head { margin:0; padding:20px 22px 16px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#151b1f,#12161a); }
-.ui-card-head h2 { font-size:22px; letter-spacing:-.03em; }
-.ui-card-head p { max-width:760px; font-size:13px; }
-.ui-card-body { padding:22px; }
-.arcade-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; }
-.arcade-card { display:flex; flex-direction:column; background:var(--panel-2); border:1px solid var(--line); border-radius:18px; overflow:hidden; min-width:0; }
-.arcade-card-cover { padding:0; border-bottom:1px solid var(--line); }
-.ui-cover { aspect-ratio:16/9; border:0; border-radius:0; background:#0a0d10; }
-.ui-cover-fallback { font-size:56px; color:#56616c; }
-.arcade-card-body { padding:18px; display:flex; flex-direction:column; gap:10px; }
-.arcade-card-kicker { display:flex; justify-content:space-between; align-items:center; gap:10px; color:var(--muted); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
-.arcade-card h3 { margin:0; font-size:24px; letter-spacing:-.035em; line-height:1.05; }
-.arcade-app { margin:0; color:var(--muted); font-size:12px; }
-.arcade-meta { margin:0; display:grid; grid-template-columns:1fr; gap:5px; font-size:12px; }
-.arcade-meta div { display:flex; justify-content:space-between; gap:12px; border-top:1px solid #ffffff0b; padding-top:5px; }
-.arcade-meta dt { color:var(--muted); }
-.arcade-meta dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-.arcade-readiness { margin-top:auto; padding-top:12px; border-top:1px solid var(--line); font-size:12px; color:var(--muted); }
-.arcade-readiness strong { color:var(--text); display:block; margin-bottom:5px; }
-.arcade-reasons { margin:0; padding-left:16px; }
-.arcade-reasons li { margin:2px 0; }
-.arcade-note { color:var(--muted); font-size:12px; margin:0 0 12px; }
-.arcade-session-list { display:flex; flex-wrap:wrap; gap:10px; }
-.arcade-session-pill { display:flex; align-items:center; gap:9px; padding:11px 14px; border:1px solid var(--line); border-radius:999px; background:#0f1317; font-size:12px; }
-.arcade-session-dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
-.arcade-session-dot[data-state='running'] { background:var(--accent-2); box-shadow:0 0 0 4px #7bdbb622; }
-.arcade-session-pill small { color:var(--muted); }
-.arcade-details summary { min-height:42px; display:flex; align-items:center; cursor:pointer; color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
-.arcade-details { margin-top:8px; }
-.ui-table { font-size:12px; }
-.ui-table th, .ui-table td { padding:9px 10px; border-bottom:1px solid #ffffff0e; }
-.ui-table th { color:var(--muted); letter-spacing:.1em; }
-.arcade-row-state { display:inline-flex; align-items:center; gap:7px; }
-.arcade-row-state small { color:var(--muted); }
-.ui-badge { border:1px solid var(--line); background:#0f1317; padding:3px 8px; font-size:10px; letter-spacing:.05em; }
-.ui-badge-good { background:#102820; color:#8be8bf; border-color:#2e6c58; }
-.ui-badge-warn { background:#2d2414; color:#f0c46d; border-color:#6e5727; }
-.ui-badge-bad { background:#301616; color:#ff9a8a; border-color:#733533; }
-.ui-kv { font-size:12px; }
-.ui-kv-row { display:flex; justify-content:space-between; gap:18px; border-top:1px solid #ffffff0c; padding:8px 0; }
-.ui-kv-row:first-child { border-top:0; }
-.ui-kv dt { color:var(--muted); }
-.ui-kv dd { margin:0; text-align:right; overflow-wrap:anywhere; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; }
 .arcade-topbar-links { display:flex; flex-wrap:wrap; gap:8px; }
+.arcade-topbar a, .arcade-provenance-links a { color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:8px 13px; letter-spacing:.04em; background:#0e1216; }
+.arcade-topbar a:focus, .arcade-topbar a:focus-visible, .arcade-tile:focus, .arcade-tile:focus-visible, .arcade-provenance-links a:focus, .arcade-provenance-links a:focus-visible, summary:focus, summary:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
+.arcade-summary { display:flex; flex-direction:column; gap:18px; margin-bottom:24px; }
+.arcade-hero { max-width:900px; }
+.arcade-hero-compact h1 { margin:0; font:800 clamp(44px,6vw,82px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
+.arcade-eyebrow { margin:0 0 8px; color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.18em; text-transform:uppercase; }
+.arcade-lede { max-width:760px; margin:14px 0 16px; color:#c8c3b6; font-size:16px; line-height:1.55; }
+.arcade-hero-badges { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.arcade-stats-strip { display:flex; flex-wrap:wrap; gap:8px; }
+.arcade-stat-pill { display:inline-flex; align-items:baseline; gap:8px; border:1px solid var(--line); border-radius:999px; background:#0f1418; padding:8px 13px; color:var(--muted); font-size:11px; letter-spacing:.1em; text-transform:uppercase; }
+.arcade-stat-pill strong { color:var(--text); font-size:15px; letter-spacing:-.02em; }
+.arcade-library-section { margin-top:10px; }
+.arcade-section-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:10px 22px; margin-bottom:14px; }
+.arcade-section-head h2 { margin:0; font-size:24px; letter-spacing:-.04em; }
+.arcade-section-head p { margin:0; color:var(--muted); font-size:12px; max-width:760px; }
+.arcade-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(205px, 1fr)); gap:24px 18px; align-items:start; }
+.arcade-tile { display:flex; flex-direction:column; gap:0; text-decoration:none; border-radius:16px; outline:none; transition:transform .18s ease; }
+.arcade-tile:hover, .arcade-tile:focus { transform:translateY(-3px); }
+.arcade-tile-media { position:relative; aspect-ratio:2/3; overflow:hidden; border-radius:16px; border:1px solid var(--line); background:#0c1014; box-shadow:0 14px 32px #00000038; }
+.arcade-tile-media img { width:100%; height:100%; object-fit:cover; display:block; transition:transform .35s ease; }
+.arcade-tile:hover .arcade-tile-media img { transform:scale(1.035); }
+.arcade-tile-status { position:absolute; top:10px; left:10px; right:auto; border-radius:999px; padding:5px 9px; font-size:10px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; line-height:1; backdrop-filter:blur(8px); background:#0a0d10d9; color:var(--text); border:1px solid #ffffff24; }
+.arcade-tile-status.is-good { color:#082018; background:#7bdbb6ed; border-color:transparent; }
+.arcade-tile-status.is-owned { color:#0a1424; background:#8fb8ffee; border-color:transparent; }
+.arcade-tile-status.is-warn { color:#241a08; background:#e7b45cee; border-color:transparent; }
+.arcade-tile-info { padding:10px 3px 0; display:flex; flex-direction:column; gap:3px; }
+.arcade-tile-info h2 { margin:0; font-size:15px; line-height:1.22; letter-spacing:-.02em; font-weight:650; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.arcade-tile-info p { margin:0; color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.arcade-disclosure { margin-top:34px; border-top:1px solid var(--line); padding-top:18px; }
+.arcade-disclosure > summary { cursor:pointer; color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; list-style:none; }
+.arcade-disclosure > summary::-webkit-details-marker { display:none; }
+.arcade-disclosure > summary::before { content:'+ '; }
+.arcade-disclosure[open] > summary::before { content:'− '; }
+.arcade-disclosure-body { margin-top:18px; display:flex; flex-direction:column; gap:20px; }
 .arcade-connection-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; }
 .arcade-connection { background:var(--panel-2); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:7px; min-width:0; }
 .arcade-connection h3 { margin:0; font-size:17px; letter-spacing:-.02em; }
@@ -370,7 +534,23 @@ body { margin:0; background:radial-gradient(1100px 520px at 12% -10%, #1d2421 0%
 .arcade-connection .arcade-connection-state { color:var(--text); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; letter-spacing:.04em; text-transform:uppercase; }
 .arcade-connection .arcade-connection-action { color:#c8c3b6; }
 .arcade-connection-flags { display:flex; flex-wrap:wrap; gap:5px; margin-top:auto; padding-top:7px; }
-.arcade-thumb { width:64px; height:30px; object-fit:cover; border-radius:5px; border:1px solid var(--line); background:#0a0d10; display:block; }
+.ui-stack { display:flex; flex-direction:column; gap:22px; }
+.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:22px; overflow:hidden; }
+.ui-card-head { margin:0; padding:20px 22px 16px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#151b1f,#12161a); }
+.ui-card-head h2 { font-size:22px; letter-spacing:-.03em; }
+.ui-card-head p { max-width:760px; font-size:13px; color:var(--muted); }
+.ui-card-body { padding:20px 22px; }
+.ui-kv { margin:0; display:flex; flex-direction:column; gap:7px; }
+.ui-kv > div { display:grid; grid-template-columns:minmax(108px, 0.34fr) minmax(0, 1fr); gap:12px; border-top:1px solid #ffffff0c; padding-top:6px; font-size:12px; }
+.ui-kv dt { color:var(--muted); }
+.ui-kv dd { margin:0; text-align:left; min-width:0; overflow-wrap:anywhere; }
+.arcade-note { margin:0; color:var(--muted); font-size:12px; line-height:1.55; }
+.arcade-reasons { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:12px; }
+.arcade-session-list { display:flex; flex-wrap:wrap; gap:10px; }
+.arcade-session-pill { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border:1px solid var(--line); border-radius:999px; padding:8px 13px; background:#0f1418; font-size:12px; }
+.arcade-session-pill small { color:var(--muted); }
+.arcade-session-dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+.arcade-session-dot[data-state=\"running\"] { background:var(--accent-2); box-shadow:0 0 0 4px #7bdbb622; }
 .arcade-stream-hero { max-width:880px; margin-bottom:22px; }
 .arcade-stream-hero h1 { margin:0; font:800 clamp(48px,7vw,92px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
 .arc-stream-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; }
@@ -381,40 +561,71 @@ body { margin:0; background:radial-gradient(1100px 520px at 12% -10%, #1d2421 0%
 .arc-stream-metrics dt { color:var(--muted); }
 .arc-stream-metrics dd { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; }
 .arc-stream-detail { margin:0; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#0b0f12; color:var(--muted); font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
-@media (max-width:1040px) { .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:700px) { .arcade-connection-grid { grid-template-columns:1fr; } .arc-stream-metrics { grid-template-columns:1fr; } }
-@media (max-width:1040px) { .arcade-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .arcade-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media (max-width:700px) { .arcade-shell { padding:18px 14px 48px; } .arcade-grid { grid-template-columns:1fr; } .arcade-topbar { align-items:flex-start; flex-direction:column; } .arcade-stats { grid-template-columns:1fr 1fr; } .arcade-stats .ui-stat-value { font-size:34px; } .ui-card-body { padding:16px; } .arcade-hero h1 { font-size:64px; } }
+.arcade-detail-shell { max-width:1500px; }
+.arcade-detail-hero { position:relative; min-height:430px; border-radius:24px; overflow:hidden; border:1px solid var(--line); background:#0c1014; margin-bottom:22px; box-shadow:0 24px 60px #00000055; }
+.arcade-detail-hero > img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.78; }
+.arcade-detail-hero-shade { position:absolute; inset:0; background:linear-gradient(90deg, #07090bef 0%, #07090bcc 42%, #07090b33 78%, #07090b66 100%), linear-gradient(0deg, #07090be6 0%, transparent 48%); }
+.arcade-detail-hero-content { position:relative; z-index:1; display:flex; align-items:flex-end; gap:26px; padding:38px 36px; min-height:430px; }
+.arcade-detail-poster { width:180px; aspect-ratio:2/3; object-fit:cover; border-radius:14px; border:1px solid #ffffff33; box-shadow:0 20px 46px #00000088; flex:0 0 auto; }
+.arcade-detail-heading { display:flex; flex-direction:column; gap:10px; max-width:760px; }
+.arcade-detail-heading h1 { margin:0; font:800 clamp(42px,6vw,86px)/.9 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; text-wrap:balance; }
+.arcade-detail-state { margin:0; color:#d8d3c5; font-size:14px; }
+.arcade-detail-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:22px; align-items:start; }
+.arcade-detail-panel { background:var(--panel); border:1px solid var(--line); border-radius:20px; padding:22px; display:flex; flex-direction:column; gap:14px; min-width:0; }
+.arcade-detail-status-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--muted); font-size:13px; }
+.arcade-facts { margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--line); }
+.arcade-fact { display:flex; flex-direction:column; gap:4px; padding:10px 12px; background:#11161a; min-width:0; }
+.arcade-fact dt { color:var(--muted); font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
+.arcade-fact dd { margin:0; font-size:12px; overflow-wrap:anywhere; }
+.arcade-shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.arcade-shot { margin:0; border-radius:14px; overflow:hidden; border:1px solid var(--line); background:#0a0e11; aspect-ratio:16/9; }
+.arcade-shot img { width:100%; height:100%; object-fit:cover; display:block; }
+.arcade-provenance-media { display:flex; flex-direction:column; gap:10px; }
+.arcade-detail-capsule { width:100%; max-width:360px; aspect-ratio:460/215; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:#0a0e11; }
+.arcade-provenance-links { display:flex; flex-wrap:wrap; gap:9px; margin-top:2px; }
+.arcade-provenance-links a { font-size:12px; }
+@media (min-width: 1800px) {
+  .arcade-grid { grid-template-columns:repeat(auto-fill, minmax(255px, 1fr)); gap:30px 22px; }
+  .arcade-tile-info h2 { font-size:18px; }
+  .arcade-tile-info p { font-size:12px; }
+}
+@media (max-width: 1040px) {
+  .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .arcade-detail-grid { grid-template-columns:1fr; }
+}
+@media (max-width: 700px) {
+  .arcade-shell { padding:18px 14px 56px; }
+  .arcade-topbar { align-items:flex-start; flex-direction:column; gap:10px; }
+  .arcade-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px 12px; }
+  .arcade-tile-media { border-radius:13px; }
+  .arcade-tile-info h2 { font-size:13px; }
+  .arcade-tile-info p { font-size:10px; }
+  .arcade-connection-grid { grid-template-columns:1fr; }
+  .arcade-detail-hero-content { flex-direction:column; align-items:flex-start; padding:24px 20px; min-height:0; }
+  .arcade-detail-hero { min-height:0; }
+  .arcade-detail-poster { width:126px; }
+  .arcade-detail-heading h1 { font-size:42px; }
+  .arcade-shots { grid-template-columns:1fr; }
+  .arcade-facts { grid-template-columns:1fr; }
+  .arc-stream-metrics { grid-template-columns:1fr; }
+}
+@media (max-width: 380px) {
+  .arcade-grid { grid-template-columns:1fr; }
+}
 ")
-
-(defun arcade/shell (data)
-  (el "div" (list (attr :class "arcade-shell")
-                  (attr :data-arcade-surface "arcade-library")
-                  (attr :data-catalog-schema (arcade/str (arcade/or (arcade/get (field data :catalog) :schema) "canvas.arcade.games.v2")))
-                  (attr :data-records-book (arcade/str (arcade/or (arcade/get (field data :records) :book) "fpl/avery/library"))))
-    (list
-      (el "header" (list (attr :class "arcade-topbar"))
-        (list
-          (el "span" nil (list (txt "FPL · Arcade Library · private frontdoor route")))
-          (el "span" (list (attr :class "arcade-topbar-links"))
-            (list
-              (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Live test pattern →")))
-              (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Refresh live snapshot")))))))
-      (arcade/summary data)
-      (ui/stack
-        (list
-          (arcade/sessions-section data)
-          (arcade/accounts-section data)
-          (arcade/catalog-section data)
-          (arcade/records-section data)
-          (arcade/provenance data))))))
 
 (defun main ()
   (let ((args (cli-args)))
-    (let ((data (json-decode (first args))))
-      (let ((stream-page (= (arcade/str (arcade/or (field data :page) "")) "stream")))
+    (let ((data (json-decode (string-join args ""))))
+      (let ((page (arcade/str (arcade/or (field data :page) "library"))))
         (println
           (render-page
-            (if stream-page "Arcade Stream · FPL" "Arcade Library · FPL")
+            (cond
+              ((= page "stream") "Arcade Stream · FPL")
+              ((= page "detail") (str (arcade/str (arcade/or (arcade/get (arcade/find-title (field data :titles) (field data :selected_id)) :title) "Title")) " · Arcade Library · FPL"))
+              (else "Arcade Library · FPL"))
             (str (ui/base-css) (arcade/css))
-            (if stream-page (arcade/stream-page data) (arcade/shell data))))))))
+            (cond
+              ((= page "stream") (arcade/stream-page data))
+              ((= page "detail") (arcade/detail-page data (arcade/str (arcade/or (field data :selected_id) ""))))
+              (else (arcade/shell data)))))))))
