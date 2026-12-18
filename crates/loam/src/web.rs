@@ -16,6 +16,7 @@ use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, RwLock},
 };
 
@@ -40,8 +41,23 @@ pub struct StaticSurface {
     pub ttl_secs: u64,
     pub web: Option<Web>,
     pub writable: bool,
+    /// This surface may read the canonical library Records book.
+    pub read_records: bool,
+    /// This surface may read the workspace VFS (including artwork).
+    pub read_vfs: bool,
     /// This surface may read the installed-Spore catalog and launch surfaces.
     pub spore_catalog: bool,
+}
+
+/// Host-owned inputs shared by the web listener. The Spore manifest names the
+/// grant, never a host path.
+#[derive(Debug, Clone, Default)]
+pub struct WebContext {
+    pub roots: Vec<PathBuf>,
+    pub records: Option<crate::command::RecordsBinding>,
+    pub session_root: Option<PathBuf>,
+    pub soil_root: Option<PathBuf>,
+    pub soil_lang: Option<PathBuf>,
 }
 
 /// Find static web surfaces in a set of package roots.
@@ -70,6 +86,8 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<StaticSurface>> {
                 continue;
             };
             let writable = manifest.grants.contains_key("soil:vfs-mut");
+            let read_records = manifest.grants.contains_key("soil:records");
+            let read_vfs = manifest.grants.contains_key("soil:vfs");
             let spore_catalog = has_spore_catalog(&manifest.grants);
             if let Some(surface) = static_surface(
                 &package,
@@ -80,6 +98,8 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<StaticSurface>> {
                 manifest.ui.as_ref(),
                 manifest.web,
                 writable,
+                read_records,
+                read_vfs,
                 spore_catalog,
             ) {
                 found.push(surface);
@@ -100,6 +120,8 @@ fn static_surface(
     ui: Option<&Ui>,
     web: Option<Web>,
     writable: bool,
+    read_records: bool,
+    read_vfs: bool,
     spore_catalog: bool,
 ) -> Option<StaticSurface> {
     let surface = surfaces
@@ -118,8 +140,16 @@ fn static_surface(
         ttl_secs: anycast.ttl_secs,
         anycast,
         entry,
-        web: web.filter(|web| !web.vfs_root.contains("..")),
+        web: web.filter(|web| {
+            !web.vfs_root.contains("..")
+                && web
+                    .template
+                    .as_deref()
+                    .is_none_or(|path| !path.contains("..") && !path.starts_with('/'))
+        }),
         writable,
+        read_records,
+        read_vfs,
         spore_catalog,
     })
 }
@@ -144,12 +174,14 @@ pub trait SporeApi: Send + Sync {
 pub fn serve(
     surfaces: Arc<RwLock<Vec<StaticSurface>>>,
     api: Arc<dyn SporeApi>,
+    context: Arc<WebContext>,
     listener: TcpListener,
 ) -> Result<()> {
     loop {
         let (mut stream, _) = listener.accept()?;
         let sites = sites(&surfaces.read().expect("web surface lock poisoned"));
         let api = Arc::clone(&api);
+        let context = Arc::clone(&context);
         std::thread::spawn(move || {
             if sites.is_empty() {
                 let _ = respond(
@@ -161,7 +193,7 @@ pub fn serve(
                 );
                 return;
             }
-            let _ = handle(stream, &sites, &api);
+            let _ = handle(stream, &sites, &api, &context);
         });
     }
 }
@@ -188,6 +220,7 @@ fn handle(
     mut stream: TcpStream,
     sites: &[(StaticSurface, PathBuf)],
     api: &Arc<dyn SporeApi>,
+    context: &Arc<WebContext>,
 ) -> Result<()> {
     let Some(request) = read_request(&mut stream)? else {
         return Ok(());
@@ -237,6 +270,75 @@ fn handle(
             &mut stream,
         );
     }
+    if path == "/api/arcade/library" || path.starts_with("/api/arcade/artwork/") {
+        if !site.read_records || !site.read_vfs {
+            return respond(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"error":"this surface has no soil:records and soil:vfs grants"}"#,
+                origin,
+            );
+        }
+        if !matches!(request.method.as_str(), "GET" | "HEAD") {
+            return respond(
+                &mut stream,
+                405,
+                "text/plain",
+                b"method not allowed",
+                origin,
+            );
+        }
+        if path == "/api/arcade/library" {
+            let vfs_prefix = site
+                .web
+                .as_ref()
+                .map(|web| web.vfs_root.as_str())
+                .unwrap_or_default();
+            let library = crate::arcade_library::build(
+                &context.roots,
+                &crate::arcade_library::Sources {
+                    records: context.records.clone(),
+                    session_root: context.session_root.clone(),
+                },
+                vfs_prefix,
+            );
+            return json_response(&mut stream, 200, &library, origin);
+        }
+        let Some(id) = crate::arcade_library::safe_query_id_from_path(path) else {
+            return json_response(
+                &mut stream,
+                400,
+                &json!({"error": "invalid artwork id"}),
+                origin,
+            );
+        };
+        let (title, requested_path) = crate::arcade_library::parse_artwork_query(query);
+        let vfs_prefix = site
+            .web
+            .as_ref()
+            .map(|web| web.vfs_root.as_str())
+            .unwrap_or_default();
+        return match crate::arcade_library::artwork(
+            id,
+            title.as_deref(),
+            requested_path.as_deref(),
+            vfs_prefix,
+        ) {
+            Ok((mime, bytes)) => respond(
+                &mut stream,
+                200,
+                &mime,
+                if request.method == "HEAD" {
+                    b""
+                } else {
+                    &bytes
+                },
+                origin,
+            ),
+            Err(error) => json_response(&mut stream, 404, &json!({"error": error}), origin),
+        };
+    }
     if request.method == "OPTIONS" {
         return respond(&mut stream, 204, "text/plain", b"", origin);
     }
@@ -250,6 +352,46 @@ fn handle(
         );
     }
 
+    if path == "/"
+        && let Some(template) = site.web.as_ref().and_then(|web| web.template.as_deref())
+    {
+        let vfs_prefix = site
+            .web
+            .as_ref()
+            .map(|web| web.vfs_root.as_str())
+            .unwrap_or_default();
+        let library = crate::arcade_library::build(
+            &context.roots,
+            &crate::arcade_library::Sources {
+                records: context.records.clone(),
+                session_root: context.session_root.clone(),
+            },
+            vfs_prefix,
+        );
+        return match render_template(site, template, context, &library) {
+            Ok(html) => respond(
+                &mut stream,
+                200,
+                "text/html; charset=utf-8",
+                if request.method == "HEAD" {
+                    b""
+                } else {
+                    html.as_bytes()
+                },
+                origin,
+            ),
+            Err(error) => {
+                eprintln!("loamd: web template {}: {error}", site.name);
+                respond(
+                    &mut stream,
+                    500,
+                    "text/plain; charset=utf-8",
+                    b"library template unavailable\n",
+                    origin,
+                )
+            }
+        };
+    }
     let mut relative = path.trim_start_matches('/');
     if relative.is_empty() {
         // The surface entry is the page at `/`; a package may name a file other
@@ -281,6 +423,71 @@ fn handle(
         }
         Err(_) => respond(&mut stream, 404, "text/plain", b"not found", origin),
     }
+}
+
+fn render_template(
+    site: &StaticSurface,
+    template: &str,
+    context: &WebContext,
+    payload: &Value,
+) -> std::result::Result<String, String> {
+    let template_path = site.package.join(template);
+    if !template_path.is_file() {
+        return Err(format!("missing template {}", template_path.display()));
+    }
+    let soil_root = context
+        .soil_root
+        .clone()
+        .or_else(|| std::env::var_os("SOIL_ROOT").map(PathBuf::from))
+        .ok_or_else(|| "SOIL_ROOT is not configured".to_owned())?;
+    let soil_lang = context
+        .soil_lang
+        .clone()
+        .or_else(|| std::env::var_os("SOIL_LANG").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("soil-lang"));
+    let prelude = soil_root.join("core/prelude.soil");
+    let ui = soil_root.join("core/ui.soil");
+    let cli = soil_root.join("std/bindings/wasi-cli.soil");
+    for path in [&prelude, &ui, &cli] {
+        if !path.is_file() {
+            return Err(format!("Soil input missing: {}", path.display()));
+        }
+    }
+    let json = serde_json::to_string(payload).map_err(|error| error.to_string())?;
+    let output = Command::new(&soil_lang)
+        .arg("--prelude")
+        .arg(&prelude)
+        .arg(&ui)
+        .arg(&cli)
+        .arg(&template_path)
+        .arg("--")
+        .arg(json)
+        .output()
+        .map_err(|error| format!("run {}: {error}", soil_lang.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "soil-lang failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|error| format!("soil output is not UTF-8: {error}"))
+}
+
+fn query_value(query: &str, name: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(key) == name {
+            return Some(percent_decode(value));
+        }
+    }
+    None
+}
+
+pub(crate) fn query_value_pub(query: &str, name: &str) -> Option<String> {
+    query_value(query, name)
 }
 
 #[derive(Deserialize)]
@@ -997,7 +1204,7 @@ fn vfs_children(
 }
 
 #[cfg(feature = "vfs")]
-fn workspace_root() -> PathBuf {
+pub(crate) fn workspace_root() -> PathBuf {
     if let Some(path) = std::env::var_os("MYCELIUM_VFS_ROOT") {
         return PathBuf::from(path);
     }
@@ -1191,13 +1398,6 @@ fn workspace_for_root(id: Option<&str>) -> Option<PathBuf> {
         .into_iter()
         .find(|root| root["id"] == id)
         .and_then(|root| root["root"].as_str().map(PathBuf::from))
-}
-
-fn query_value(query: &str, name: &str) -> Option<String> {
-    query.split('&').find_map(|pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        (key == name).then(|| percent_decode(value))
-    })
 }
 
 fn percent_decode(value: &str) -> String {
@@ -1576,6 +1776,65 @@ mod tests {
         assert_eq!(vfs.get("personal/b.txt").unwrap(), b"b");
         assert_eq!(vfs.get("personal/b (1).txt").unwrap(), b"a");
         assert!(vfs.file("personal/a.txt").unwrap().is_none());
+    }
+
+    #[test]
+    fn server_template_renders_with_the_canonical_soil_command() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let temp = tempfile::tempdir().expect("temp");
+        let package = temp.path().join("package");
+        fs::create_dir_all(package.join("web")).unwrap();
+        fs::write(package.join("web/view.soil"), "(defun main () nil)").unwrap();
+        let soil_root = temp.path().join("soil");
+        fs::create_dir_all(soil_root.join("core")).unwrap();
+        fs::create_dir_all(soil_root.join("std/bindings")).unwrap();
+        fs::write(soil_root.join("core/prelude.soil"), "").unwrap();
+        fs::write(soil_root.join("core/ui.soil"), "").unwrap();
+        fs::write(soil_root.join("std/bindings/wasi-cli.soil"), "").unwrap();
+        let lang = temp.path().join("soil-lang");
+        fs::write(
+            &lang,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nprintf '<!doctype html><h1>ok</h1>'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&lang, fs::Permissions::from_mode(0o755)).unwrap();
+        let site = StaticSurface {
+            package,
+            spore_id: "dev.fungos.arcade.library".into(),
+            version: "0.1.0".into(),
+            anycast: Anycast {
+                name: "arcade".into(),
+                kind: "arcade".into(),
+                alpns: vec!["soil/http/1".into()],
+                ttl_secs: 240,
+            },
+            entry: temp.path().join("package/web/index.html"),
+            name: "arcade".into(),
+            kind: "arcade".into(),
+            ttl_secs: 240,
+            web: Some(Web {
+                vfs_root: "arcade".into(),
+                template: Some("web/view.soil".into()),
+            }),
+            writable: false,
+            read_records: true,
+            read_vfs: true,
+            spore_catalog: false,
+        };
+        let context = WebContext {
+            roots: vec![temp.path().to_path_buf()],
+            records: None,
+            session_root: None,
+            soil_root: Some(soil_root),
+            soil_lang: Some(lang),
+        };
+        let html = render_template(&site, "web/view.soil", &context, &json!({"schema":"test"}))
+            .expect("template render");
+        assert!(html.contains("ok"));
+        let args = fs::read_to_string(temp.path().join("args")).unwrap();
+        assert!(args.contains("--prelude"), "{args}");
+        assert!(args.contains("web/view.soil"), "{args}");
+        assert!(args.contains("\"schema\":\"test\""), "{args}");
     }
 
     #[cfg(feature = "vfs")]

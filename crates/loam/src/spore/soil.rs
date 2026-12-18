@@ -145,9 +145,13 @@ impl SoilManifest {
                         grants.insert(name, reason);
                     }
                 }
-                // (web (vfs-root "studio"))
+                // (web (vfs-root "studio") (template "web/ui.soil"))
                 "web" => {
                     let mut web_seen = BTreeSet::new();
+                    let mut parsed = web.take().unwrap_or(crate::spore::Web {
+                        vfs_root: String::new(),
+                        template: None,
+                    });
                     for field in items.iter().skip(1) {
                         let Sexp::List(pair) = field else {
                             return Err(Error::Invalid("web field must be a list".into()));
@@ -168,13 +172,25 @@ impl SoilManifest {
                                         "web vfs-root {value:?} is not a bounded relative path"
                                     )));
                                 }
-                                web = Some(crate::spore::Web { vfs_root: value });
+                                parsed.vfs_root = value;
+                            }
+                            "template" => {
+                                let value = string(pair.get(1)).ok_or_else(|| {
+                                    Error::Invalid("web template needs a value".into())
+                                })?;
+                                if !safe_relative(&value) {
+                                    return Err(Error::Invalid(format!(
+                                        "web template {value:?} is not a bounded relative path"
+                                    )));
+                                }
+                                parsed.template = Some(value);
                             }
                             other => {
                                 return Err(Error::Invalid(format!("unknown web field {other:?}")));
                             }
                         }
                     }
+                    web = Some(parsed);
                 }
                 other => {
                     return Err(Error::Invalid(format!("unknown spore field {other:?}")));
@@ -823,13 +839,15 @@ mod tests {
                  (surfaces
                    (surface "web" (kind "web") (entry "web/index.html"))
                    (surface "cli" (kind "cli") (world "wasi:cli/command@0.2.0")))
-                 (web (vfs-root "studio"))
+                 (web (vfs-root "studio") (template "web/ui.soil"))
                  (grants
                    ("soil:vfs" "read pipeline documents")
                    ("soil:vfs-mut" "save pipeline documents")))"#,
         )
         .expect("a soil manifest");
-        assert_eq!(manifest.web.expect("web root").vfs_root, "studio");
+        let web = manifest.web.expect("web root");
+        assert_eq!(web.vfs_root, "studio");
+        assert_eq!(web.template.as_deref(), Some("web/ui.soil"));
         assert_eq!(manifest.surfaces.len(), 1);
         assert_eq!(manifest.surfaces[0].kind, SurfaceKind::Web);
         assert!(manifest.grants.contains_key("soil:vfs"));

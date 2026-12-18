@@ -1,0 +1,938 @@
+//! Read-only projection of the canonical Arcade library for browser and native
+//! clients.
+//!
+//! Three existing sources are joined in the host and nothing is copied into a
+//! second registry:
+//!
+//! * the installed `sunshine-managed` Spore's `canvas.arcade.games.v2` catalog;
+//! * the canonical `fpl/avery/library` Records book (Steam metadata imported by
+//!   the existing Steam Spore);
+//! * the managed Sunshine `fungos.sunshine.session.v1` contracts.
+//!
+//! Host paths, save roots, launch argv and Steam library locations are stripped
+//! here before the projection leaves the host. Artwork is read from the
+//! declared VFS prefix when present and otherwise rendered as a deterministic
+//! SVG monogram; no second artwork database is created.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::command::RecordsBinding;
+
+const CATALOG_SCHEMA: &str = "canvas.arcade.games.v2";
+const SESSION_SCHEMA: &str = "fungos.sunshine.session.v1";
+const STEAM_APP_SCHEMA: &str = "mycelium.library/steam_app@1";
+const GAME_MANIFEST_SCHEMA: &str = "mycelium.library/canvas_game_manifest@1";
+
+#[derive(Debug, Clone, Default)]
+pub struct Sources {
+    pub records: Option<RecordsBinding>,
+    pub session_root: Option<PathBuf>,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as u64)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn safe_u64(value: &Value) -> u64 {
+    value
+        .as_u64()
+        .or_else(|| value.as_i64().filter(|value| *value >= 0).map(|v| v as u64))
+        .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+        .unwrap_or(0)
+}
+
+fn catalog_at(package: &Path) -> Option<(PathBuf, Value, String)> {
+    let catalog_path = package.join("resources/canvas-games.json");
+    let bytes = fs::read(&catalog_path).ok()?;
+    let document = serde_json::from_slice::<Value>(&bytes).ok()?;
+    if document.get("schema").and_then(Value::as_str) != Some(CATALOG_SCHEMA) {
+        return None;
+    }
+    Some((catalog_path, document, sha256_hex(&bytes)))
+}
+
+fn find_catalog(roots: &[PathBuf]) -> Option<(PathBuf, Value, String)> {
+    for root in roots {
+        if let Some(found) = catalog_at(root) {
+            return Some(found);
+        }
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let package = entry.path();
+            if package.is_dir()
+                && let Some(found) = catalog_at(&package)
+            {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn read_sessions(session_root: Option<&Path>) -> (Vec<Value>, usize, Vec<String>) {
+    let Some(root) = session_root else {
+        return (Vec::new(), 0, vec!["session root not configured".into()]);
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return (Vec::new(), 0, vec!["session root unavailable".into()]);
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    dirs.sort();
+    let mut instances = Vec::new();
+    let mut errors = Vec::new();
+    let mut running = 0usize;
+    for dir in dirs {
+        let instance = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("instance")
+            .to_owned();
+        let path = dir.join("session.json");
+        let Ok(bytes) = fs::read(&path) else { continue };
+        let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
+            errors.push(format!("{instance}: invalid session contract"));
+            continue;
+        };
+        if document.get("schema").and_then(Value::as_str) != Some(SESSION_SCHEMA) {
+            errors.push(format!("{instance}: unsupported session contract"));
+            continue;
+        }
+        let state = document
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        if state == "running" {
+            running += 1;
+        }
+        let host_name = document
+            .pointer("/host/name")
+            .and_then(Value::as_str)
+            .unwrap_or("host")
+            .to_owned();
+        let capabilities: Vec<String> = document
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(ToOwned::to_owned)
+            .collect();
+        let gpu_lease = document.get("gpu_lease").map(|lease| {
+            json!({
+                "kind": lease.get("kind").and_then(Value::as_str),
+                "exclusive": lease.get("exclusive").and_then(Value::as_bool),
+                "ttl_ms": lease.get("ttl_ms").and_then(Value::as_u64),
+            })
+        });
+        let video = document.get("video").map(|video| {
+            json!({
+                "requested_codec": video.get("requested_codec").and_then(Value::as_str),
+                "actual_codec": video.get("actual_codec").and_then(Value::as_str),
+                "resolution": video.get("resolution").and_then(Value::as_str),
+                "fps": video.get("fps").and_then(Value::as_u64),
+                "encoder": video.get("encoder").and_then(Value::as_str),
+            })
+        });
+        let apps: Vec<Value> = document
+            .get("apps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|app| {
+                let command_present = app
+                    .get("command")
+                    .or_else(|| app.get("detached"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|parts| !parts.is_empty());
+                json!({
+                    "name": app.get("name").and_then(Value::as_str),
+                    "game_ids": app.get("game_ids").and_then(Value::as_array).cloned().unwrap_or_default(),
+                    "controller": app.get("controller").and_then(Value::as_str),
+                    "launch_adapter": app.get("launch_adapter").and_then(Value::as_str),
+                    "command_present": command_present,
+                })
+            })
+            .collect();
+        instances.push(json!({
+            "instance": instance,
+            "host": host_name,
+            "schema": SESSION_SCHEMA,
+            "state": state,
+            "video": video,
+            "capabilities": capabilities,
+            "gpu_lease": gpu_lease,
+            "apps": apps,
+            "updated_at": document.get("updated_at").and_then(Value::as_str),
+        }));
+    }
+    (instances, running, errors)
+}
+
+#[cfg(feature = "records")]
+fn read_library_records(records: Option<&RecordsBinding>) -> (Vec<Value>, bool, Option<String>) {
+    let Some(binding) = records else {
+        return (
+            Vec::new(),
+            false,
+            Some("records binding unavailable".into()),
+        );
+    };
+    let mut host = match crate::records_host::RecordsBookHost::open_json(
+        &binding.root,
+        binding.book.clone(),
+        binding.collection.clone(),
+    ) {
+        Ok(host) => host,
+        Err(_) => return (Vec::new(), false, Some("records book unavailable".into())),
+    };
+    let entries = match host.scan_all(4096) {
+        Ok(entries) => entries,
+        Err(_) => return (Vec::new(), false, Some("records scan failed".into())),
+    };
+    let mut items = Vec::new();
+    for entry in entries {
+        if entry.schema != STEAM_APP_SCHEMA && entry.schema != GAME_MANIFEST_SCHEMA {
+            continue;
+        }
+        let Ok(body) = serde_json::from_slice::<Value>(&entry.body) else {
+            continue;
+        };
+        let appid = if let Some(appid) = body.get("appid").and_then(Value::as_u64) {
+            appid.to_string()
+        } else {
+            entry
+                .key
+                .id
+                .rsplit_once("[\"")
+                .and_then(|(_, tail)| tail.strip_suffix("\"]"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let title = body
+            .get("name")
+            .or_else(|| body.get("title"))
+            .and_then(Value::as_str)
+            .unwrap_or("Untitled library record")
+            .to_owned();
+        let manifest = body.get("manifest");
+        let manifest_bytes = manifest
+            .and_then(|value| value.get("bytes"))
+            .map(safe_u64)
+            .unwrap_or(0);
+        let has_manifest = manifest.is_some() && manifest_bytes > 0;
+        let id = if appid.is_empty() {
+            format!("record-{}", safe_hash_id(&entry.key.id))
+        } else {
+            format!("steam-{appid}")
+        };
+        items.push(json!({
+            "id": id,
+            "kind": "library-record",
+            "schema": entry.schema,
+            "store": "steam",
+            "appid": appid,
+            "title": title,
+            "platform": body.get("provider_platform").and_then(Value::as_str),
+            "installed_bytes": body.get("installed_bytes").map(safe_u64),
+            "manifest_bytes": manifest_bytes,
+            "has_manifest": has_manifest,
+            "artwork_url": artwork_url(&id, &title),
+            "artwork_source": "generated",
+            "launch_readiness": {
+                "state": "record-only",
+                "reasons": ["Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"],
+            },
+        }));
+    }
+    items.sort_by(|left, right| {
+        left.get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .cmp(
+                &right
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+            )
+    });
+    (items, true, None)
+}
+
+#[cfg(not(feature = "records"))]
+fn read_library_records(_records: Option<&RecordsBinding>) -> (Vec<Value>, bool, Option<String>) {
+    (
+        Vec::new(),
+        false,
+        Some("records feature is not built".into()),
+    )
+}
+
+fn safe_hash_id(value: &str) -> String {
+    sha256_hex(value.as_bytes())[..12].to_owned()
+}
+
+fn safe_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 96
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn artwork_url(id: &str, title: &str) -> String {
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    let encoded = utf8_percent_encode(title, NON_ALPHANUMERIC);
+    format!("/api/arcade/artwork/{id}.svg?title={encoded}")
+}
+
+fn required_launch_capability(adapter: &str) -> &'static str {
+    match adapter {
+        "browser" => "launch.browser",
+        "wine" => "launch.wine",
+        "proton" => "launch.proton",
+        _ => "launch.native_linux",
+    }
+}
+
+fn launch_readiness(game: &Value, sessions: &[Value]) -> (Value, Option<Value>) {
+    let id = game.get("id").and_then(Value::as_str).unwrap_or_default();
+    let adapter = game
+        .get("content_kind")
+        .and_then(Value::as_str)
+        .map(|kind| match kind {
+            "cemu_elf" | "cemu_title" => "cemu",
+            "libretro" => "retroarch",
+            "disc_image" => "xenia",
+            "browser" => "browser",
+            "wine" => "wine",
+            "proton" => "proton",
+            "native_linux" | "standalone" => "native_linux",
+            _ => "native_linux",
+        })
+        .unwrap_or("native_linux")
+        .to_owned();
+    let adapter = game
+        .get("launch_adapter")
+        .and_then(Value::as_str)
+        .unwrap_or(&adapter)
+        .to_owned();
+    let required_capability = required_launch_capability(&adapter);
+    let authorization = game
+        .get("authorization")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let authorization_ready = !authorization.is_empty()
+        && !matches!(
+            authorization,
+            "account-required" | "credentials-required" | "unavailable"
+        );
+    let mut reasons = Vec::new();
+    let mut configured = false;
+    let mut running = false;
+    let mut capability_ready = false;
+    let mut chosen_lease = None;
+    for session in sessions {
+        let state = session
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let capabilities = session
+            .get("capabilities")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let app_configured = session
+            .get("apps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|app| {
+                let matches_id = app
+                    .get("game_ids")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .any(|value| value.as_str() == Some(id));
+                matches_id && app.get("command_present").and_then(Value::as_bool) == Some(true)
+            });
+        if app_configured {
+            configured = true;
+        }
+        if state == "running" {
+            running = true;
+            if app_configured {
+                let has_gpu = capabilities
+                    .iter()
+                    .any(|cap| cap.as_str() == Some("gpu.lease"));
+                let has_capability = capabilities
+                    .iter()
+                    .any(|cap| cap.as_str() == Some(required_capability));
+                if has_capability && has_gpu {
+                    capability_ready = true;
+                    chosen_lease = session.get("gpu_lease").cloned();
+                }
+            }
+        }
+    }
+    if !configured {
+        reasons.push("no managed session app is mapped to this game".to_owned());
+    }
+    if !running {
+        reasons.push("no managed Sunshine session is running".to_owned());
+    }
+    if running && configured && !capability_ready {
+        reasons.push(format!(
+            "session capability {required_capability} or gpu.lease is unavailable"
+        ));
+    }
+    if !authorization_ready {
+        reasons.push("store authorization is not ready".to_owned());
+    }
+    let state = if !configured {
+        "adapter-missing"
+    } else if !running {
+        "session-offline"
+    } else if !capability_ready {
+        "capability-missing"
+    } else if !authorization_ready {
+        "authorization-required"
+    } else {
+        "ready"
+    };
+    let readiness = json!({
+        "state": state,
+        "ready": state == "ready",
+        "session_app_configured": configured,
+        "session_running": running,
+        "required_capability": required_capability,
+        "capability_ready": capability_ready,
+        "authorization_ready": authorization_ready,
+        "reasons": reasons,
+    });
+    (readiness, chosen_lease)
+}
+
+fn build_games(catalog: Option<&Value>, sessions: &[Value]) -> (Vec<Value>, usize) {
+    let Some(catalog) = catalog else {
+        return (Vec::new(), 0);
+    };
+    let mut games = Vec::new();
+    let mut ready = 0usize;
+    for game in catalog
+        .get("games")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let id = game.get("id").and_then(Value::as_str).unwrap_or_default();
+        if !safe_id(id) {
+            continue;
+        }
+        let title = game
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Untitled game")
+            .to_owned();
+        let content = game.get("content").cloned().unwrap_or(Value::Null);
+        let content_kind = content
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("standalone")
+            .to_owned();
+        let launch_adapter = content
+            .get("launch_adapter")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| {
+                match content_kind.as_str() {
+                    "cemu_elf" | "cemu_title" => "cemu",
+                    "libretro" => "retroarch",
+                    "disc_image" => "xenia",
+                    "browser" => "browser",
+                    "wine" => "wine",
+                    "proton" => "proton",
+                    _ => "native_linux",
+                }
+                .to_owned()
+            });
+        let mut clean = json!({
+            "id": id,
+            "title": title,
+            "platform": game.get("platform").and_then(Value::as_str),
+            "license": game.get("license").and_then(Value::as_str),
+            "store": game.get("store").and_then(Value::as_str).unwrap_or("standalone"),
+            "authorization": game.get("authorization").and_then(Value::as_str),
+            "app": game.get("app").and_then(Value::as_str),
+            "controller": game.get("controller").and_then(Value::as_str).unwrap_or("gamepad"),
+            "content_kind": content_kind,
+            "launch_adapter": launch_adapter,
+            "artwork_url": artwork_url(id, &title),
+            "artwork_source": "generated",
+        });
+        let (readiness, lease) = launch_readiness(&clean, sessions);
+        if readiness.get("ready").and_then(Value::as_bool) == Some(true) {
+            ready += 1;
+        }
+        clean["launch_readiness"] = readiness;
+        clean["gpu_lease"] = lease.unwrap_or(Value::Null);
+        games.push(clean);
+    }
+    (games, ready)
+}
+
+/// Build the read-only library projection. Host paths and launch argv never
+/// enter the returned document.
+pub fn build(roots: &[PathBuf], sources: &Sources, vfs_prefix: &str) -> Value {
+    let catalog_found = find_catalog(roots);
+    let catalog_document = catalog_found.as_ref().map(|(_, document, _)| document);
+    let (sessions, running_sessions, session_errors) =
+        read_sessions(sources.session_root.as_deref());
+    let (mut games, ready_games) = build_games(catalog_document, &sessions);
+    if !vfs_prefix.is_empty() {
+        for game in &mut games {
+            let id = game
+                .get("id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            if let Some(id) = id
+                && let Some((source, path)) = lookup_vfs_artwork(vfs_prefix, &id)
+            {
+                game["artwork_source"] = json!(source);
+                game["artwork_url"] = json!(format!("/api/arcade/artwork/{id}.svg?path={path}"));
+            }
+        }
+    }
+    let (mut records_items, records_available, records_error) =
+        read_library_records(sources.records.as_ref());
+    if !vfs_prefix.is_empty() {
+        for item in &mut records_items {
+            let id = item
+                .get("id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            if let Some(id) = id
+                && let Some((source, path)) = lookup_vfs_artwork(vfs_prefix, &id)
+            {
+                item["artwork_source"] = json!(source);
+                item["artwork_url"] = json!(format!("/api/arcade/artwork/{id}.svg?path={path}"));
+            }
+        }
+    }
+    let artwork_vfs = games
+        .iter()
+        .chain(records_items.iter())
+        .filter(|item| item.get("artwork_source").and_then(Value::as_str) == Some("vfs"))
+        .count();
+    let artwork_generated = games.len() + records_items.len() - artwork_vfs;
+    let (catalog_available, catalog_digest, catalog_source) = match &catalog_found {
+        Some((_, document, digest)) => (
+            true,
+            Some(digest.clone()),
+            document
+                .get("source")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+        ),
+        None => (false, None, None),
+    };
+    let book = sources
+        .records
+        .as_ref()
+        .map(|binding| binding.book.clone())
+        .unwrap_or_else(|| "fpl/avery/library".into());
+    json!({
+        "schema": "fungos.arcade.library.v1",
+        "generated_at_ms": now_ms(),
+        "catalog": {
+            "schema": CATALOG_SCHEMA,
+            "available": catalog_available,
+            "metadata_only": true,
+            "source": catalog_source,
+            "digest": catalog_digest,
+        },
+        "records": {
+            "book": book,
+            "schema": STEAM_APP_SCHEMA,
+            "available": records_available,
+            "count": records_items.len(),
+            "error": records_error,
+            "items": records_items,
+        },
+        "sessions": {
+            "schema": SESSION_SCHEMA,
+            "count": sessions.len(),
+            "running": running_sessions,
+            "errors": session_errors,
+            "instances": sessions,
+        },
+        "games": games,
+        "summary": {
+            "games": games.len(),
+            "ready_games": ready_games,
+            "library_records": records_items.len(),
+            "sessions_running": running_sessions,
+            "artwork_vfs": artwork_vfs,
+            "artwork_generated": artwork_generated,
+        },
+        "privacy": {
+            "host_paths_exposed": false,
+            "save_roots_exposed": false,
+            "launch_argv_exposed": false,
+            "credentials_exposed": false,
+        },
+        "ui": {
+            "surface": "arcade.myc",
+            "spore": "dev.fungos.arcade.library",
+            "template": "web/arcade_library.soil",
+            "mode": "read-only",
+        },
+    })
+}
+
+#[cfg(feature = "vfs")]
+fn lookup_vfs_artwork(vfs_prefix: &str, id: &str) -> Option<(String, String)> {
+    let workspace = crate::web::workspace_root();
+    let vfs = fungos_vfs::Vfs::open_with_role(&workspace, fungos_vfs::NodeRole::Full).ok()?;
+    for extension in ["svg", "png", "jpg", "jpeg", "webp"] {
+        let relative = format!("artwork/{id}.{extension}");
+        let path = format!("{vfs_prefix}/{relative}")
+            .trim_start_matches('/')
+            .to_owned();
+        if vfs.file(&path).ok().flatten().is_some() {
+            return Some(("vfs".into(), relative));
+        }
+    }
+    None
+}
+
+#[cfg(not(feature = "vfs"))]
+fn lookup_vfs_artwork(_vfs_prefix: &str, _id: &str) -> Option<(String, String)> {
+    None
+}
+
+pub fn artwork(
+    id: &str,
+    title: Option<&str>,
+    requested_path: Option<&str>,
+    vfs_prefix: &str,
+) -> Result<(String, Vec<u8>), String> {
+    if !safe_id(id) {
+        return Err("invalid artwork id".into());
+    }
+    if let Some(relative) = requested_path {
+        let relative = relative.trim_start_matches('/');
+        if relative.split('/').any(|part| part == ".." || part == ".") {
+            return Err("invalid artwork path".into());
+        }
+        #[cfg(feature = "vfs")]
+        {
+            let workspace = crate::web::workspace_root();
+            if let Ok(mut vfs) =
+                fungos_vfs::Vfs::open_with_role(&workspace, fungos_vfs::NodeRole::Full)
+            {
+                let path = format!("{vfs_prefix}/{relative}")
+                    .trim_start_matches('/')
+                    .to_owned();
+                if let Ok(bytes) = vfs.get(&path) {
+                    let media_type = vfs
+                        .file(&path)
+                        .ok()
+                        .flatten()
+                        .map(|entry| entry.media_type)
+                        .unwrap_or_else(|| {
+                            if relative.ends_with(".svg") {
+                                "image/svg+xml".into()
+                            } else {
+                                "application/octet-stream".into()
+                            }
+                        });
+                    return Ok((media_type, bytes));
+                }
+            }
+        }
+        let _ = (vfs_prefix, relative);
+    }
+    let monogram = monogram(title.unwrap_or(id));
+    let title = title.unwrap_or(id);
+    let digest = Sha256::digest(id.as_bytes());
+    let hue = (u32::from(digest[0]) * 360 / 255) as u16;
+    let hue2 = ((u32::from(digest[1]) * 360 / 255 + 40) % 360) as u16;
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="{title}">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl({hue} 46% 26%)"/><stop offset="1" stop-color="hsl({hue2} 58% 12%)"/></linearGradient></defs>
+<rect width="640" height="360" fill="url(#g)"/>
+<circle cx="530" cy="72" r="120" fill="hsl({hue} 70% 62%)" fill-opacity=".12"/>
+<circle cx="108" cy="310" r="150" fill="hsl({hue2} 72% 64%)" fill-opacity=".10"/>
+<text x="42" y="242" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="132" font-weight="800" fill="#f5f1e6" fill-opacity=".92">{monogram}</text>
+<text x="44" y="322" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="22" font-weight="600" fill="#f5f1e6" fill-opacity=".72">{title}</text>
+</svg>"##,
+        title = xml_escape(title),
+        monogram = xml_escape(&monogram),
+    );
+    Ok(("image/svg+xml".into(), svg.into_bytes()))
+}
+
+fn monogram(value: &str) -> String {
+    let mut letters = String::new();
+    for word in value
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        if let Some(ch) = word.chars().next() {
+            letters.push(ch.to_ascii_uppercase());
+        }
+        if letters.len() == 2 {
+            break;
+        }
+    }
+    if letters.is_empty() {
+        "AR".into()
+    } else if letters.len() == 1 {
+        format!("{letters}·")
+    } else {
+        letters
+    }
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Validate and normalize a generated artwork request path from the query.
+pub fn parse_artwork_query(query: &str) -> (Option<String>, Option<String>) {
+    let title = crate::web::query_value_pub(query, "title");
+    let path = crate::web::query_value_pub(query, "path");
+    (title, path)
+}
+
+pub fn safe_query_id_from_path(path: &str) -> Option<&str> {
+    let raw = path.strip_prefix("/api/arcade/artwork/")?;
+    let raw = raw.split('?').next().unwrap_or(raw);
+    let id = raw.split('.').next().unwrap_or(raw);
+    safe_id(id).then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package_with_catalog(root: &Path) {
+        let package = root.join("sunshine-managed");
+        fs::create_dir_all(package.join("resources")).unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            r#"schema = 1
+[spore]
+id = "dev.fungos.sunshine.managed"
+name = "sunshine-managed"
+version = "0.1.0"
+license = "MIT"
+summary = "fixture"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+[ui]
+entry = "ui/status.lua"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            package.join("resources/canvas-games.json"),
+            serde_json::to_vec(&json!({
+                "schema": "canvas.arcade.games.v2",
+                "source": "agora-one host Spore dev.fungos.sunshine.managed",
+                "metadata_only": true,
+                "games": [{
+                    "id": "space-game",
+                    "title": "Space Game",
+                    "platform": "Wii U",
+                    "license": "MIT",
+                    "store": "standalone",
+                    "authorization": "open-license",
+                    "app": "Cemu Space Game (open-source homebrew)",
+                    "controller": "gamepad",
+                    "content": {
+                        "kind": "cemu_elf",
+                        "reference": "/home/secret/space.elf",
+                        "save_root": "/home/secret/mlc01",
+                        "launch_adapter": "cemu"
+                    }
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn session_fixture(root: &Path) {
+        let instance = root.join("arcade");
+        fs::create_dir_all(&instance).unwrap();
+        fs::write(
+            instance.join("session.json"),
+            serde_json::to_vec(&json!({
+                "schema": "fungos.sunshine.session.v1",
+                "state": "running",
+                "host": {"name": "agora-one"},
+                "capabilities": ["moonlight", "gpu.lease", "launch.native_linux"],
+                "gpu_lease": {"kind": "nvenc-session", "exclusive": true, "ttl_ms": 120000},
+                "video": {"requested_codec": "hevc", "actual_codec": "hevc_nvenc", "resolution": "1920x1080", "fps": 60, "encoder": "nvenc"},
+                "apps": [{
+                    "name": "Cemu Space Game (open-source homebrew)",
+                    "game_ids": ["space-game"],
+                    "controller": "gamepad",
+                    "launch_adapter": "cemu",
+                    "command": ["/home/secret/launcher", "--game", "/home/secret/space.elf"]
+                }],
+                "observability": {"sunshine_log": "/home/secret/sunshine.log"},
+                "updated_at": "2026-12-17T00:00:00Z"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(feature = "records")]
+    fn records_fixture(root: &Path) -> RecordsBinding {
+        fs::create_dir_all(root).unwrap();
+        let device = root.join("device_id");
+        let mut store = fungos_records::Store::open(root, &device).unwrap();
+        store
+            .put_record(
+                "fpl/avery/library",
+                "steam_app/[\"233150\"]",
+                STEAM_APP_SCHEMA,
+                1,
+                json!({
+                    "appid": 233150,
+                    "name": "LUFTRAUSERS",
+                    "provider_platform": "windows",
+                    "installed_bytes": 104857600,
+                    "local_path": "/home/secret/SteamLibrary",
+                    "manifest": {
+                        "bytes": 742,
+                        "cache_label": "steam-library/233150/appmanifest_233150.acf"
+                    }
+                }),
+            )
+            .unwrap();
+        RecordsBinding {
+            root: root.to_path_buf(),
+            book: "fpl/avery/library".into(),
+            collection: "library".into(),
+        }
+    }
+
+    #[test]
+    fn projection_joins_catalog_records_and_sessions_without_host_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("spores");
+        fs::create_dir_all(&root).unwrap();
+        package_with_catalog(&root);
+        let sessions = temp.path().join("sessions");
+        session_fixture(&sessions);
+        #[cfg(feature = "records")]
+        let records = Some(records_fixture(&temp.path().join("records")));
+        #[cfg(not(feature = "records"))]
+        let records = None;
+        let library = build(
+            &[root],
+            &Sources {
+                records,
+                session_root: Some(sessions),
+            },
+            "",
+        );
+        assert_eq!(library["schema"], "fungos.arcade.library.v1");
+        assert_eq!(library["catalog"]["available"], true);
+        assert_eq!(library["catalog"]["schema"], CATALOG_SCHEMA);
+        assert_eq!(library["games"].as_array().unwrap().len(), 1);
+        assert_eq!(library["games"][0]["id"], "space-game");
+        assert_eq!(library["games"][0]["launch_readiness"]["state"], "ready");
+        assert_eq!(library["games"][0]["launch_readiness"]["ready"], true);
+        assert_eq!(library["sessions"]["running"], 1);
+        assert_eq!(library["sessions"]["instances"][0]["instance"], "arcade");
+        #[cfg(feature = "records")]
+        {
+            assert_eq!(library["records"]["available"], true);
+            assert_eq!(library["records"]["count"], 1);
+            assert_eq!(library["records"]["items"][0]["title"], "LUFTRAUSERS");
+            assert_eq!(library["records"]["items"][0]["store"], "steam");
+            assert_eq!(library["records"]["items"][0]["has_manifest"], true);
+        }
+        let text = serde_json::to_string(&library).unwrap();
+        assert!(!text.contains("/home/secret"));
+        for forbidden in [
+            "\"save_root\":",
+            "\"reference\":",
+            "\"cache_label\":",
+            "\"local_path\":",
+            "\"sunshine_log\":",
+            "\"command\":",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "leaked key {forbidden} in {text}"
+            );
+        }
+        assert_eq!(library["privacy"]["host_paths_exposed"], false);
+    }
+
+    #[test]
+    fn missing_sources_are_explicit_and_still_safe() {
+        let library = build(
+            &[],
+            &Sources {
+                records: None,
+                session_root: None,
+            },
+            "",
+        );
+        assert_eq!(library["catalog"]["available"], false);
+        assert_eq!(library["records"]["available"], false);
+        assert_eq!(library["games"].as_array().unwrap().len(), 0);
+        assert_eq!(library["sessions"]["running"], 0);
+        assert_eq!(library["privacy"]["host_paths_exposed"], false);
+    }
+
+    #[test]
+    fn generated_artwork_is_bounded_svg() {
+        let (mime, bytes) = artwork("space-game", Some("Space Game"), None, "").unwrap();
+        assert_eq!(mime, "image/svg+xml");
+        let svg = String::from_utf8(bytes).unwrap();
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("Space Game"));
+        assert!(svg.contains(">SG<"));
+        assert!(artwork("../escape", Some("x"), None, "").is_err());
+        assert!(artwork("space-game", Some("x"), Some("../secret"), "").is_err());
+    }
+}

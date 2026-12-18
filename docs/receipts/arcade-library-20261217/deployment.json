@@ -1,0 +1,111 @@
+{
+  "actual_catalog_visibility": {
+    "catalog_available": true,
+    "catalog_schema": "canvas.arcade.games.v2",
+    "games": [
+      "space-game",
+      "freedoom",
+      "2048"
+    ],
+    "host_path_leak": false,
+    "library_records": 39,
+    "privacy": {
+      "credentials_exposed": false,
+      "host_paths_exposed": false,
+      "launch_argv_exposed": false,
+      "save_roots_exposed": false
+    },
+    "readiness": {
+      "2048": "ready",
+      "freedoom": "ready",
+      "space-game": "ready"
+    },
+    "sessions": [
+      {
+        "instance": "arcade",
+        "state": "running"
+      },
+      {
+        "instance": "founder",
+        "state": "running"
+      }
+    ],
+    "summary": {
+      "artwork_generated": 42,
+      "artwork_vfs": 0,
+      "games": 3,
+      "library_records": 39,
+      "ready_games": 3,
+      "sessions_running": 2
+    }
+  },
+  "auth": {
+    "authorized_status": 200,
+    "client_certificate_subject": "CN=studio-operator-live",
+    "credentials_logged": false,
+    "method": "Frontdoor client certificate (mTLS)",
+    "unauthenticated_body": "client certificate required",
+    "unauthenticated_status": 403
+  },
+  "boundaries": {
+    "host_paths_exposed": false,
+    "no_javascript_application": true,
+    "no_new_registry": true,
+    "no_personal_game_launch": true,
+    "no_save_access": true,
+    "read_only_library": true
+  },
+  "date": "2026-12-18T00:43:13.502355+00:00",
+  "package": {
+    "digest": "34b114037a18de9e43cd5a01673f197f20806d2fb8993547023dbb834a30c20b",
+    "lock_file": "spores/arcade-library/spore.lock",
+    "name": "arcade-library",
+    "spore_id": "dev.fungos.arcade.library",
+    "version": "0.1.0"
+  },
+  "route": {
+    "frontdoor": "mycelium-frontdoor (Studio loopback 127.0.0.1:8443 + ingress)",
+    "hosts": [
+      "arcade.myc"
+    ],
+    "name": "spore-arcade",
+    "preserve_host": true,
+    "require_client_cert": true,
+    "routes_backup": "/Users/ajmwagar/.mycelium/frontdoor/routes.json.bak-before-arcade-library-20261217",
+    "service_naming": "reused existing spore-<anycast>.myc route naming (spore-home/spore-notes pattern)",
+    "upstream": "http://100.80.85.86:8799"
+  },
+  "schema": "fpl.arcade-library.deployment.v1",
+  "screenshots": {
+    "console_errors": 0,
+    "desktop": {
+      "bytes": 1286505,
+      "file": "arcade-library-desktop-1440.png",
+      "sha256": "19e6d2d20d98fd3e8f6fef999baf53ad3d2976d01038678c20fc272e7936d9d2"
+    },
+    "mobile": {
+      "bytes": 557768,
+      "file": "arcade-library-mobile-390.png",
+      "sha256": "236a28f3fb6041ddc566b080982a0e903fbb68d3cf492a6c12b3a789dec3248d"
+    }
+  },
+  "service": {
+    "binary_sha256": "07ea1e760624c49861dbdd63fb77eb6828ea5a4407363a5d4d418ceb7e3b534e",
+    "host": "agora-one",
+    "process": "loamd serve (owned service, bound only tailnet 100.80.85.86:8799)",
+    "records_root": "agora canonical records (book fpl/avery/library)",
+    "session_root": "agora managed Sunshine state",
+    "soil_lang_sha256": "f603d07d13389200dcc60d4c034615b931db201386a66ce93c7cdb312ac5b573",
+    "soil_root_commit": "a94245fe25075176155cb2600bb6cb8f789acf79",
+    "sunshine_restarted": false,
+    "vfs_root": "agora canonical VFS, artwork prefix arcade"
+  },
+  "signed_release": {
+    "artifact_digest": "07ea1e760624c49861dbdd63fb77eb6828ea5a4407363a5d4d418ceb7e3b534e",
+    "key_material_logged": false,
+    "manifest": "signed-loamd-manifest.json",
+    "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+    "verified": true
+  },
+  "url": "https://arcade.myc/"
+}

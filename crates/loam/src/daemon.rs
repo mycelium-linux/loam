@@ -237,6 +237,12 @@ pub struct Options {
     pub mycelium_home: Option<PathBuf>,
     /// Whether manifest web surfaces publish a Mycelium service lease.
     pub publish_leases: bool,
+    /// Managed session contracts directory for read-only web projections.
+    pub session_root: Option<PathBuf>,
+    /// Canonical Soil source root used by server-rendered Mu templates.
+    pub soil_root: Option<PathBuf>,
+    /// Soil interpreter used by server-rendered Mu templates.
+    pub soil_lang: Option<PathBuf>,
     /// `soil:streams` listeners. Built without a transport feature they are
     /// reported and skipped, not fatal: a host may be configured for a stream
     /// it was not compiled to serve.
@@ -261,6 +267,9 @@ impl Options {
             log_keep: crate::log::DEFAULT_KEEP,
             mycelium_home: None,
             publish_leases: true,
+            session_root: None,
+            soil_root: None,
+            soil_lang: None,
             stream: None,
         }
     }
@@ -314,6 +323,25 @@ pub fn serve(options: Options) -> Result<()> {
     );
     let streams = crate::stream::StreamHub::new();
     start_stream_transports(options.stream.clone(), streams.clone())?;
+    let web_context = Arc::new(crate::web::WebContext {
+        roots: options.roots.clone(),
+        records: options.records.clone(),
+        session_root: options.session_root.clone().or_else(|| {
+            std::env::var_os("LOAM_SESSION_ROOT")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        }),
+        soil_root: options.soil_root.clone().or_else(|| {
+            std::env::var_os("SOIL_ROOT")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        }),
+        soil_lang: options.soil_lang.clone().or_else(|| {
+            std::env::var_os("SOIL_LANG")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        }),
+    });
     let registry = Arc::new(CommandRegistry::scan_roots(&options.roots)?);
     let plugins = PluginRegistry::scan_roots(&options.roots)?;
     let daemon = Arc::new(Daemon {
@@ -345,6 +373,7 @@ pub fn serve(options: Options) -> Result<()> {
         options.mycelium_home.clone(),
         options.publish_leases,
         api,
+        web_context,
         logs.clone(),
     )?;
     *daemon.web.write().expect("web host lock poisoned") = Some(web);
@@ -505,6 +534,7 @@ struct WebHost {
     surfaces: Arc<RwLock<Vec<StaticSurface>>>,
     serving: Mutex<Option<WebServing>>,
     api: Arc<dyn SporeApi>,
+    context: Arc<crate::web::WebContext>,
     logs: LogStore,
 }
 
@@ -513,12 +543,14 @@ struct WebServing {
 }
 
 impl WebHost {
+    #[allow(clippy::too_many_arguments)]
     fn start(
         roots: Vec<PathBuf>,
         listen: Option<String>,
         mycelium_home: Option<PathBuf>,
         publish_leases: bool,
         api: Arc<dyn SporeApi>,
+        context: Arc<crate::web::WebContext>,
         logs: LogStore,
     ) -> Result<Arc<Self>> {
         let host = Arc::new(Self {
@@ -529,6 +561,7 @@ impl WebHost {
             surfaces: Arc::new(RwLock::new(Vec::new())),
             serving: Mutex::new(None),
             api,
+            context,
             logs,
         });
         host.refresh()?;
@@ -581,11 +614,12 @@ impl WebHost {
                 });
                 let shared = Arc::clone(&self.surfaces);
                 let api = Arc::clone(&self.api);
+                let context = Arc::clone(&self.context);
                 let address = self.address.clone();
                 let _ = thread::Builder::new()
                     .name("loamd-web".into())
                     .spawn(move || {
-                        if let Err(error) = crate::web::serve(shared, api, listener) {
+                        if let Err(error) = crate::web::serve(shared, api, context, listener) {
                             eprintln!("loamd: static web surface {address}: {error:#}");
                         }
                     });

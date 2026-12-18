@@ -1,0 +1,45 @@
+schema = 1
+
+[spore]
+id = "dev.fungos.arcade.library"
+name = "arcade-library"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+summary = "Live authenticated Arcade library viewer over the canonical multistore catalog, Records/VFS and Sunshine session contract"
+description = "A read-only web Spore served by canonical Loam. The host joins the installed sunshine-managed canvas.arcade.games.v2 catalog, the canonical fpl/avery/library Records book, VFS artwork and managed Sunshine session contracts, strips all host paths and launch argv, and renders the same Soil/Mu view shared with Canvas and Hysteresis. No second registry, no database, no JavaScript application and no launch action are added."
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+
+[launch]
+default = "web"
+surfaces = ["web"]
+
+[[surfaces]]
+name = "web"
+kind = "web"
+entry = "web/index.html"
+
+[web]
+vfs_root = "arcade"
+template = "web/arcade_library.soil"
+
+[anycast]
+name = "arcade"
+kind = "arcade"
+alpns = ["soil/http/1"]
+ttl_secs = 240
+
+[grants]
+"soil:records" = "read canonical library metadata from fpl/avery/library"
+"soil:vfs" = "read artwork assets from the arcade VFS prefix"
+
+[denied]
+"soil:vfs-mut" = ["the Arcade library viewer is read-only"]
+"soil:http" = ["the host owns remote data access; the page has no network authority"]
+"soil:process" = ["the library viewer does not spawn processes or launch games"]
+
+[presentation]
+badge = "A"
+color = "#e7b45c"
