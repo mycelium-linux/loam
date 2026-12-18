@@ -1063,15 +1063,15 @@ impl Staging {
         // A partial state is a claim, not proof: rehash each held piece before
         // trusting it, so a bit-rotted or truncated staging file is re-fetched.
         let mut downloaded = 0u64;
-        for index in 0..meta.piece_count() {
-            if !state.have[index] {
+        for (index, have) in state.have.iter_mut().enumerate() {
+            if !*have {
                 continue;
             }
             let length = meta.piece_size(index);
             let mut bytes = vec![0u8; length];
             file.seek(SeekFrom::Start(index as u64 * u64::from(meta.piece_length)))?;
             if file.read_exact(&mut bytes).is_err() || !meta.verify_piece(index, &bytes) {
-                state.have[index] = false;
+                *have = false;
             } else {
                 downloaded += length as u64;
             }
