@@ -46,15 +46,42 @@ fn safe_text(value: &str, limit: usize) -> String {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 fn process_alive(pid: i32) -> bool {
     pid > 0 && Path::new(&format!("/proc/{pid}")).exists()
 }
 
+#[cfg(not(target_os = "linux"))]
+fn process_alive(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(target_os = "linux")]
 fn process_start_ticks(pid: i32) -> Option<String> {
     let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let close = text.rfind(')')?;
     let rest = text.get(close + 1..)?.trim_start();
     rest.split_whitespace().nth(19).map(ToOwned::to_owned)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_start_ticks(pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let output = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
 fn group_alive(pgid: i32) -> bool {
