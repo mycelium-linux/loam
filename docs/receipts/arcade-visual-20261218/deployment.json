@@ -1,0 +1,252 @@
+{
+  "auth": {
+    "authorized_status": 200,
+    "credentials_logged": false,
+    "host": "arcade.myc",
+    "method": "mycelium-frontdoor mTLS client certificate",
+    "route": "spore-arcade",
+    "unauthenticated_body": "client certificate required",
+    "unauthenticated_status": 403
+  },
+  "blockers": [
+    "No itch.io / GOG / Epic titles are installed on Agora; their live hydration paths are not exercised in this deployment and itch authorization remains user-only.",
+    "Steamworks Common Redistributables has no Steam appdetails metadata or screenshots; its official CDN hero/capsule art is verified by canonical Steam appid and recorded as metadata_status=appdetails-unavailable.",
+    "For 3 canonical titles whose official Steam name extends the shorter library name (Snowtopia, SYNTHETIK, Vectorio), canonical-prefix title matching is recorded explicitly in provenance.",
+    "WebTransport remains a direct LAN UDP fixture endpoint from the prior slice; auth and streaming routes were preserved and regression-tested."
+  ],
+  "boundaries": {
+    "active_stream_interrupted": false,
+    "credentials_read_or_logged": false,
+    "duplicate_registry_transport": false,
+    "fabricated_art": false,
+    "fallback_only_when_official_missing": true,
+    "host_paths_exposed": false,
+    "neo_or_paid_compute": false,
+    "personal_game_launched": false,
+    "save_access": false,
+    "spore_unsigned_dev_override_removed": true
+  },
+  "branch": "feat/arcade-visual-1218",
+  "browser_proof": {
+    "checks": {
+      "accounts_preserved": true,
+      "all_42_cards_rendered": true,
+      "all_cards_lazy_loaded_except_visible": true,
+      "all_cards_use_cid_art": true,
+      "all_desktop_images_loaded": true,
+      "all_detail_images_loaded": true,
+      "all_free_detail_images_loaded": true,
+      "all_mobile_images_loaded": true,
+      "controller_focus_visible": true,
+      "coverage_100_percent": true,
+      "desktop_status_200": true,
+      "detail_has_hero_and_screenshots": true,
+      "detail_has_readiness_and_provenance": true,
+      "detail_status_200": true,
+      "mobile_detail_has_shots": true,
+      "mobile_status_200": true,
+      "no_browser_errors": true,
+      "no_dense_tables": true,
+      "no_host_path_leak": true,
+      "screenshots_coverage_161": true,
+      "tv_renders_five_plus_columns": true
+    },
+    "passed": true,
+    "receipt": {
+      "bytes": 94502,
+      "file": "visual-browser-proof.json",
+      "sha256": "3b8b98ebc128ad4bdde400d3277f32f030b917b302a54480b17c4dcf877b694a"
+    }
+  },
+  "code_commit": "eaf19b9528b079570a4bfcd008e77dbafa22d57f",
+  "coverage": {
+    "artwork_capsules": 42,
+    "artwork_coverage": 100,
+    "artwork_generated": 0,
+    "artwork_heroes": 42,
+    "artwork_portraits": 42,
+    "artwork_screenshots": 161,
+    "artwork_vfs": 42,
+    "cid_variant_bytes": 68674017,
+    "cid_variants": 576,
+    "games": 3,
+    "hydration_failed": 0,
+    "hydration_ok": 42,
+    "installed_titles": 42,
+    "library_records": 39,
+    "manifests": 42,
+    "metadata_status": {
+      "appdetails": 38,
+      "appdetails-unavailable": 1,
+      "upstream-readme": 1,
+      "upstream-site": 2
+    },
+    "owned_titles": 39,
+    "providers": {
+      "steam": 39,
+      "upstream": 3
+    },
+    "ready_games": 3,
+    "ready_titles": 3,
+    "screenshot_total": 161,
+    "sessions_running": 2,
+    "source_titles": {
+      "steam": 39,
+      "upstream_free": 3
+    },
+    "title_matches": {
+      "None": 1,
+      "canonical-prefix": 3,
+      "exact": 38
+    },
+    "titles": 42
+  },
+  "date": "2026-12-18T07:47:11.011439+00:00",
+  "schema": "fpl.arcade-visual.deployment.v1",
+  "service": {
+    "host": "agora-one",
+    "loam_sha256": "13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8",
+    "loamd_sha256": "eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557",
+    "process": "loamd serve",
+    "sunshine_pids_preserved": [
+      2771552,
+      3961743,
+      2771799
+    ],
+    "web_listen": "100.80.85.86:8799",
+    "webtransport_listen": "192.168.2.67:8798"
+  },
+  "signed_fab_ota": {
+    "channel": "arcade-visual-1218",
+    "installed_digest_matches": {
+      "loam": true,
+      "loamd": true
+    },
+    "key_material_logged": false,
+    "receipt": {
+      "bytes": 4630,
+      "file": "signed-ota-qualification.json",
+      "sha256": "0d40c20a4b2decc0eda3aedeb8b8ef93590026a6bd9a1f85684da913df21d8c6"
+    },
+    "schema": "fpl.signed-fab-ota-qualification/1",
+    "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+    "target": "x86_64-unknown-linux-gnu",
+    "version": "0.1.0-arcade-visual.1218"
+  },
+  "signed_release_manifests": {
+    "loam": {
+      "manifest": {
+        "artifact_digest": "13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8",
+        "artifact_size": 69786552,
+        "channel": "arcade-visual-1218",
+        "protocol_version": 1,
+        "signature": "07bacab52bb6854c44cb82cde489affab7bfb3d8e42741491a48e61b002eda6e0238b08e0fc4c3ae0a70ccf3b32827abfb9ad440d1057f91a6fa5072503e1c0e",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-visual.1218"
+      },
+      "verify": "verified 0.1.0-arcade-visual.1218 channel=arcade-visual-1218 target=x86_64-unknown-linux-gnu digest=13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8"
+    },
+    "loamd": {
+      "manifest": {
+        "artifact_digest": "eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557",
+        "artifact_size": 55181864,
+        "channel": "arcade-visual-1218",
+        "protocol_version": 1,
+        "signature": "5ffeec900553fba0462677d97226e698d1461945578411d8e68aca7647ea068f016ee8fbc8e801fe5d3a535c8ad977cf49f85faead28a7388e082a84e188a301",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-visual.1218"
+      },
+      "verify": "verified 0.1.0-arcade-visual.1218 channel=arcade-visual-1218 target=x86_64-unknown-linux-gnu digest=eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557"
+    }
+  },
+  "signed_spore": {
+    "archive": {
+      "bytes": 78848,
+      "file": "arcade-library.spore",
+      "sha256": "4d556fcc66c04987a38249cdff5ccdcaf7e0f54eac52c63d9239dfc1f3ebcc32"
+    },
+    "generation": "1135ed8be44e6d13602b233f866a5e982e642779409249cdfb50c8a40451eaf2",
+    "installed_live": {
+      "dev": false,
+      "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+      "signature_file": "signatures/581398A72C9F8330B9530EA05870364245897A4B.asc",
+      "trust": "signed"
+    },
+    "package_digest": "f658deadae3b55dcaaead21aff7b2da47b7615eeaa1eb372a5522ebcc8aee4c0",
+    "package_id": "dev.fungos.arcade.library",
+    "previous_generation": "c395a8e1c7e38dfe430cdf7e5ccf9c4f1af7f2d14f2b187f9d0a1a6894c8ceaa",
+    "schema": "fpl.arcade-visual.signed-spore.v1",
+    "signature": {
+      "file": "arcade-library.spore.asc",
+      "sha256": "7669d40bbd77aa33fc313fbcb388df9883d722b001731e0deef887796b9dbd75",
+      "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B",
+      "signer_uid": "fungOS release <release@fungos.dev>"
+    },
+    "version": "0.1.0"
+  },
+  "stream_regression": {
+    "audio_packets_decoded": 199,
+    "frames_decoded": 120,
+    "frames_dropped": 0,
+    "gaps": 0,
+    "input_released": true,
+    "latency_avg_ms": 3.609,
+    "passed": true,
+    "receipt": {
+      "bytes": 7950,
+      "file": "stream-regression-proof.json",
+      "sha256": "92e99891b26707bd7a4432d23d975b446798531be348bd60ee05ddad4481fbdb"
+    },
+    "rtt_avg_ms": 18.603
+  },
+  "ui": {
+    "accounts_ux_preserved": true,
+    "additional_captures_in_artifacts_and_vfs": [
+      "arcade-library-tv-1920.png",
+      "arcade-detail-freedoom-1440.png"
+    ],
+    "card_aspect": "2:3 portrait artwork",
+    "controller_focus": "focusable anchor cards with persistent 4px focus outline and transform",
+    "detail_sections": [
+      "official hero + portrait",
+      "4 official screenshots gallery",
+      "play & install readiness facts/reasons",
+      "official artwork provenance + capsule + manifest/source links"
+    ],
+    "library_cards": 42,
+    "no_dense_tables": true,
+    "responsive_breakpoints": "mobile 2-col, desktop auto-fill, TV >=1800px large cards",
+    "screenshots": {
+      "arcade-detail-desktop-1440.png": {
+        "bytes": 2952290,
+        "file": "arcade-detail-desktop-1440.png",
+        "sha256": "c4d2118e7d55b42182320dd47a8dbf3db1c89aa4ef2110da9ff3d2fbe75d15e1"
+      },
+      "arcade-detail-mobile-390.png": {
+        "bytes": 962089,
+        "file": "arcade-detail-mobile-390.png",
+        "sha256": "61aa33fa57cb967a9c846553847ea827688f1a5d0b4abcdd3f7af94ddf03593b"
+      },
+      "arcade-library-desktop-1440.png": {
+        "bytes": 4592587,
+        "file": "arcade-library-desktop-1440.png",
+        "sha256": "c542641bff063bbbe477a86daf40fb355aa3b7e1af62013b95c8dfa922959139"
+      },
+      "arcade-library-mobile-390.png": {
+        "bytes": 3050751,
+        "file": "arcade-library-mobile-390.png",
+        "sha256": "dd0733763edfb47daa70a2946ad72a563c974f7728e44ebfa1f547d10f7e2777"
+      }
+    },
+    "surface": "Soil/Mu card grid + server-rendered title detail route",
+    "vfs_chat_prefix": "artifacts/arcade-visual-1218/web",
+    "vfs_receipt": "VFS-RECEIPT.json"
+  },
+  "urls": {
+    "detail_example": "https://arcade.myc/title/steam-107410",
+    "library": "https://arcade.myc/",
+    "stream_regression": "https://arcade.myc/stream"
+  }
+}

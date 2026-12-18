@@ -1,0 +1,58 @@
+{
+  "count": 7,
+  "files": [
+    {
+      "content_id": "blake3:1ed522a5f749b10bc224b0d93cc6d70bf373eea0c1af6d1b9a609399426efabd",
+      "path": "SHA256SUMS",
+      "size": 577,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/SHA256SUMS"
+    },
+    {
+      "content_id": "blake3:632561e09f4f7a2607ece08b14cfba166ebe61846380ea01cd610e05a356021c",
+      "path": "arcade-detail-desktop-1440.png",
+      "size": 2952290,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/arcade-detail-desktop-1440.png"
+    },
+    {
+      "content_id": "blake3:16b637de2f9da3faa6dd174a32f25f8de3a26125b514cf7267ebaf761a0f4b95",
+      "path": "arcade-detail-freedoom-1440.png",
+      "size": 2715943,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/arcade-detail-freedoom-1440.png"
+    },
+    {
+      "content_id": "blake3:e3744ee48a751516a8db59e96313c6ea875f7dfbb8b2422947f4bd79d4022144",
+      "path": "arcade-detail-mobile-390.png",
+      "size": 962089,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/arcade-detail-mobile-390.png"
+    },
+    {
+      "content_id": "blake3:63fac05875ffe9559972070bd34e39fab967b16fbcaa68005d453857cc98bab2",
+      "path": "arcade-library-desktop-1440.png",
+      "size": 4592587,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/arcade-library-desktop-1440.png"
+    },
+    {
+      "content_id": "blake3:385660bf71cff892676b0c0c900198a0b1ae695c5e249d182b722bc288d96d11",
+      "path": "arcade-library-mobile-390.png",
+      "size": 3050751,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/arcade-library-mobile-390.png"
+    },
+    {
+      "content_id": "blake3:0b924531d1b99acfd8b764f725c93ada03adfe4d0c17dd053ac0f76c7763c1ed",
+      "path": "arcade-library-tv-1920.png",
+      "size": 7578805,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-visual-1218/web/arcade-library-tv-1920.png"
+    }
+  ],
+  "prefix": "artifacts/arcade-visual-1218/web",
+  "published_at": "2026-12-18",
+  "root": "Studio VFS",
+  "schema": "mycelium.vfs-publish-receipt.v1"
+}

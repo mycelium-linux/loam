@@ -147,20 +147,59 @@ and the web surface's VFS prefix. It strips host paths, save roots, launch
 argv, Steam local paths and observability paths before returning data. The
 session root can also be set with `LOAM_SESSION_ROOT`.
 
-### Store connection UX and artwork
+### Store connection UX and official artwork
 
 The projection carries `store_connections` for Steam, itch.io, GOG, Epic /
 Heroic and standalone titles. It is guidance only: the host checks known local
 metadata markers without opening credential files, never performs a login and
 always reports `login_performed: false` and `secrets_read: false`.
 
-Generated SVG monograms remain the fallback. For a Steam record id
-(`steam-<appid>`), the artwork route may fetch the exact public Valve header
-capsule URL (`https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/header.jpg`)
-with redirects disabled, an 8 second timeout, an image MIME check and a 2 MB
-bound. A successful fetch is cached in the canonical Arcade VFS prefix under
-`artwork/<id>.(jpg|png)`; subsequent requests read the VFS copy. No account,
-token or user-specific URL is involved.
+The library UI is a server-rendered Soil/Mu card grid over a unified `titles`
+array (ready catalog titles plus owned/installed library records). Each card
+links to `/title/<id>`, a detail view with hero art, screenshots, play/install
+readiness and provenance. `/` and `/title/<id>` render through the same
+`[web] template`; `/stream` remains the disposable WebTransport surface.
+
+Official artwork is hydrated by the host into the canonical VFS and referenced
+by content id. There is no fabricated art: a generated monogram is returned
+only when no verified official source is available.
+
+- **Steam:** the canonical `steam-<appid>` record is checked against the public
+  Steam appdetails response. Exact normalized names and canonical-prefix
+  expansions (for example `SYNTHETIK` → `SYNTHETIK: Legion Rising`) are
+  accepted; unrelated names are rejected. When appdetails has no metadata for
+  a canonical tool appid, the official Steam CDN is used by that verified id
+  with `metadata_status: "appdetails-unavailable"` recorded in provenance.
+  Official library portrait (`library_600x900_2x`/`library_600x900`), hero
+  (`library_hero`), capsule/header and up to four screenshots are fetched from
+  allow-listed Steam CDN hosts only.
+- **Free / emulator titles:** explicit verified upstream definitions cover
+  `space-game` (vgmoose/space README + MIT), `freedoom` (freedoom.github.io
+  Phase 1 screenshots + COPYING BSD terms) and `2048`
+  (gabrielecirulli.github.io + MIT README).
+- **GOG / Epic / itch:** no live titles are installed on the current host; the
+  host only hydrates a title when an explicit verified source mapping or
+  canonical authorized manifest is present. itch.io account connection remains
+  user-only and never reads credentials.
+
+Every role is derived into `sm`/`lg` JPEG variants with FFmpeg (2:3 portrait,
+hero banner, capsule and 16:9 screenshots). Each variant is written to
+`<vfs_root>/artwork/cid/<blake3-hex>.jpg` and recorded in
+`<vfs_root>/artwork/items/<id>.json` with source URL, source hash, license /
+authorization, verification, title match and CIDs. Routes:
+
+```text
+GET /api/arcade/artwork/<id>/manifest.json?title=...  hydrate if needed, return provenance
+GET /api/arcade/artwork/<id>/<role>/<variant>.jpg     lazy hydration / fallback only when missing
+GET /api/arcade/artwork/cid/<blake3-hex>.jpg          immutable CID-addressed variant
+```
+
+The projection exposes responsive `srcset` URLs, `loading="lazy"` images and
+summary coverage counts (`artwork_vfs`, `artwork_coverage`,
+`artwork_portraits`, `artwork_heroes`, `artwork_capsules`,
+`artwork_screenshots`, `artwork_generated`). The current live host hydrates
+42/42 titles and 161 official screenshots; all 576 variant blobs are stored by
+CID in the canonical VFS.
 
 ### Disposable browser streaming slice
 
