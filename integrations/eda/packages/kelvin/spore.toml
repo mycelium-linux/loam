@@ -1,0 +1,19 @@
+schema = 1
+[spore]
+id = "fpl.kelvin"
+name = "kelvin"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+summary = "Kelvin design provider (fpl:kelvin/design)"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[plugin]
+sidecar = "sidecar/loam-kelvin-sidecar"
+[grants]
+"loam:plugin" = "0.1.0"
+[launch]
+default = "canvas"
+surfaces = ["canvas"]

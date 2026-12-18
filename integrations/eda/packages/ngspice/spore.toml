@@ -1,0 +1,19 @@
+schema = 1
+[spore]
+id = "fpl.ngspice"
+name = "ngspice"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+summary = "Shared libngspice simulation provider (fpl:ngspice/simulate)"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[plugin]
+sidecar = "sidecar/loam-simulation-sidecar"
+[grants]
+"loam:plugin" = "0.1.0"
+[launch]
+default = "canvas"
+surfaces = ["canvas"]

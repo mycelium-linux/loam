@@ -1,0 +1,198 @@
+// fpl:kelvin — host-mediated design operations over Kelvin.
+//
+// Namespace follows the FPL provider pattern (fpl:kicad, fpl:twenty): the
+// package is the product-owned provider, the interface is the function.
+// Transport (kelvin mcp stdio or --attach), project paths, mutation approval
+// and artifact roots stay in the native host adapter. Kelvin is a design
+// provider; manufacturing output remains fpl:kicad's job.
+//
+// Original design capability: project open/search/execute/render and typed
+// ERC/DRC/autoroute/BOM helpers.
+package fpl:kelvin@0.1.0;
+
+interface types {
+  enum error {
+    denied,
+    approval-required,
+    not-found,
+    invalid,
+    over-budget,
+    unavailable,
+    conflict,
+    unsupported,
+    io,
+  }
+
+  /// A workspace/VFS artifact produced by an adapter. `path` is scoped to the
+  /// host-granted artifact root; bytes never travel inline in WIT results.
+  record artifact {
+    path: string,
+    media-type: string,
+    bytes: u64,
+    sha256: string,
+  }
+
+  record provider-state {
+    ready: bool,
+    /// Host-selected provider implementation, e.g. `kelvin` or `pedalkernel`.
+    provider: string,
+    project: option<string>,
+    write-enabled: bool,
+  }
+}
+
+interface design {
+  use types.{artifact, error, provider-state};
+
+  enum check-kind {
+    erc,
+    drc,
+  }
+
+  enum check-format {
+    report,
+    json,
+  }
+
+  enum render-view {
+    board,
+    schematic,
+    three-d,
+    footprint,
+    symbol,
+  }
+
+  record project-info {
+    id: string,
+    revision: option<string>,
+    summary: string,
+    board-file: option<string>,
+    schematic-file: option<string>,
+    drc: option<string>,
+    erc: option<string>,
+  }
+
+  record search-result {
+    text: string,
+    next-from: option<u32>,
+  }
+
+  record execute-request {
+    /// Provider script or plan payload. The host/provider validator owns the
+    /// accepted language; this contract never treats it as shell authority.
+    code: string,
+    why: option<string>,
+    /// Run as a preview without saving. Mutating calls that persist require
+    /// `save = true` and a host-granted write approval.
+    save: bool,
+    verify: option<string>,
+    accept: list<string>,
+    key: option<string>,
+  }
+
+  record execute-result {
+    text: string,
+    revision: option<string>,
+    persisted: bool,
+    saved-files: list<string>,
+    dropped-unsaved-edits: bool,
+    look-failed: option<string>,
+  }
+
+  record render-request {
+    view: render-view,
+    /// Optional path relative to the host-granted artifact root. When absent
+    /// the adapter writes a generated artifact name.
+    save: option<string>,
+    size: option<u32>,
+    side: option<string>,
+    focus: option<string>,
+    layers: list<string>,
+    annotate: list<string>,
+    overwrite: bool,
+  }
+
+  record render-result {
+    text: string,
+    artifact: option<artifact>,
+    look-failed: option<string>,
+  }
+
+  record check-request {
+    kind: check-kind,
+    refill-zones: bool,
+    include-warnings: bool,
+    format: check-format,
+    report-name: option<string>,
+  }
+
+  record check-result {
+    kind: check-kind,
+    violations: u32,
+    errors: u32,
+    warnings: u32,
+    unconnected: u32,
+    passed: bool,
+    artifact: artifact,
+  }
+
+  record bom-request {
+    preset: option<string>,
+    format-preset: option<string>,
+    fields: option<string>,
+    variant-name: option<string>,
+  }
+
+  record bom-result {
+    artifact: artifact,
+    lines: u32,
+    summary: string,
+  }
+
+  record autoroute-request {
+    nets: list<string>,
+    dry-run: bool,
+    max-seconds: option<u32>,
+    preset: option<string>,
+    require-complete: bool,
+  }
+
+  record autoroute-result {
+    text: string,
+    artifact: option<artifact>,
+    complete: bool,
+    persisted: bool,
+  }
+
+  /// Open the host-granted project. `project` is an opaque alias or the
+  /// configured path; the adapter refuses every path outside its grant.
+  open: func(project: string) -> result<project-info, error>;
+
+  /// Search the provider's declared reference or design model.
+  search: func(query: string, detail: bool, from-index: u32, limit: u32) -> result<search-result, error>;
+
+  /// Execute a provider script/proposal. Persistence is separately gated.
+  execute: func(request: execute-request) -> result<execute-result, error>;
+
+  /// Render a board/schematic/3D view to a workspace artifact.
+  render: func(request: render-request) -> result<render-result, error>;
+
+  /// Run ERC or DRC and save the structured report as an artifact.
+  check: func(request: check-request) -> result<check-result, error>;
+
+  /// Export a bill of materials artifact.
+  bom: func(request: bom-request) -> result<bom-result, error>;
+
+  /// Route open connections. A non-dry-run requires write approval.
+  autoroute: func(request: autoroute-request) -> result<autoroute-result, error>;
+
+  state: func() -> result<provider-state, error>;
+}
+
+world plugin {
+  export design;
+}
+
+world guest {
+  import design;
+}

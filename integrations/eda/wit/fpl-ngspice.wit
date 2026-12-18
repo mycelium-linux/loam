@@ -1,0 +1,151 @@
+// fpl:ngspice — host-mediated circuit simulation over the shared libngspice service.
+//
+// Elmers/FPL namespace pattern: product/engine package, function-named
+// interface (`simulate`). One shared native sidecar serves Kelvin schematic
+// simulation and PedalKernel validation so they do not embed two solver
+// stacks. Netlists are bounded text inputs; vectors are workspace/VFS
+// artifacts, never inline in a WIT result.
+package fpl:ngspice@0.1.0;
+
+interface types {
+  enum error {
+    denied,
+    not-found,
+    invalid,
+    over-budget,
+    unavailable,
+    unsupported,
+    solver,
+    io,
+  }
+
+  record artifact {
+    path: string,
+    media-type: string,
+    bytes: u64,
+    sha256: string,
+  }
+
+  enum analysis-kind {
+    op,
+    ac,
+    dc,
+    transient,
+  }
+
+  /// Analysis parameters. Missing values are backend defaults for that kind:
+  /// point analyses ignore them; sweeps use start/stop/points/step.
+  record analysis {
+    kind: analysis-kind,
+    start: option<f64>,
+    stop: option<f64>,
+    points: option<u32>,
+    step: option<f64>,
+  }
+
+  enum measure-kind {
+    value,
+    magnitude,
+    phase,
+    max,
+    min,
+    mean,
+    rms,
+    at-x,
+  }
+
+  record measurement {
+    signal: string,
+    kind: measure-kind,
+    /// X coordinate for `at-x` (time or frequency), or optional probe point.
+    x: option<f64>,
+  }
+
+  record measurement-result {
+    signal: string,
+    kind: measure-kind,
+    value: f64,
+    unit: option<string>,
+    x: option<f64>,
+    valid: bool,
+  }
+
+  record signal {
+    name: string,
+    plot: string,
+    scale: option<string>,
+    scale-unit: option<string>,
+    unit: option<string>,
+    samples: u32,
+    complex: bool,
+    /// Full vector artifact (JSON with scale/real/imag arrays).
+    artifact: artifact,
+  }
+
+  record signal-slice {
+    signal: string,
+    offset: u32,
+    total: u32,
+    complex: bool,
+    scale: list<f64>,
+    real: list<f64>,
+    imag: list<f64>,
+  }
+
+  record solver-state {
+    ready: bool,
+    backend: string,
+    version: string,
+  }
+}
+
+interface simulate {
+  use types.{
+    analysis, artifact, error, measurement, measurement-result, signal,
+    signal-slice, solver-state,
+  };
+
+  record run-request {
+    /// Complete bounded SPICE netlist, including analysis/control lines.
+    netlist: string,
+    title: option<string>,
+    analysis: analysis,
+    measurements: list<measurement>,
+    /// Optional artifact subdirectory name. Refused if it escapes the root.
+    artifact-name: option<string>,
+  }
+
+  record run-result {
+    id: string,
+    netlist-sha256: string,
+    analysis: analysis,
+    measurements: list<measurement-result>,
+    signals: list<signal>,
+    diagnostics: string,
+    converged: bool,
+  }
+
+  /// Run one netlist through the host-owned shared solver service.
+  run: func(request: run-request) -> result<run-result, error>;
+
+  /// List the signal descriptors for a previous run.
+  signals: func(run-id: string) -> result<list<signal>, error>;
+
+  /// Evaluate bounded scalar measurements against a previous run.
+  measure: func(run-id: string, measurements: list<measurement>) -> result<list<measurement-result>, error>;
+
+  /// Read a bounded slice of one vector for inspection. The complete vector is
+  /// always available as the artifact named by `signal`. `limit` is capped by
+  /// the host.
+  read-signal: func(run-id: string, signal: string, offset: u32, limit: u32) -> result<signal-slice, error>;
+
+  state: func() -> result<solver-state, error>;
+}
+
+world plugin {
+  export simulate;
+}
+
+world guest {
+  import simulate;
+}

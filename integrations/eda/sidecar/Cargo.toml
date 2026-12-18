@@ -1,0 +1,34 @@
+[package]
+name = "loam-eda-sidecar"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "loam_eda_sidecar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "loam-kelvin-sidecar"
+path = "src/bin/kelvin.rs"
+
+[[bin]]
+name = "loam-pedalkernel-sidecar"
+path = "src/bin/pedalkernel.rs"
+
+[[bin]]
+name = "loam-simulation-sidecar"
+path = "src/bin/simulation.rs"
+
+[[bin]]
+name = "loam-dsp-sidecar"
+path = "src/bin/dsp.rs"
+
+[dependencies]
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[workspace]

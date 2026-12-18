@@ -1,0 +1,153 @@
+// fpl:pedalkernel — circuit source compilation/export and real-time DSP host control.
+//
+// Namespace follows the Elmers/FPL provider pattern: product-owned package,
+// function-named interfaces (`compile`, `runtime`). The native sidecars own the
+// PedalKernel CLI and the loopback Studio control socket (127.0.0.1:9473);
+// source roots, artifact roots, sockets and plugin paths never become ambient
+// authority in a Spore.
+package fpl:pedalkernel@0.1.0;
+
+interface types {
+  enum error {
+    denied,
+    not-found,
+    invalid,
+    over-budget,
+    unavailable,
+    conflict,
+    unsupported,
+    io,
+  }
+
+  record artifact {
+    path: string,
+    media-type: string,
+    bytes: u64,
+    sha256: string,
+  }
+
+  enum source-format {
+    pedal,
+    board,
+  }
+
+  enum export-kind {
+    kicad-netlist,
+    bom-csv,
+    bom-table,
+  }
+
+  record compile-request {
+    /// Path relative to the host-granted source root. Absolute paths and `..`
+    /// escape attempts are refused by the adapter.
+    source: string,
+    format: option<source-format>,
+    outputs: list<export-kind>,
+    knobs: list<string>,
+  }
+
+  record compile-result {
+    name: string,
+    format: source-format,
+    artifacts: list<artifact>,
+    diagnostics: list<string>,
+  }
+
+  record provider-state {
+    ready: bool,
+    provider: string,
+    project: option<string>,
+    write-enabled: bool,
+  }
+
+  enum plugin-role {
+    instrument,
+    effect,
+  }
+
+  record session {
+    id: string,
+    sample-rate-hz: u32,
+    block-frames: u32,
+    input-channels: u16,
+    output-channels: u16,
+  }
+
+  record plugin {
+    name: string,
+    vendor: string,
+    version: string,
+    category: string,
+    class-id: string,
+    audio-inputs: u32,
+    audio-outputs: u32,
+    has-midi-input: bool,
+    has-midi-output: bool,
+    has-gui: bool,
+  }
+
+  record parameter {
+    id: u32,
+    name: string,
+    normalized: f64,
+    default-normalized: f64,
+    unit: string,
+    step-count: s32,
+    can-automate: bool,
+    read-only: bool,
+    bypass: bool,
+  }
+
+  record host-status {
+    configured: bool,
+    instance: option<string>,
+    output-gain: f32,
+    output-muted: bool,
+  }
+
+  record editor {
+    instance: string,
+    open: bool,
+    width: u32,
+    height: u32,
+  }
+}
+
+interface compile {
+  use types.{artifact, compile-request, compile-result, error, provider-state};
+
+  /// Compile circuit source and export the requested netlist/BOM artifacts.
+  compile: func(request: compile-request) -> result<compile-result, error>;
+  state: func() -> result<provider-state, error>;
+}
+
+interface runtime {
+  use types.{editor, error, parameter, plugin, plugin-role, session, host-status};
+
+  discover: func() -> result<list<plugin>, error>;
+  status: func() -> result<host-status, error>;
+  configure: func(session: session) -> result<_, error>;
+  load-installed: func(instance: string, class-id: string, role: plugin-role) -> result<_, error>;
+  parameters: func(instance: string) -> result<list<parameter>, error>;
+  set-parameter: func(instance: string, parameter-id: u32, normalized: f64, sample-offset: u32) -> result<_, error>;
+  set-bypass: func(instance: string, bypassed: bool) -> result<_, error>;
+  set-output-gain: func(instance: string, gain: f32) -> result<_, error>;
+  set-output-mute: func(instance: string, muted: bool) -> result<_, error>;
+  open-editor: func(instance: string) -> result<editor, error>;
+  close-editor: func(instance: string) -> result<editor, error>;
+  unload: func(instance: string) -> result<_, error>;
+  stop: func() -> result<_, error>;
+}
+
+world plugin-compile {
+  export compile;
+}
+
+world plugin-runtime {
+  export runtime;
+}
+
+world guest {
+  import compile;
+  import runtime;
+}

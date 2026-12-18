@@ -1,0 +1,19 @@
+schema = 1
+[spore]
+id = "fpl.pedalkernel-compile"
+name = "pedalkernel-compile"
+version = "0.1.0"
+license = "AGPL-3.0-or-later"
+summary = "PedalKernel circuit source compiler/exporter (fpl:pedalkernel/compile)"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[plugin]
+sidecar = "sidecar/loam-pedalkernel-sidecar"
+[grants]
+"loam:plugin" = "0.1.0"
+[launch]
+default = "canvas"
+surfaces = ["canvas"]

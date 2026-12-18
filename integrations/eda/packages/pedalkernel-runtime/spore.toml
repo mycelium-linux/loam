@@ -1,0 +1,19 @@
+schema = 1
+[spore]
+id = "fpl.pedalkernel-runtime"
+name = "pedalkernel-runtime"
+version = "0.1.0"
+license = "AGPL-3.0-or-later"
+summary = "PedalKernel Studio real-time host control (fpl:pedalkernel/runtime)"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[plugin]
+sidecar = "sidecar/loam-dsp-sidecar"
+[grants]
+"loam:plugin" = "0.1.0"
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
