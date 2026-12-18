@@ -15,6 +15,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use soil::connector::{
+    GeodeConnectorClient, serve_http as serve_connector_http, serve_stdio as serve_connector_stdio,
+};
 
 fn main() {
     if let Err(error) = run() {
@@ -26,9 +29,33 @@ fn main() {
 fn run() -> Result<()> {
     let mut servers = BTreeMap::new();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut connector_http: Option<String> = None;
+    let mut connector_stdio = false;
+    let mut geode_socket: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--connector-http" => {
+                connector_http = Some(
+                    args.get(i + 1)
+                        .context("--connector-http HOST:PORT")?
+                        .clone(),
+                );
+                i += 2;
+            }
+            "--connector-stdio" => {
+                connector_stdio = true;
+                i += 1;
+            }
+            "--connector-context" => {
+                bail!(
+                    "--connector-context is not accepted: local context files are not authority; pass a signed delegation to --connector-http or --connector-stdio requests"
+                );
+            }
+            "--geode-socket" => {
+                geode_socket = Some(args.get(i + 1).context("--geode-socket PATH")?.clone());
+                i += 2;
+            }
             "--server" => {
                 let spec = args.get(i + 1).context("--server id=command")?;
                 let (id, command) = spec
@@ -41,11 +68,28 @@ fn run() -> Result<()> {
                 i += 2;
             }
             "--help" | "-h" => {
-                println!("usage: loam-mcp [--server ID=COMMAND]...");
+                println!(
+                    "usage: loam-mcp [--server ID=COMMAND]... | --connector-http HOST:PORT | --connector-stdio [--geode-socket PATH]"
+                );
                 return Ok(());
             }
             other => bail!("unknown argument {other}"),
         }
+    }
+    if connector_http.is_some() && connector_stdio {
+        bail!("choose one of --connector-http or --connector-stdio");
+    }
+    if let Some(bind) = connector_http {
+        let client = geode_socket
+            .map(GeodeConnectorClient::new)
+            .unwrap_or_else(GeodeConnectorClient::from_env);
+        return serve_connector_http(client, &bind);
+    }
+    if connector_stdio {
+        let client = geode_socket
+            .map(GeodeConnectorClient::new)
+            .unwrap_or_else(GeodeConnectorClient::from_env);
+        return serve_connector_stdio(client);
     }
     if servers.is_empty() {
         servers.insert("loopback".into(), McpServer::loopback());
