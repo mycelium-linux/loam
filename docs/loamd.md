@@ -147,6 +147,69 @@ and the web surface's VFS prefix. It strips host paths, save roots, launch
 argv, Steam local paths and observability paths before returning data. The
 session root can also be set with `LOAM_SESSION_ROOT`.
 
+### Store connection UX and artwork
+
+The projection carries `store_connections` for Steam, itch.io, GOG, Epic /
+Heroic and standalone titles. It is guidance only: the host checks known local
+metadata markers without opening credential files, never performs a login and
+always reports `login_performed: false` and `secrets_read: false`.
+
+Generated SVG monograms remain the fallback. For a Steam record id
+(`steam-<appid>`), the artwork route may fetch the exact public Valve header
+capsule URL (`https://cdn.cloudflare.steamstatic.com/steam/apps/<appid>/header.jpg`)
+with redirects disabled, an 8 second timeout, an image MIME check and a 2 MB
+bound. A successful fetch is cached in the canonical Arcade VFS prefix under
+`artwork/<id>.(jpg|png)`; subsequent requests read the VFS copy. No account,
+token or user-specific URL is involved.
+
+### Disposable browser streaming slice
+
+`loamd` can expose a minimal HTTP/3 WebTransport edge for the disposable
+test-pattern fixture:
+
+```sh
+loamd ... \
+  --web-listen 100.80.85.86:8799 \
+  --wt-listen 192.168.2.67:8798 \
+  --wt-public-url https://192.168.2.67:8798/wt \
+  --ffmpeg /usr/bin/ffmpeg
+```
+
+The edge is behind the same private web route as the library surface:
+`GET /stream` renders the Soil/Mu page, `POST /api/arcade/stream/session`
+issues a single-use, bounded (`120s` TTL, `60s` max duration) session grant
+scoped to `test-pattern`, and `GET /api/arcade/stream/status?session=ID`
+returns redacted counters. The browser page supplies only platform bindings in
+`web/stream-bindings.js`; Soil/Mu renders all layout, labels and metrics. No
+second transport registry is created: grants and status live next to the Loam
+web surface.
+
+- **Video:** `ffmpeg` uses `testsrc2` and `h264_nvenc` (baseline, 640x360@30,
+  1.5 Mbps, no B-frames, AUD inserted), Loam frames Annex-B NALs into AVCC
+  access units and sends them on one unidirectional WebTransport stream with a
+  JSON config message carrying the AVCC description and codec string.
+  `VideoDecoder` decodes into a canvas.
+- **Audio:** the existing `loam-media` Opus encoder emits a 48 kHz stereo test
+  tone every 20 ms over QUIC datagrams (type byte `2`, sequence, timestamp,
+  Opus payload).
+- **Input:** ping/pong and input JSON travel over datagrams. Input is accepted
+  only for the `test-pattern` scope, is never injected into host input
+  (`host_input_injected: false`), and is marked released on explicit release or
+  disconnect (`release_on_disconnect: true`). The session ACL denies launch,
+  filesystem and credential authority.
+- **Server identity:** the edge uses a wtransport self-signed certificate (14
+  day validity) with `serverCertificateHashes` pinning in the browser; the
+  public route remains the existing Frontdoor mTLS route `arcade.myc`.
+
+The WebTransport endpoint is a direct UDP listener because Frontdoor remains a
+TCP/mTLS front door for HTTP web routes. For a headless browser proof,
+Playwright's `clientCertificates` helper installs a local SOCKS proxy that is
+incompatible with WebTransport; the proof therefore forwards the live mTLS web
+route through Node's HTTPS client and opens the WebTransport connection
+directly to the live UDP edge. Chromium's local-network-access check also needs
+the documented headless flag; a normal browser may prompt for local network
+permission when connecting to the LAN endpoint.
+
 ## Control
 
 The same binary is the local control client:

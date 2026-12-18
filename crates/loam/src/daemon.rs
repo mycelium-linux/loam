@@ -243,6 +243,12 @@ pub struct Options {
     pub soil_root: Option<PathBuf>,
     /// Soil interpreter used by server-rendered Mu templates.
     pub soil_lang: Option<PathBuf>,
+    /// Optional HTTP/3 WebTransport edge listen address (UDP).
+    pub wt_listen: Option<String>,
+    /// Browser-facing WebTransport URL base.
+    pub wt_public_url: Option<String>,
+    /// Encoder binary for the disposable NVENC test pattern.
+    pub ffmpeg_bin: Option<PathBuf>,
     /// `soil:streams` listeners. Built without a transport feature they are
     /// reported and skipped, not fatal: a host may be configured for a stream
     /// it was not compiled to serve.
@@ -270,6 +276,9 @@ impl Options {
             session_root: None,
             soil_root: None,
             soil_lang: None,
+            wt_listen: None,
+            wt_public_url: None,
+            ffmpeg_bin: None,
             stream: None,
         }
     }
@@ -323,6 +332,26 @@ pub fn serve(options: Options) -> Result<()> {
     );
     let streams = crate::stream::StreamHub::new();
     start_stream_transports(options.stream.clone(), streams.clone())?;
+    #[cfg(feature = "wt")]
+    let arcade_stream = if let Some(listen) = options.wt_listen.clone() {
+        let public_url = options
+            .wt_public_url
+            .clone()
+            .unwrap_or_else(|| format!("https://{listen}/wt"));
+        let ffmpeg = options
+            .ffmpeg_bin
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("ffmpeg"));
+        let hub = crate::arcade_stream::ArcadeStreamHub::new(&listen, &public_url, ffmpeg)?;
+        hub.start()?;
+        Some(hub)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "wt"))]
+    if options.wt_listen.is_some() {
+        bail!("--wt-listen requires a loam build with feature wt");
+    }
     let web_context = Arc::new(crate::web::WebContext {
         roots: options.roots.clone(),
         records: options.records.clone(),
@@ -341,6 +370,8 @@ pub fn serve(options: Options) -> Result<()> {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         }),
+        #[cfg(feature = "wt")]
+        arcade_stream,
     });
     let registry = Arc::new(CommandRegistry::scan_roots(&options.roots)?);
     let plugins = PluginRegistry::scan_roots(&options.roots)?;

@@ -1,0 +1,267 @@
+{
+  "schema": "fpl.arcade-library.browser-proof.v2",
+  "date": "2026-12-18T06:46:55.490Z",
+  "url": "https://arcade.myc/",
+  "browser": "/Users/ajmwagar/.hermes/tools/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "playwright": "/Users/ajmwagar/.hermes/hermes-agent/node_modules/.pnpm/playwright@1.64.0/node_modules/playwright/index.mjs",
+  "auth": {
+    "route": "spore-arcade",
+    "host": "arcade.myc",
+    "method": "mycelium-frontdoor mTLS client certificate",
+    "unauthenticated_status": 403,
+    "unauthenticated_body": "client certificate required",
+    "authorized_desktop_status": 200,
+    "authorized_mobile_status": 200,
+    "credentials_logged": false
+  },
+  "desktop": {
+    "file": "arcade-library-desktop-1440.png",
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    },
+    "fullPage": true,
+    "status": 200,
+    "title": "Arcade Library · FPL",
+    "textSample": "FPL · ARCADE LIBRARY · PRIVATE FRONTDOOR ROUTE\nLIVE TEST PATTERN →\nREFRESH LIVE SNAPSHOT\n\nFPL ARCADE · CANONICAL LOAM SPORE\n\nLibrary\n\nMerged multistore catalog, canonical Records, VFS artwork and the live Sunshine session contract — read-only, host-path-free, and ready for native Canvas/Hysteresis reuse.\n\nPRIVATE ROUTE\nREAD ONLY\nCATALOG LIVE\nSESSIONS 2\n3\nCATALOG TITLES\ncanvas.arcade.games.v2\n3\nLAUNCH READY\nhost launch path checked\n39\nLIBRARY RECORDS\nfpl/avery/library\n2\nRUNNING SESSIONS\nfungos.sunshine.session.v1\nHost sessions\n\nRead from managed Sunshine session contracts; no process control is exposed.\n\narcade · running\nnvenc / idle · 1920x1080\nfounder · running\nnvenc / idle · 1920x1080\nAccounts & store connections\n\nConnection guidance without login forms or credential access. This host never reads secrets; console and app sign-in stay in your own desktop clients.\n\nSteam\nSteam\n\nRECORDS-CONNECTED\n\nTitles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.\n\nExisting read-only Steam metadata import\n\nNO LOGIN\nNO SECRETS READ\nitch.io\nitch.io\n\nNOT-CONNECTED\n\nNo itch.io account connection is present on this host.\n\nSign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.\n\nNO LOGIN\nNO ",
+    "apiStatus": 200,
+    "schema": "fungos.arcade.library.v1",
+    "catalog": {
+      "available": true,
+      "digest": "3650de224dafc9c68f4fd9d6d1be62b56c53f956df85a7c06a66b007c8d2acc7",
+      "metadata_only": true,
+      "schema": "canvas.arcade.games.v2",
+      "source": "agora-one host Spore dev.fungos.sunshine.managed"
+    },
+    "summary": {
+      "artwork_generated": 3,
+      "artwork_vfs": 39,
+      "games": 3,
+      "library_records": 39,
+      "ready_games": 3,
+      "sessions_running": 2
+    },
+    "privacy": {
+      "credentials_exposed": false,
+      "host_paths_exposed": false,
+      "launch_argv_exposed": false,
+      "save_roots_exposed": false
+    },
+    "storeConnections": {
+      "epic": {
+        "action": "Sign in yourself in Heroic or the Epic client on the host. The viewer never handles Epic credentials.",
+        "detail": "Epic titles require sign-in in the host Epic or Heroic client before launch.",
+        "label": "Epic / Heroic",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "authorization-required"
+      },
+      "gog": {
+        "action": "Use the existing read-only installed-manifest inventory; no credentials are requested.",
+        "detail": "Installed offline GOG titles need no account in the viewer.",
+        "label": "GOG",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "offline-no-account"
+      },
+      "itch": {
+        "action": "Sign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.",
+        "credential_marker_present": false,
+        "detail": "No itch.io account connection is present on this host.",
+        "label": "itch.io",
+        "local_library_present": false,
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "not-connected"
+      },
+      "standalone": {
+        "action": "Ready from the canonical catalog",
+        "detail": "Open-license and standalone titles need no store account.",
+        "label": "Standalone",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "ready"
+      },
+      "steam": {
+        "action": "Existing read-only Steam metadata import",
+        "detail": "Titles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.",
+        "label": "Steam",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "records-connected"
+      }
+    },
+    "renderedConnections": [
+      {
+        "id": "steam",
+        "text": "Steam\nSteam\n\nRECORDS-CONNECTED\n\nTitles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.\n\nExisting read-only Steam metadata import\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "itch",
+        "text": "itch.io\nitch.io\n\nNOT-CONNECTED\n\nNo itch.io account connection is present on this host.\n\nSign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "gog",
+        "text": "GOG\nGOG\n\nOFFLINE-NO-ACCOUNT\n\nInstalled offline GOG titles need no account in the viewer.\n\nUse the existing read-only installed-manifest inventory; no credentials are requested.\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "epic",
+        "text": "Epic / Heroic\nEpic / Heroic\n\nAUTHORIZATION-REQUIRED\n\nEpic titles require sign-in in the host Epic or Heroic client before launch.\n\nSign in yourself in Heroic or the Epic client on the host. The viewer never handles Epic credentials.\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "standalone",
+        "text": "Standalone\nStandalone\n\nREADY\n\nOpen-license and standalone titles need no store account.\n\nReady from the canonical catalog\n\nNO LOGIN\nNO SECRETS READ"
+      }
+    ],
+    "hasAccountsHeading": true,
+    "hasNoLoginBadge": true,
+    "hasNoSecretsBadge": true,
+    "imageCount": 42,
+    "thumbCount": 39,
+    "thumbsLoaded": 39,
+    "sampleHydratedThumb": {
+      "src": "https://arcade.myc/api/arcade/artwork/steam-107410.svg?path=artwork/steam-107410.jpg",
+      "naturalWidth": 460,
+      "naturalHeight": 215
+    },
+    "recordsCount": 39,
+    "hasHostPathLeak": false,
+    "consoleErrors": [],
+    "pageErrors": [],
+    "sha256": "011f9427246970712eb9c3084a232317ffe198383aa69b88572b10cc18aa9e9e",
+    "bytes": 1594491
+  },
+  "mobile": {
+    "file": "arcade-library-mobile-390.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "fullPage": true,
+    "status": 200,
+    "title": "Arcade Library · FPL",
+    "textSample": "FPL · ARCADE LIBRARY · PRIVATE FRONTDOOR ROUTE\nLIVE TEST PATTERN →\nREFRESH LIVE SNAPSHOT\n\nFPL ARCADE · CANONICAL LOAM SPORE\n\nLibrary\n\nMerged multistore catalog, canonical Records, VFS artwork and the live Sunshine session contract — read-only, host-path-free, and ready for native Canvas/Hysteresis reuse.\n\nPRIVATE ROUTE\nREAD ONLY\nCATALOG LIVE\nSESSIONS 2\n3\nCATALOG TITLES\ncanvas.arcade.games.v2\n3\nLAUNCH READY\nhost launch path checked\n39\nLIBRARY RECORDS\nfpl/avery/library\n2\nRUNNING SESSIONS\nfungos.sunshine.session.v1\nHost sessions\n\nRead from managed Sunshine session contracts; no process control is exposed.\n\narcade · running\nnvenc / idle · 1920x1080\nfounder · running\nnvenc / idle · 1920x1080\nAccounts & store connections\n\nConnection guidance without login forms or credential access. This host never reads secrets; console and app sign-in stay in your own desktop clients.\n\nSteam\nSteam\n\nRECORDS-CONNECTED\n\nTitles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.\n\nExisting read-only Steam metadata import\n\nNO LOGIN\nNO SECRETS READ\nitch.io\nitch.io\n\nNOT-CONNECTED\n\nNo itch.io account connection is present on this host.\n\nSign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.\n\nNO LOGIN\nNO ",
+    "apiStatus": 200,
+    "schema": "fungos.arcade.library.v1",
+    "catalog": {
+      "available": true,
+      "digest": "3650de224dafc9c68f4fd9d6d1be62b56c53f956df85a7c06a66b007c8d2acc7",
+      "metadata_only": true,
+      "schema": "canvas.arcade.games.v2",
+      "source": "agora-one host Spore dev.fungos.sunshine.managed"
+    },
+    "summary": {
+      "artwork_generated": 3,
+      "artwork_vfs": 39,
+      "games": 3,
+      "library_records": 39,
+      "ready_games": 3,
+      "sessions_running": 2
+    },
+    "privacy": {
+      "credentials_exposed": false,
+      "host_paths_exposed": false,
+      "launch_argv_exposed": false,
+      "save_roots_exposed": false
+    },
+    "storeConnections": {
+      "epic": {
+        "action": "Sign in yourself in Heroic or the Epic client on the host. The viewer never handles Epic credentials.",
+        "detail": "Epic titles require sign-in in the host Epic or Heroic client before launch.",
+        "label": "Epic / Heroic",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "authorization-required"
+      },
+      "gog": {
+        "action": "Use the existing read-only installed-manifest inventory; no credentials are requested.",
+        "detail": "Installed offline GOG titles need no account in the viewer.",
+        "label": "GOG",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "offline-no-account"
+      },
+      "itch": {
+        "action": "Sign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.",
+        "credential_marker_present": false,
+        "detail": "No itch.io account connection is present on this host.",
+        "label": "itch.io",
+        "local_library_present": false,
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "not-connected"
+      },
+      "standalone": {
+        "action": "Ready from the canonical catalog",
+        "detail": "Open-license and standalone titles need no store account.",
+        "label": "Standalone",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "ready"
+      },
+      "steam": {
+        "action": "Existing read-only Steam metadata import",
+        "detail": "Titles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.",
+        "label": "Steam",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "records-connected"
+      }
+    },
+    "renderedConnections": [
+      {
+        "id": "steam",
+        "text": "Steam\nSteam\n\nRECORDS-CONNECTED\n\nTitles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.\n\nExisting read-only Steam metadata import\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "itch",
+        "text": "itch.io\nitch.io\n\nNOT-CONNECTED\n\nNo itch.io account connection is present on this host.\n\nSign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "gog",
+        "text": "GOG\nGOG\n\nOFFLINE-NO-ACCOUNT\n\nInstalled offline GOG titles need no account in the viewer.\n\nUse the existing read-only installed-manifest inventory; no credentials are requested.\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "epic",
+        "text": "Epic / Heroic\nEpic / Heroic\n\nAUTHORIZATION-REQUIRED\n\nEpic titles require sign-in in the host Epic or Heroic client before launch.\n\nSign in yourself in Heroic or the Epic client on the host. The viewer never handles Epic credentials.\n\nNO LOGIN\nNO SECRETS READ"
+      },
+      {
+        "id": "standalone",
+        "text": "Standalone\nStandalone\n\nREADY\n\nOpen-license and standalone titles need no store account.\n\nReady from the canonical catalog\n\nNO LOGIN\nNO SECRETS READ"
+      }
+    ],
+    "hasAccountsHeading": true,
+    "hasNoLoginBadge": true,
+    "hasNoSecretsBadge": true,
+    "imageCount": 42,
+    "thumbCount": 39,
+    "thumbsLoaded": 39,
+    "sampleHydratedThumb": {
+      "src": "https://arcade.myc/api/arcade/artwork/steam-107410.svg?path=artwork/steam-107410.jpg",
+      "naturalWidth": 460,
+      "naturalHeight": 215
+    },
+    "recordsCount": 39,
+    "hasHostPathLeak": false,
+    "consoleErrors": [],
+    "pageErrors": [],
+    "sha256": "6a14627a8eca3df844b3b21a49f671311cc12b6815a307bdefd435de625a67ee",
+    "bytes": 810784
+  },
+  "checks": {
+    "unauthenticated_status_403": true,
+    "desktop_status_200": true,
+    "mobile_status_200": true,
+    "accounts_heading_present": true,
+    "all_five_connections_rendered": true,
+    "itch_connection_rendered": true,
+    "no_login_badge": true,
+    "no_secrets_badge": true,
+    "all_store_connections_safe": true,
+    "thumbnails_loaded": true,
+    "steam_artwork_hydrated": true,
+    "no_host_path_leak": true,
+    "no_browser_errors": true
+  },
+  "passed": true
+}

@@ -1,0 +1,25 @@
+--- archive gpg verify
+gpg:                using EDDSA key 581398A72C9F8330B9530EA05870364245897A4B
+gpg: Good signature from "fungOS release <release@fungos.dev>" [unknown]
+Primary key fingerprint: 5813 98A7 2C9F 8330 B953  0EA0 5870 3642 4589 7A4B
+unsigned_plan_exit=1
+loam: package is unsigned; pass --allow-unsigned-dev for a local development install
+--- live signed state
+{
+  "id": "dev.fungos.arcade.library",
+  "version": "0.1.0",
+  "package_digest": "28c384de295b1e929bb7a497f0abcde6ddb4821ccd33d0f8a53c72e655296c00",
+  "generation": "b022e18fee05e8a071e04333fd51f26ffd18585baf0a399d6734ec8551807681",
+  "previous": "2710824bb3b9aa7681067e41711fa845422d78173652c54d3efe09121f012833",
+  "dev": false,
+  "trust": "signed"
+}
+--- installed signature files
+/home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/b022e18fee05e8a071e04333fd51f26ffd18585baf0a399d6734ec8551807681/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+/home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/b022e18fee05e8a071e04333fd51f26ffd18585baf0a399d6734ec8551807681/web/stream-bindings.js
+--- preserved pids
+    PID COMMAND         COMMAND
+2771552 sunshine        /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf
+2771799 gst-launch-1.0  gst-launch-1.0 -q mpegtsmux name=mux bitrate=8000000 alignment=7 ! fdsink fd=1 sync=false udpsrc address=192.168.2.67 buffer-size=4194304 port=35300 caps=ap
+2993987 loamd           bin/loamd serve --root /home/ajmwagar/work/arcade-library-1217/spores --root /home/ajmwagar/work/sunshine-managed-spore-1212/spores --records-root /home/ajm
+3961743 sunshine        /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.conf
