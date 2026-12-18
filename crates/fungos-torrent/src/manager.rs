@@ -421,17 +421,23 @@ impl AcquisitionManager {
         if job.running.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        if self
-            .active
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |active| {
-                (active < self.config.max_active).then_some(active + 1)
-            })
-            .is_err()
-        {
-            job.running.store(false, Ordering::SeqCst);
-            return Err(Error::Capacity {
-                max_active: self.config.max_active,
-            });
+        let mut observed = self.active.load(Ordering::SeqCst);
+        loop {
+            if observed >= self.config.max_active {
+                job.running.store(false, Ordering::SeqCst);
+                return Err(Error::Capacity {
+                    max_active: self.config.max_active,
+                });
+            }
+            match self.active.compare_exchange(
+                observed,
+                observed + 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(actual) => observed = actual,
+            }
         }
         set_phase(job.as_ref(), AcquisitionPhase::Queued, None);
         let job_for_thread = Arc::clone(&job);
