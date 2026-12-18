@@ -109,6 +109,7 @@ mod policy;
 pub mod principal_host;
 #[cfg(feature = "records")]
 pub mod records_host;
+pub mod registration;
 #[cfg(feature = "wasi")]
 mod service;
 pub mod spore;
@@ -124,6 +125,10 @@ pub mod time;
 pub mod unibus;
 #[cfg(feature = "vfs")]
 pub mod vfs_host;
+#[cfg(feature = "wasi")]
+pub mod vpn_ipc;
+#[cfg(feature = "wasi")]
+pub mod vpn_netns;
 #[cfg(feature = "wasi")]
 pub mod web;
 

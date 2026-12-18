@@ -59,6 +59,17 @@ cargo test -p loam-media
 The packet/isochrone test runs in CI. The real-device tone test is ignored unless
 an audio output device is available.
 
+## VPN live-image IPC
+
+```sh
+scripts/test-vpn-ipc.sh
+```
+
+Runs the real live-image provider/acquisition IPC tests and, when root
+`unshare -n -m` is available, the disposable-namespace WireGuard/nftables/packet
+capture qualification. Set `LOAM_VPN_SKIP_NETNS=1` to run only the in-process
+tests.
+
 ## What needs hardware
 
 - real BLE radio
