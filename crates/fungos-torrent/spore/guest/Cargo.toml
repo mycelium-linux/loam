@@ -1,0 +1,11 @@
+[package]
+name = "acquisition-spore-guest"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "acquisition-spore-guest"
+path = "src/main.rs"

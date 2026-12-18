@@ -1,0 +1,216 @@
+{
+  "schema": "mycelium.mcp.provider.v1",
+  "id": "acquisition",
+  "version": "0.2.0",
+  "summary": "Explicit magnet and .torrent acquisition queue with Mu manager surface, persistence, bounded workers and verified VFS ingest",
+  "spore": {
+    "id": "dev.fungos.acquisition",
+    "command": "bin/acquisition-sidecar",
+    "digest": null,
+    "allow_unsigned_dev": true
+  },
+  "command": "bin/acquisition-sidecar",
+  "environment": {
+    "ACQUISITION_MAX_ACTIVE": "2",
+    "ACQUISITION_CONNECT_TIMEOUT_MS": "5000",
+    "ACQUISITION_IO_TIMEOUT_MS": "10000",
+    "ACQUISITION_DAEMON_IDLE_SECS": "120"
+  },
+  "credential": { "required": false },
+  "operations": [
+    {
+      "id": "identity",
+      "method": "identity",
+      "effect": "read",
+      "description": "Acquisition provider identity and explicit-action guard",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "id": "capabilities",
+      "method": "capabilities",
+      "effect": "read",
+      "description": "Acquisition operations and rules",
+      "input_schema": { "type": "object", "properties": {} }
+    },
+    {
+      "id": "add",
+      "method": "add",
+      "effect": "write",
+      "description": "Explicitly enqueue a magnet URI with required egress profile and durability; dedupes by infohash; never triggered by text recognition. profile=vpn requires explicit vpn_profile, a configured host VPN provider with Geode reference, and a qualified isolated namespace.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "magnet_uri": { "type": "string", "description": "magnet:?xt=urn:btih:..." },
+          "profile": { "type": "string", "enum": ["direct", "protected", "vpn"] },
+          "vpn_profile": { "type": "string", "description": "Explicit configured host VPN profile id; requires ACQUISITION_VPN_CONFIG and qualified isolated namespace" },
+          "durability": { "type": "string", "enum": ["d0", "d1", "d2", "d3", "d4"] },
+          "protected_transport": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "interface": { "type": "string" },
+              "bind_address": { "type": "string" },
+              "label": { "type": "string" }
+            },
+            "required": ["interface", "bind_address"]
+          },
+          "output_path": { "type": "string", "description": "Optional VFS namespace path; defaults to library/<name-or-infohash>" },
+          "media_type": { "type": "string" },
+          "license": { "type": "string" },
+          "expected_content_id": { "type": "string" },
+          "trackers": { "type": "array", "items": { "type": "string" }, "maxItems": 32 },
+          "peers": { "type": "array", "items": { "type": "string" }, "maxItems": 64 },
+          "max_peers": { "type": "integer", "minimum": 1, "maximum": 64 },
+          "independent_sources": { "type": "integer", "minimum": 0 },
+          "seeders": { "type": "integer", "minimum": 0 },
+          "source_health": { "type": "string" }
+        },
+        "required": ["magnet_uri", "profile", "durability"]
+      }
+    },
+    {
+      "id": "add_torrent",
+      "method": "add_torrent",
+      "effect": "write",
+      "description": "Explicitly enqueue a .torrent from bounded inline base64 bytes or a VFS-staged path (never an arbitrary host path), with required profile and durability. Dedupes by infohash; never triggered by drop or paste alone.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "torrent_vfs_path": { "type": "string", "description": "Path inside the acquisition VFS root to a staged .torrent file (max 8 MiB)" },
+          "torrent_base64": { "type": "string", "description": "Bounded base64 .torrent bytes (max 8 MiB decoded)" },
+          "profile": { "type": "string", "enum": ["direct", "protected", "vpn"] },
+          "vpn_profile": { "type": "string" },
+          "durability": { "type": "string", "enum": ["d0", "d1", "d2", "d3", "d4"] },
+          "protected_transport": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "interface": { "type": "string" },
+              "bind_address": { "type": "string" },
+              "label": { "type": "string" }
+            },
+            "required": ["interface", "bind_address"]
+          },
+          "output_path": { "type": "string" },
+          "media_type": { "type": "string" },
+          "license": { "type": "string" },
+          "expected_content_id": { "type": "string" },
+          "trackers": { "type": "array", "items": { "type": "string" }, "maxItems": 32 },
+          "peers": { "type": "array", "items": { "type": "string" }, "maxItems": 64 },
+          "max_peers": { "type": "integer", "minimum": 1, "maximum": 64 },
+          "independent_sources": { "type": "integer", "minimum": 0 },
+          "seeders": { "type": "integer", "minimum": 0 },
+          "source_health": { "type": "string" }
+        },
+        "required": ["profile", "durability"]
+      }
+    },
+    {
+      "id": "status",
+      "method": "status",
+      "effect": "read",
+      "description": "Read one durable acquisition job status",
+      "input_schema": {
+        "type": "object",
+        "properties": { "id": { "type": "string" } },
+        "required": ["id"]
+      }
+    },
+    {
+      "id": "list",
+      "method": "list",
+      "effect": "read",
+      "description": "List durable acquisition jobs, newest first",
+      "input_schema": {
+        "type": "object",
+        "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }
+      }
+    },
+    {
+      "id": "pause",
+      "method": "pause",
+      "effect": "write",
+      "description": "Pause one acquisition while retaining verified pieces",
+      "input_schema": {
+        "type": "object",
+        "properties": { "id": { "type": "string" } },
+        "required": ["id"]
+      }
+    },
+    {
+      "id": "resume",
+      "method": "resume",
+      "effect": "write",
+      "description": "Resume one paused acquisition from verified pieces",
+      "input_schema": {
+        "type": "object",
+        "properties": { "id": { "type": "string" } },
+        "required": ["id"]
+      }
+    },
+    {
+      "id": "cancel",
+      "method": "cancel",
+      "effect": "write",
+      "description": "Cancel one acquisition and remove partial staging",
+      "input_schema": {
+        "type": "object",
+        "properties": { "id": { "type": "string" } },
+        "required": ["id"]
+      }
+    },
+    {
+      "id": "start_pending",
+      "method": "start_pending",
+      "effect": "write",
+      "description": "Explicitly drain queued jobs up to the bounded active-job limit",
+      "input_schema": { "type": "object", "properties": {} }
+    }
+  ],
+  "mcp": {
+    "tools": [
+      {
+        "name": "acquisition_add",
+        "operation": "add",
+        "description": "Explicit user action: enqueue a magnet URI with required profile and durability. Dedupes by infohash and starts bounded workers. Never invoked automatically from recognized text."
+      },
+      {
+        "name": "acquisition_add_torrent",
+        "operation": "add_torrent",
+        "description": "Explicit user action: enqueue a .torrent from bounded base64 bytes or a VFS-staged path with required profile and durability. Never invoked automatically from drop or paste."
+      },
+      {
+        "name": "acquisition_status",
+        "operation": "status",
+        "description": "Read durable status for one acquisition job id/infohash, including phase, verified bytes, content id, VFS path, and files."
+      },
+      {
+        "name": "acquisition_list",
+        "operation": "list",
+        "description": "List durable acquisition jobs, newest first."
+      },
+      {
+        "name": "acquisition_pause",
+        "operation": "pause",
+        "description": "Pause an acquisition job and retain verified pieces."
+      },
+      {
+        "name": "acquisition_resume",
+        "operation": "resume",
+        "description": "Resume a paused acquisition job from verified pieces."
+      },
+      {
+        "name": "acquisition_cancel",
+        "operation": "cancel",
+        "description": "Cancel an acquisition job and remove partial staging; completed VFS entries are untouched."
+      },
+      {
+        "name": "acquisition_start_pending",
+        "operation": "start_pending",
+        "description": "Explicitly drain queued acquisition jobs up to the active-job bound."
+      }
+    ]
+  }
+}
