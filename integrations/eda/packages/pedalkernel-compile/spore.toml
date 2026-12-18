@@ -1,10 +1,10 @@
 schema = 1
 [spore]
-id = "fpl.pedalkernel-compile"
+id = "fungos.pedalkernel-control-compile"
 name = "pedalkernel-compile"
 version = "0.1.0"
 license = "AGPL-3.0-or-later"
-summary = "PedalKernel circuit source compiler/exporter (fpl:pedalkernel/compile)"
+summary = "PedalKernel circuit source compiler/exporter (fungos:pedalkernel-control/compile)"
 [engine]
 soil = ">=0.1"
 target = "wasm32-wasip2"

@@ -1,11 +1,11 @@
-// fpl:ngspice — host-mediated circuit simulation over the shared libngspice service.
+// fungos:ngspice-service — host-mediated circuit simulation over the shared libngspice service.
 //
 // Elmers/FPL namespace pattern: product/engine package, function-named
 // interface (`simulate`). One shared native sidecar serves Kelvin schematic
 // simulation and PedalKernel validation so they do not embed two solver
 // stacks. Netlists are bounded text inputs; vectors are workspace/VFS
 // artifacts, never inline in a WIT result.
-package fpl:ngspice@0.1.0;
+package fungos:ngspice-service@0.1.0;
 
 interface types {
   enum error {

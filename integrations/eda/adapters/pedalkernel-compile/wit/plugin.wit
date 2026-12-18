@@ -1,5 +1,5 @@
 package loam:eda-pedalkernel-compile-adapter@0.1.0;
 world plugin {
-  export fpl:pedalkernel/compile@0.1.0;
+  export fungos:pedalkernel-control/compile@0.1.0;
   import loam:plugin/ipc@0.1.0;
 }

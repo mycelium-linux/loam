@@ -1,9 +1,9 @@
-//! fpl:ngspice adapter — typed WIT over the shared libngspice sidecar.
+//! fungos:ngspice-service adapter — typed WIT over the shared libngspice sidecar.
 
 wit_bindgen::generate!({ path: "wit", world: "plugin", generate_all });
 
-use crate::exports::fpl::ngspice::simulate::*;
-use crate::fpl::ngspice::types::{AnalysisKind, MeasureKind};
+use crate::exports::fungos::ngspice_service::simulate::*;
+use crate::fungos::ngspice_service::types::{AnalysisKind, MeasureKind};
 use loam::plugin::ipc;
 use serde_json::{Value, json};
 

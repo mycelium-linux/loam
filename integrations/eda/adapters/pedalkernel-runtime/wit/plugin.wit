@@ -1,5 +1,5 @@
 package loam:eda-pedalkernel-runtime-adapter@0.1.0;
 world plugin {
-  export fpl:pedalkernel/runtime@0.1.0;
+  export fungos:pedalkernel-control/runtime@0.1.0;
   import loam:plugin/ipc@0.1.0;
 }

@@ -1,9 +1,9 @@
-//! fpl:kelvin adapter — typed WIT over the Kelvin native sidecar.
+//! fungos:kelvin-control adapter — typed WIT over the Kelvin native sidecar.
 //! The adapter owns no MCP transport, project path, or approval policy.
 
 wit_bindgen::generate!({ path: "wit", world: "plugin", generate_all });
 
-use crate::exports::fpl::kelvin::design::*;
+use crate::exports::fungos::kelvin_control::control::*;
 use loam::plugin::ipc;
 use serde_json::{Value, json};
 

@@ -1,11 +1,11 @@
-// fpl:pedalkernel — circuit source compilation/export and real-time DSP host control.
+// fungos:pedalkernel-control — circuit source compilation/export and real-time DSP host control.
 //
 // Namespace follows the Elmers/FPL provider pattern: product-owned package,
 // function-named interfaces (`compile`, `runtime`). The native sidecars own the
 // PedalKernel CLI and the loopback Studio control socket (127.0.0.1:9473);
 // source roots, artifact roots, sockets and plugin paths never become ambient
 // authority in a Spore.
-package fpl:pedalkernel@0.1.0;
+package fungos:pedalkernel-control@0.1.0;
 
 interface types {
   enum error {
