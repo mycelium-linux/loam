@@ -18,7 +18,9 @@
 //! The recording itself (tracked edits, deletions, untracked files, staged-index
 //! patch, lease/journal, resume conflicts) is reused from `fungos_vfs::worktree`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,6 +46,7 @@ pub const RECEIPT_SCHEMA: &str = "mycelium.gitmyc.overlay.receipt.v1";
 pub const WATCH_RECEIPT_SCHEMA: &str = "mycelium.gitmyc.overlay.watch.v1";
 pub const DEFAULT_PREFIX: &str = "projects";
 
+#[cfg(target_os = "linux")]
 const EXCLUDED_DIRS: &[&str] = &[".git", "target", "node_modules", ".venv", "dist", "build"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1272,6 +1275,7 @@ fn fold_inner(
 // Watcher: inotify on Linux with bounded debounce; a portable polling fallback
 // exists only for non-Linux builds, where std has no filesystem event API.
 
+#[cfg(target_os = "linux")]
 struct WatchHandle {
     #[cfg(target_os = "linux")]
     fd: i32,
@@ -1279,6 +1283,7 @@ struct WatchHandle {
     watches: HashMap<i32, PathBuf>,
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for WatchHandle {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
@@ -1288,6 +1293,7 @@ impl Drop for WatchHandle {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn is_excluded(relative: &Path) -> bool {
     relative.components().any(|component| {
         let text = component.as_os_str().to_string_lossy();
@@ -1758,6 +1764,7 @@ mod tests {
         assert_eq!(manifest.base_commit, base);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn watcher_syncs_immediately_with_measured_latency() {
         let scratch = TempDir::new().unwrap();
