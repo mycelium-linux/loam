@@ -1,0 +1,215 @@
+{
+  "artifacts": {
+    "fixture_runtime": "scripts/arcade-lifecycle-fixture.py",
+    "loam_sha256": "d55cfe7697941d993d0c3ec732c5b4a59d5951274076eaa8646675015e3e1ff6",
+    "loamd_sha256": "a012b9cef8b68435714c4c04294db34da55724918155d702ccc1ee01aee9c723",
+    "runtime_bridge": "scripts/canvas-session-lifecycle.py"
+  },
+  "boundaries": {
+    "active_streams_interrupted_by_this_work": false,
+    "actual_game_launched": false,
+    "credentials_logged": false,
+    "duplicate_registry": false,
+    "host_paths_exposed": false,
+    "neo_or_paid_compute": false,
+    "personal_saves_access": false,
+    "reservation_released_only_after_verified_exit": true
+  },
+  "branch": "feat/arcade-union-1218",
+  "code_commit": "c13c8e58ac266a6e9ee16aae3e705a84207b906c",
+  "coordination": {
+    "artifact": "COORDINATION.md",
+    "notes": "Read recovery receipts/playtests; lifecycle preflight refuses duplicate unmanaged HouseParty prefix/exe, timeout probe rejects fatal-error dialogs, Wine cleanup scoped to owned plan prefix; no recovery runtime files modified.",
+    "signals_sent_to_recovery_worker_or_unowned_processes": false,
+    "worker_session": "cc56be25-fda7-4ca3-95a2-d5c9ab310fc3"
+  },
+  "date": "2026-12-18T11:20:17.989250+00:00",
+  "duplicate_guard_production_script_fixture": {
+    "check_rc": 3,
+    "plan_path_removed": true,
+    "receipt": {
+      "bytes": 11,
+      "file": "duplicate-preflight-fixture.txt",
+      "sha256": "de94e49e7da2ff30950d9a2223ad93808f3b65ec304190c4cd926cd5e28d77b5"
+    }
+  },
+  "fixture_failure_ui_screenshot": {
+    "bytes": 538570,
+    "file": "lifecycle-failure-ui.png",
+    "sha256": "2e9d1634c348c35a37e88a3c734f0fd8836b1a87546b233d41916ce5209f276f"
+  },
+  "fixture_http_proof": {
+    "base": "http://100.80.85.86:8796",
+    "black_screen_cleanup_verified": true,
+    "black_screen_failure": {
+      "action": "Retry Play after checking the title runtime/prefix, or Return to Library. Moonlight disconnect is kept separate from Quit.",
+      "cleanup_required": true,
+      "code": "first-frame-timeout",
+      "message": "Fixture Black Screen produced no first frame within 700 ms (black screen or startup failure). The owned process will be cleaned up; the GPU reservation stays held until exit is verified.",
+      "reservation_held": false,
+      "retryable": true
+    },
+    "black_screen_reservation_held": false,
+    "concurrent_actions": [
+      "already-running",
+      "already-running",
+      "started"
+    ],
+    "concurrent_play_sessions": [
+      "arc-623bb91be897088615507db9"
+    ],
+    "failure_ui_checks": true,
+    "launch_count": 1,
+    "quit_cleanup_verified": true,
+    "quit_reservation_held": false,
+    "quit_status": "stopped",
+    "reconnect_count": 1,
+    "retry_new_session": true,
+    "schema": "fpl.arcade.lifecycle.fixture-http-proof.v1"
+  },
+  "fixture_ui_proof": {
+    "errors": [],
+    "failureCode": "first-frame-timeout",
+    "failureText": "Action needed: first-frame-timeout\n\nFixture Black Screen produced no first frame within 700 ms (black screen or startup failure). The owned process will be cleaned up; the GPU reservation stays held until exit is verified.\n\nRetry Play after checking the title runtime/prefix, or Return to Library. Moonlight disconnect is kept separate from Quit.\n\nNo reservation remains held; Retry Play starts a fresh session or Return to Library.",
+    "focusedId": "arcade-return-library",
+    "focusedOutline": "solid 4px",
+    "hasHostPathLeak": false,
+    "httpStatus": 200,
+    "playText": "Retry Play",
+    "returnText": "\u2190 Return to Library",
+    "schema": "fpl.arcade.lifecycle.fixture-ui-proof.v1",
+    "screenshot": {
+      "bytes": 538570,
+      "file": "lifecycle-failure-ui.png",
+      "sha256": "2e9d1634c348c35a37e88a3c734f0fd8836b1a87546b233d41916ce5209f276f"
+    },
+    "status": "failed",
+    "title": "Fixture Black Screen \u00b7 Arcade Library \u00b7 FPL",
+    "url": "http://100.80.85.86:8796/title/black-screen-fixture"
+  },
+  "live": {
+    "detail_page_has_lifecycle_panel": true,
+    "detail_page_has_play_and_return": true,
+    "detail_page_has_runtime_ready": true,
+    "detail_page_host_path_leak": false,
+    "first_frame_timeout_ms": 30000,
+    "lifecycle_runtime_configured": true,
+    "live_catalog_titles": 46,
+    "live_sessions_at_deploy": 0,
+    "live_sunshine_apps": 16,
+    "loamd_restarted_only": true,
+    "no_game_launched_by_this_work": true,
+    "quit_grace_ms": 8000,
+    "reconnect_grace_ms": 15000,
+    "sunshine_or_frontdoor_signaled_by_this_work": false
+  },
+  "remaining_boundaries": [
+    "Recovery worker cc56be25/other agents were independently testing/restarting House Party and arcade Sunshine during the window; this work only restarted Loamd with new lifecycle flags and did not signal those processes.",
+    "Live Play was intentionally not invoked during deployment verification to honor no actual game launches; fixture exercises full HTTP/UI lifecycle including idempotent Play, black screen, reconnect/quit, cleanup escalation and catalog reconciliation.",
+    "Production readiness probe uses x11grab non-black frame + fatal-error window rejection; live title-specific first-frame qualification with real games remains for a controlled founder session.",
+    "Streaming regression was not replayed against potentially active live streams; /stream route remained 200 and existing stream code/grants were unchanged."
+  ],
+  "schema": "fpl.arcade-lifecycle.deployment.v1",
+  "signed_fab_ota": {
+    "channel": "arcade-lifecycle-1218",
+    "installed_digest_matches": {
+      "loam": true,
+      "loamd": true
+    },
+    "key_material_logged": false,
+    "receipt": {
+      "bytes": 4681,
+      "file": "signed-ota-qualification.json",
+      "sha256": "726b94272bab2cffcfb27a839efb534957a75d166ef0be4a3957a4de5bb8cb43"
+    },
+    "schema": "fpl.signed-fab-ota-qualification/1",
+    "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+    "target": "x86_64-unknown-linux-gnu",
+    "version": "0.1.0-arcade-lifecycle.1218"
+  },
+  "signed_release_manifests": {
+    "loam": {
+      "manifest": {
+        "artifact_digest": "d55cfe7697941d993d0c3ec732c5b4a59d5951274076eaa8646675015e3e1ff6",
+        "artifact_size": 69681928,
+        "channel": "arcade-lifecycle-1218",
+        "protocol_version": 1,
+        "signature": "0f1664d8a794e5a6e208324c31976743d441adbb7683434dc90654d60d607bce58c84ffad878a4ac28b587f09d92c57e019f102708cd94ff78b326d09c383c0e",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-lifecycle.1218"
+      },
+      "verify": "verified 0.1.0-arcade-lifecycle.1218 channel=arcade-lifecycle-1218 target=x86_64-unknown-linux-gnu digest=d55cfe7697941d993d0c3ec732c5b4a59d5951274076eaa8646675015e3e1ff6"
+    },
+    "loamd": {
+      "manifest": {
+        "artifact_digest": "a012b9cef8b68435714c4c04294db34da55724918155d702ccc1ee01aee9c723",
+        "artifact_size": 55459320,
+        "channel": "arcade-lifecycle-1218",
+        "protocol_version": 1,
+        "signature": "99e53bd6daa0692ec68228a5d002597ee385d712b8de74e4adfa78bcb4be9d84747e2fd8f17feda301f390f96e85804c227d9138417cd95ae4bb5773bc2fb105",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-lifecycle.1218"
+      },
+      "verify": "verified 0.1.0-arcade-lifecycle.1218 channel=arcade-lifecycle-1218 target=x86_64-unknown-linux-gnu digest=a012b9cef8b68435714c4c04294db34da55724918155d702ccc1ee01aee9c723"
+    }
+  },
+  "signed_spore": {
+    "archive": {
+      "bytes": 91648,
+      "file": "arcade-library.spore",
+      "sha256": "c143e2f35cbdbaee408a9f125669c5708f6c2a794919bd07aa53e542ccb47b9c"
+    },
+    "generation": "4caf4816432a1e30cfcf872751d4ebb3c01e7bf4ae4adeafc229d394a9a39ff5",
+    "installed_live": {
+      "dev": false,
+      "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+      "signature_file": "signatures/581398A72C9F8330B9530EA05870364245897A4B.asc",
+      "trust": "signed"
+    },
+    "package_digest": "d7a54abb9f749dfc074772a6c08f89ae300071611c13b8355b47e305656f7c13",
+    "package_id": "dev.fungos.arcade.library",
+    "previous_generation": "8d5c7176b9fde2a25ca82ca27d7eb38055da552c82f386d19df64033bf6f85d8",
+    "schema": "fpl.arcade-lifecycle.signed-spore.v1",
+    "signature": {
+      "file": "arcade-library.spore.asc",
+      "sha256": "766e1fa4d20f8a21d14871fc8aa70332d256abe14d591e548066df8b1a31aa3e",
+      "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B",
+      "signer_uid": "fungOS release <release@fungos.dev>"
+    },
+    "version": "0.1.0"
+  },
+  "unit_tests": {
+    "command": "cargo test -p loam --lib --features surface arcade_lifecycle",
+    "failed": 0,
+    "passed": 6,
+    "receipt": {
+      "bytes": 1068,
+      "file": "lifecycle-tests.log",
+      "sha256": "51d8a9494b46edce00bbd9434bffad8e411b52e20c04131bb0291889ea30b65c"
+    },
+    "tests": [
+      "idempotent_play_reconnect_detach_quit_and_scoped_exit",
+      "disconnect_grace_expiry_cleans_up_and_releases_after_exit",
+      "black_screen_times_out_with_actionable_failure_and_cleans_up",
+      "ignore_term_cleanup_escalates_only_owned_group_and_holds_reservation_until_exit",
+      "busy_preflight_prevents_duplicate_unmanaged_launch",
+      "live_catalog_reconciliation_handles_missing_title_and_sunshine_app"
+    ]
+  },
+  "urls": {
+    "detail": "https://arcade.myc/title/house-party",
+    "library": "https://arcade.myc/",
+    "sessions_api": "https://arcade.myc/api/arcade/sessions",
+    "stream": "https://arcade.myc/stream"
+  },
+  "vfs_evidence": {
+    "prefix": "artifacts/arcade-lifecycle-1218/web",
+    "receipt": {
+      "bytes": 1781,
+      "file": "VFS-RECEIPT.json",
+      "sha256": "2209a3129ebe335522ec62a70c307bb62d77dcce19bf98485de7dacbf98c9ce4"
+    }
+  }
+}

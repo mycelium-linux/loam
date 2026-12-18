@@ -1,0 +1,25 @@
+--- archive signature
+gpg:                using EDDSA key 581398A72C9F8330B9530EA05870364245897A4B
+gpg: Good signature from "fungOS release <release@fungos.dev>" [unknown]
+Primary key fingerprint: 5813 98A7 2C9F 8330 B953  0EA0 5870 3642 4589 7A4B
+--- installed state
+{
+  "id": "dev.fungos.arcade.library",
+  "version": "0.1.0",
+  "package_digest": "d7a54abb9f749dfc074772a6c08f89ae300071611c13b8355b47e305656f7c13",
+  "generation": "4caf4816432a1e30cfcf872751d4ebb3c01e7bf4ae4adeafc229d394a9a39ff5",
+  "previous": "8d5c7176b9fde2a25ca82ca27d7eb38055da552c82f386d19df64033bf6f85d8",
+  "dev": false,
+  "trust": "signed"
+}
+--- installed signature
+ 17697076      4 -rw-r--r--   1 ajmwagar ajmwagar      265 Dec 18 03:17 /home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/4caf4816432a1e30cfcf872751d4ebb3c01e7bf4ae4adeafc229d394a9a39ff5/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+--- live lifecycle state file exists
+-rw------- 1 ajmwagar ajmwagar 20 Dec 18 03:17 /home/ajmwagar/.local/state/loam/arcade-lifecycle/sessions.json
+--- current processes (preserved; no new game/stream by this work)
+2771552 Mon Dec 14 16:49:29 2026 sunshine        /usr/bin/sunshine /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/founder/sunshine.conf
+2771799 Mon Dec 14 16:49:31 2026 gst-launch-1.0  gst-launch-1.0 -q mpegtsmux name=mux bitrate=8000000 alignment=7 ! fdsink fd=1 sync=false udpsrc address=192.168.2.67 buffer-size=4
+3879021 Mon Dec 14 20:38:13 2026 canvas-sunshine /home/ajmwagar/.local/bin/canvas-sunshine-uinput-bridge --display :94
+4104279 Fri Dec 18 03:17:41 2026 loamd           bin/loamd serve --root /home/ajmwagar/work/arcade-library-1217/spores --root /home/ajmwagar/work/sunshine-managed-spore-1212/spores
+--- sunshine state snippets
+

@@ -1,0 +1,29 @@
+{
+  "schema": "fpl.arcade.lifecycle.fixture-http-proof.v1",
+  "base": "http://100.80.85.86:8796",
+  "concurrent_play_sessions": [
+    "arc-623bb91be897088615507db9"
+  ],
+  "concurrent_actions": [
+    "already-running",
+    "already-running",
+    "started"
+  ],
+  "launch_count": 1,
+  "reconnect_count": 1,
+  "quit_status": "stopped",
+  "quit_cleanup_verified": true,
+  "quit_reservation_held": false,
+  "retry_new_session": true,
+  "black_screen_failure": {
+    "action": "Retry Play after checking the title runtime/prefix, or Return to Library. Moonlight disconnect is kept separate from Quit.",
+    "cleanup_required": true,
+    "code": "first-frame-timeout",
+    "message": "Fixture Black Screen produced no first frame within 700 ms (black screen or startup failure). The owned process will be cleaned up; the GPU reservation stays held until exit is verified.",
+    "reservation_held": false,
+    "retryable": true
+  },
+  "black_screen_cleanup_verified": true,
+  "black_screen_reservation_held": false,
+  "failure_ui_checks": true
+}

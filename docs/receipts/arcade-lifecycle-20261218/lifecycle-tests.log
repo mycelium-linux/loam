@@ -1,0 +1,16 @@
+bob: remote build /Users/ajmwagar/src/.worktrees/loam-arcade-media-1218 @ loam-arcade-media-1218 (host pris)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.35s
+     Running unittests src/lib.rs (target/debug/deps/soil-3102d67373297fb6)
+
+running 6 tests
+test arcade_lifecycle::tests::busy_preflight_prevents_duplicate_unmanaged_launch ... ok
+test arcade_lifecycle::tests::disconnect_grace_expiry_cleans_up_and_releases_after_exit ... ok
+test arcade_lifecycle::tests::black_screen_times_out_with_actionable_failure_and_cleans_up ... ok
+test arcade_lifecycle::tests::live_catalog_reconciliation_handles_missing_title_and_sunshine_app ... ok
+test arcade_lifecycle::tests::ignore_term_cleanup_escalates_only_owned_group_and_holds_reservation_until_exit ... ok
+test arcade_lifecycle::tests::idempotent_play_reconnect_detach_quit_and_scoped_exit ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 330 filtered out; finished in 0.32s
+
+bob: phases prep=0ms sync=0ms build=5148ms fetch=0ms total=5148ms (one-shot)
+bob: remote build exit=0

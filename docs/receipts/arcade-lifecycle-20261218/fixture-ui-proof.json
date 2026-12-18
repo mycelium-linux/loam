@@ -1,0 +1,20 @@
+{
+  "schema": "fpl.arcade.lifecycle.fixture-ui-proof.v1",
+  "url": "http://100.80.85.86:8796/title/black-screen-fixture",
+  "httpStatus": 200,
+  "title": "Fixture Black Screen · Arcade Library · FPL",
+  "status": "failed",
+  "failureCode": "first-frame-timeout",
+  "failureText": "Action needed: first-frame-timeout\n\nFixture Black Screen produced no first frame within 700 ms (black screen or startup failure). The owned process will be cleaned up; the GPU reservation stays held until exit is verified.\n\nRetry Play after checking the title runtime/prefix, or Return to Library. Moonlight disconnect is kept separate from Quit.\n\nNo reservation remains held; Retry Play starts a fresh session or Return to Library.",
+  "playText": "Retry Play",
+  "returnText": "← Return to Library",
+  "focusedId": "arcade-return-library",
+  "focusedOutline": "solid 4px",
+  "hasHostPathLeak": false,
+  "errors": [],
+  "screenshot": {
+    "file": "lifecycle-failure-ui.png",
+    "bytes": 538570,
+    "sha256": "2e9d1634c348c35a37e88a3c734f0fd8836b1a87546b233d41916ce5209f276f"
+  }
+}
