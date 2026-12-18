@@ -1,11 +1,14 @@
 //! Native Loam/MCP client for the canonical Geode connector broker.
 //!
-//! The broker performs the provider call. This module only sends the typed
-//! context (issuer/subject/principal/tenant/project, explicit grants, current
-//! consent) and projects the broker's consent-filtered tool catalog over MCP.
-//! No provider token crosses this boundary.
+//! The broker performs the provider call and validates the signed delegation.
+//! This module never decodes identity, tenant, consent, or grant claims from a
+//! local file or caller-authored context: it forwards the signed delegation
+//! token presented to the authenticated MCP request and projects the broker's
+//! consent-filtered tool catalog. No provider token crosses this boundary.
 
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,6 +16,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
+const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
@@ -107,17 +111,17 @@ impl GeodeConnectorClient {
         })
     }
 
-    pub fn status(&self, context: &Value) -> Result<BrokerReply, ConnectorClientError> {
-        self.request(json!({"op": "connector_status", "context": context}))
+    pub fn status(&self, delegation: &str) -> Result<BrokerReply, ConnectorClientError> {
+        self.request(json!({"op": "connector_status", "delegation": delegation}))
     }
 
-    pub fn list(&self, context: &Value) -> Result<BrokerReply, ConnectorClientError> {
-        self.request(json!({"op": "connector_list", "context": context}))
+    pub fn list(&self, delegation: &str) -> Result<BrokerReply, ConnectorClientError> {
+        self.request(json!({"op": "connector_list", "delegation": delegation}))
     }
 
     pub fn invoke(
         &self,
-        context: &Value,
+        delegation: &str,
         provider: &str,
         operation: &str,
         arguments: &Value,
@@ -125,7 +129,7 @@ impl GeodeConnectorClient {
     ) -> Result<BrokerReply, ConnectorClientError> {
         let mut body = json!({
             "op": "connector_invoke",
-            "context": context,
+            "delegation": delegation,
             "provider": provider,
             "operation": operation,
             "arguments": arguments,
@@ -142,15 +146,34 @@ pub fn mcp_tool_name(capability_id: &str) -> String {
     capability_id.replace('.', "_")
 }
 
+fn resolve_delegation(request: &Value, supplied: Option<&str>) -> Option<String> {
+    if let Some(value) = supplied.map(str::trim).filter(|value| !value.is_empty()) {
+        return Some(value.to_owned());
+    }
+    request
+        .get("params")
+        .and_then(|params| params.get("_meta"))
+        .and_then(|meta| meta.get("delegation"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            request
+                .get("_meta")
+                .and_then(|meta| meta.get("delegation"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
 /// Minimal JSON-RPC MCP surface over the connector broker.
 pub struct ConnectorMcp {
     client: GeodeConnectorClient,
-    context: Value,
 }
 
 impl ConnectorMcp {
-    pub fn new(client: GeodeConnectorClient, context: Value) -> Self {
-        Self { client, context }
+    pub fn new(client: GeodeConnectorClient) -> Self {
+        Self { client }
     }
 
     fn error_code(status: Option<&str>) -> i64 {
@@ -175,8 +198,8 @@ impl ConnectorMcp {
         })
     }
 
-    fn list_tools(&self) -> Result<Vec<Value>, ConnectorClientError> {
-        let reply = self.client.list(&self.context)?;
+    fn list_tools(&self, delegation: &str) -> Result<Vec<Value>, ConnectorClientError> {
+        let reply = self.client.list(delegation)?;
         if !reply.ok {
             return Err(ConnectorClientError {
                 status: reply.status,
@@ -214,7 +237,7 @@ impl ConnectorMcp {
             .collect())
     }
 
-    fn call_tool(&self, params: &Value) -> Result<Value, ConnectorClientError> {
+    fn call_tool(&self, params: &Value, delegation: &str) -> Result<Value, ConnectorClientError> {
         let name =
             params
                 .get("name")
@@ -223,7 +246,7 @@ impl ConnectorMcp {
                     status: Some("missing".into()),
                     message: "tool name is required".into(),
                 })?;
-        let reply = self.client.list(&self.context)?;
+        let reply = self.client.list(delegation)?;
         if !reply.ok {
             return Err(ConnectorClientError {
                 status: reply.status,
@@ -275,13 +298,9 @@ impl ConnectorMcp {
             .get("_meta")
             .and_then(|meta| meta.get("idempotency_key"))
             .and_then(Value::as_str);
-        let reply = self.client.invoke(
-            &self.context,
-            provider,
-            operation,
-            &arguments,
-            idempotency_key,
-        )?;
+        let reply =
+            self.client
+                .invoke(delegation, provider, operation, &arguments, idempotency_key)?;
         if !reply.ok {
             return Err(ConnectorClientError {
                 status: reply.status,
@@ -293,8 +312,14 @@ impl ConnectorMcp {
         Ok(reply.payload.unwrap_or(Value::Null))
     }
 
-    /// Handle one JSON-RPC request. Returns `None` for notifications.
-    pub fn handle_jsonrpc(&self, request: &Value) -> Option<Value> {
+    /// Handle one JSON-RPC request with a signed delegation supplied either by
+    /// the authenticated transport or request `_meta.delegation`. The broker
+    /// verifies the token; this layer never trusts an unsigned context file.
+    pub fn handle_jsonrpc(
+        &self,
+        request: &Value,
+        supplied_delegation: Option<&str>,
+    ) -> Option<Value> {
         let id = request.get("id").cloned();
         let method = request
             .get("method")
@@ -315,17 +340,33 @@ impl ConnectorMcp {
                 }
             }),
             "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
-            "tools/list" => match self.list_tools() {
-                Ok(tools) => json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {"tools": tools}
-                }),
-                Err(error) => Self::error_response(id, error.status, error.message),
-            },
+            "tools/list" => {
+                let Some(delegation) = resolve_delegation(request, supplied_delegation) else {
+                    return Some(Self::error_response(
+                        id,
+                        Some("unauthorized".into()),
+                        "signed delegation token is required".into(),
+                    ));
+                };
+                match self.list_tools(&delegation) {
+                    Ok(tools) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"tools": tools}
+                    }),
+                    Err(error) => Self::error_response(id, error.status, error.message),
+                }
+            }
             "tools/call" => {
+                let Some(delegation) = resolve_delegation(request, supplied_delegation) else {
+                    return Some(Self::error_response(
+                        id,
+                        Some("unauthorized".into()),
+                        "signed delegation token is required".into(),
+                    ));
+                };
                 let params = request.get("params").cloned().unwrap_or(Value::Null);
-                match self.call_tool(&params) {
+                match self.call_tool(&params, &delegation) {
                     Ok(payload) => {
                         let text =
                             serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into());
@@ -347,9 +388,10 @@ impl ConnectorMcp {
     }
 }
 
-/// Run the stdio MCP loop for the connector broker.
-pub fn serve_stdio(client: GeodeConnectorClient, context: Value) -> anyhow::Result<()> {
-    let mcp = ConnectorMcp::new(client, context);
+/// Run the stdio MCP loop. Each request must carry a signed delegation in
+/// `params._meta.delegation` (or top-level `_meta.delegation`) for tool access.
+pub fn serve_stdio(client: GeodeConnectorClient) -> anyhow::Result<()> {
+    let mcp = ConnectorMcp::new(client);
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -370,10 +412,191 @@ pub fn serve_stdio(client: GeodeConnectorClient, context: Value) -> anyhow::Resu
                 continue;
             }
         };
-        if let Some(response) = mcp.handle_jsonrpc(&request) {
+        if let Some(response) = mcp.handle_jsonrpc(&request, None) {
             writeln!(stdout, "{response}")?;
             stdout.flush()?;
         }
+    }
+    Ok(())
+}
+
+fn http_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    body: &str,
+    content_type: &str,
+) -> std::io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+) -> std::io::Result<Option<(String, String, HashMap<String, String>, Vec<u8>)>> {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    let header_end;
+    loop {
+        let read = stream.read(&mut buf)?;
+        if read == 0 {
+            return Ok(None);
+        }
+        data.extend_from_slice(&buf[..read]);
+        if data.len() > MAX_HTTP_BODY_BYTES + 64 * 1024 {
+            return Ok(None);
+        }
+        if let Some(pos) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+            header_end = pos;
+            break;
+        }
+    }
+    let headers_text = String::from_utf8_lossy(&data[..header_end]).to_string();
+    let mut lines = headers_text.lines();
+    let Some(request_line) = lines.next() else {
+        return Ok(None);
+    };
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_ascii_uppercase();
+    let path = parts.next().unwrap_or_default().to_string();
+    let mut headers = HashMap::new();
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    let content_length = headers
+        .get("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if content_length > MAX_HTTP_BODY_BYTES {
+        return Ok(None);
+    }
+    let body_start = header_end + 4;
+    while data.len() < body_start + content_length {
+        let read = stream.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..read]);
+    }
+    let body = data
+        .get(body_start..body_start + content_length.min(data.len().saturating_sub(body_start)))
+        .unwrap_or_default()
+        .to_vec();
+    Ok(Some((method, path, headers, body)))
+}
+
+fn delegation_header(headers: &HashMap<String, String>) -> Option<String> {
+    if let Some(value) = headers
+        .get("x-mycelium-delegation")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        return Some(value.to_owned());
+    }
+    headers
+        .get("authorization")
+        .and_then(|value| value.trim().strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn handle_http_connection(mut stream: TcpStream, mcp: &ConnectorMcp) {
+    let request = match read_http_request(&mut stream) {
+        Ok(Some(request)) => request,
+        _ => {
+            let _ = http_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                r#"{"error":"bad_request"}"#,
+                "application/json",
+            );
+            return;
+        }
+    };
+    let (method, path, headers, body) = request;
+    if method == "GET" && path == "/health" {
+        let _ = http_response(
+            &mut stream,
+            200,
+            "OK",
+            r#"{"ok":true,"service":"loam-mcp-connector","auth":"signed-delegation"}"#,
+            "application/json",
+        );
+        return;
+    }
+    if method != "POST" || path != "/mcp" {
+        let _ = http_response(
+            &mut stream,
+            404,
+            "Not Found",
+            r#"{"error":"not_found"}"#,
+            "application/json",
+        );
+        return;
+    }
+    let Some(delegation) = delegation_header(&headers) else {
+        let _ = http_response(
+            &mut stream,
+            401,
+            "Unauthorized",
+            r#"{"error":"unauthorized","message":"signed delegation token required"}"#,
+            "application/json",
+        );
+        return;
+    };
+    let request: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(error) => {
+            let response = json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {"code": -32700, "message": format!("parse error: {error}")}
+            });
+            let _ = http_response(
+                &mut stream,
+                400,
+                "Bad Request",
+                &response.to_string(),
+                "application/json",
+            );
+            return;
+        }
+    };
+    match mcp.handle_jsonrpc(&request, Some(&delegation)) {
+        Some(response) => {
+            let _ = http_response(
+                &mut stream,
+                200,
+                "OK",
+                &response.to_string(),
+                "application/json",
+            );
+        }
+        None => {
+            let _ = http_response(&mut stream, 204, "No Content", "", "application/json");
+        }
+    }
+}
+
+/// Serve an authenticated MCP HTTP surface. Requests to `/mcp` must carry a
+/// short-lived signed delegation in `Authorization: Bearer` or
+/// `x-mycelium-delegation`; the broker verifies the signature and claims.
+pub fn serve_http(client: GeodeConnectorClient, bind: &str) -> anyhow::Result<()> {
+    let listener = TcpListener::bind(bind)?;
+    let mcp = std::sync::Arc::new(ConnectorMcp::new(client));
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let mcp = std::sync::Arc::clone(&mcp);
+        std::thread::spawn(move || handle_http_connection(stream, &mcp));
     }
     Ok(())
 }
@@ -384,12 +607,20 @@ mod tests {
     use std::io::BufReader;
     use std::sync::{Arc, Mutex};
 
-    fn fake_broker(reply: Value) -> (tempfile::TempDir, PathBuf, std::thread::JoinHandle<()>) {
+    fn fake_broker(
+        reply: Value,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        std::thread::JoinHandle<()>,
+        Arc<Mutex<Vec<Value>>>,
+    ) {
         use std::os::unix::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("geode.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_thread = Arc::clone(&seen);
         let thread = std::thread::spawn(move || {
             for stream in listener.incoming().take(8) {
                 let Ok(stream) = stream else { continue };
@@ -399,17 +630,17 @@ mod tests {
                     continue;
                 }
                 let request: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
-                seen.lock().unwrap().push(request);
+                seen_thread.lock().unwrap().push(request);
                 let mut stream = stream;
                 let body = format!("{}\n", reply);
                 let _ = stream.write_all(body.as_bytes());
             }
         });
-        (dir, socket, thread)
+        (dir, socket, thread, seen)
     }
 
     #[test]
-    fn maps_broker_tool_to_mcp_and_never_returns_token() {
+    fn maps_broker_tool_to_mcp_and_forwards_signed_delegation_only() {
         let tool_reply = json!({
             "ok": true,
             "payload": {
@@ -437,12 +668,12 @@ mod tests {
                 "replayed": false
             }
         });
-        // Broker is called twice per tools/call (discovery then invoke), so use
-        // a tiny stateful listener.
         use std::os::unix::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("geode.sock");
         let listener = UnixListener::bind(&socket).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_thread = Arc::clone(&seen);
         let thread = std::thread::spawn(move || {
             for stream in listener.incoming().take(3) {
                 let Ok(mut stream) = stream else { continue };
@@ -450,6 +681,7 @@ mod tests {
                 let mut line = String::new();
                 let _ = reader.read_line(&mut line);
                 let request: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
+                seen_thread.lock().unwrap().push(request.clone());
                 let reply = if request.get("op").and_then(Value::as_str) == Some("connector_invoke")
                 {
                     call_reply.clone()
@@ -460,18 +692,12 @@ mod tests {
             }
         });
         let client = GeodeConnectorClient::new(&socket);
-        let context = json!({
-            "issuer":"https://idp.example.test",
-            "subject":"subject-a",
-            "principal":"alice@example.test",
-            "tenant":"tenant-a",
-            "scopes":["mcp:read"],
-            "grants":[{"provider":"github","kind":"personal","owner_kind":"user","owner_id":"alice@example.test"}],
-            "consent":[{"resource":"connectors","operations":["*"],"revision":1}]
-        });
-        let mcp = ConnectorMcp::new(client, context);
+        let mcp = ConnectorMcp::new(client);
         let list = mcp
-            .handle_jsonrpc(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}))
+            .handle_jsonrpc(
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+                Some("signed-delegation-token"),
+            )
             .unwrap();
         assert_eq!(list["result"]["tools"][0]["name"], "github_identity");
         assert_eq!(
@@ -479,35 +705,61 @@ mod tests {
             true
         );
         let call = mcp
-            .handle_jsonrpc(&json!({
-                "jsonrpc":"2.0","id":2,"method":"tools/call",
-                "params":{"name":"github_identity","arguments":{}}
-            }))
+            .handle_jsonrpc(
+                &json!({
+                    "jsonrpc":"2.0","id":2,"method":"tools/call",
+                    "params":{"name":"github_identity","arguments":{}},
+                    "_meta":{"delegation":"signed-delegation-token"}
+                }),
+                None,
+            )
             .unwrap();
         assert_eq!(
             call["result"]["structuredContent"]["data"]["login"],
             "fixture"
         );
         assert!(!call.to_string().contains("access_token"));
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["delegation"] == "signed-delegation-token")
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.get("context").is_none())
+        );
         let _ = thread;
     }
 
     #[test]
-    fn typed_denial_status_is_preserved_in_mcp_error() {
-        let (dir, socket, thread) = fake_broker(json!({
+    fn missing_delegation_is_denied_before_broker_and_denial_status_preserved() {
+        let (dir, socket, thread, seen) = fake_broker(json!({
             "ok": false,
             "status": "revoked",
             "error": "connector status revoked: revoked"
         }));
-        let mcp = ConnectorMcp::new(
-            GeodeConnectorClient::new(&socket),
-            json!({"issuer":"i","subject":"s","principal":"p","tenant":"t"}),
-        );
-        let response = mcp
-            .handle_jsonrpc(&json!({"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}))
+        let mcp = ConnectorMcp::new(GeodeConnectorClient::new(&socket));
+        let missing = mcp
+            .handle_jsonrpc(
+                &json!({"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}),
+                None,
+            )
             .unwrap();
-        assert_eq!(response["error"]["code"], -32006);
-        assert_eq!(response["error"]["data"]["status"], "revoked");
+        assert_eq!(missing["error"]["code"], -32003);
+        assert_eq!(missing["error"]["data"]["status"], "unauthorized");
+        assert!(seen.lock().unwrap().is_empty());
+
+        let denied = mcp
+            .handle_jsonrpc(
+                &json!({"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}),
+                Some("expired-token"),
+            )
+            .unwrap();
+        assert_eq!(denied["error"]["code"], -32006);
+        assert_eq!(denied["error"]["data"]["status"], "revoked");
         let _ = thread;
         drop(dir);
     }
