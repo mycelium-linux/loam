@@ -1646,6 +1646,10 @@ impl ArcadeLifecycleHub {
     }
 }
 
+fn session_id_title(title: &Value) -> Value {
+    title.get("id").cloned().unwrap_or(Value::Null)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1982,8 +1986,4 @@ mod tests {
             .wait_until(&sid, 1500, |s| s["cleanup_verified"] == true);
         assert_eq!(failed["reservation"]["held"], false);
     }
-}
-
-fn session_id_title(title: &Value) -> Value {
-    title.get("id").cloned().unwrap_or(Value::Null)
 }
