@@ -13,7 +13,10 @@ use std::{
     io::Read as _,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -24,6 +27,8 @@ use sha2::{Digest, Sha256};
 
 const SCHEMA: &str = "fungos.arcade.lifecycle.v1";
 const SESSION_SCHEMA: &str = "fungos.arcade.managed_session.v1";
+const STATE_SCHEMA: &str = "fungos.arcade.lifecycle.state.v2";
+const LEGACY_STATE_SCHEMA: &str = "fungos.arcade.lifecycle.state.v1";
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -48,7 +53,18 @@ fn safe_text(value: &str, limit: usize) -> String {
 
 #[cfg(target_os = "linux")]
 fn process_alive(pid: i32) -> bool {
-    pid > 0 && Path::new(&format!("/proc/{pid}")).exists()
+    if pid <= 0 {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // Zombie processes have not exited from the kernel's perspective yet, but
+    // they own no runtime/prefix resources and must not hold a reservation.
+    !text
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .is_some_and(|state| state == "Z")
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -57,7 +73,19 @@ fn process_alive(pid: i32) -> bool {
         return false;
     }
     let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    if result != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
+        return false;
+    }
+    let output = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            let state = String::from_utf8_lossy(&output.stdout);
+            !state.trim().starts_with('Z')
+        }
+        _ => false,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -84,15 +112,66 @@ fn process_start_ticks(pid: i32) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+#[cfg(target_os = "linux")]
+fn group_alive(pgid: i32) -> bool {
+    if pgid <= 0 {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some((_, rest)) = text.rsplit_once(')') else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        let Some(state) = fields.first() else {
+            continue;
+        };
+        let Some(pgrp) = fields.get(2).and_then(|value| value.parse::<i32>().ok()) else {
+            continue;
+        };
+        if pgrp == pgid && *state != "Z" {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
 fn group_alive(pgid: i32) -> bool {
     if pgid <= 0 {
         return false;
     }
     let result = unsafe { libc::kill(-pgid, 0) };
-    if result == 0 {
-        return true;
+    if result != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
+        return false;
     }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    let output = Command::new("ps").args(["-eo", "pgid=,stat="]).output();
+    match output {
+        Ok(output) if output.status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            text.lines().any(|line| {
+                let mut parts = line.split_whitespace();
+                let Some(group) = parts.next() else {
+                    return false;
+                };
+                let Some(state) = parts.next() else {
+                    return false;
+                };
+                group.parse::<i32>().ok() == Some(pgid) && !state.starts_with('Z')
+            })
+        }
+        _ => false,
+    }
 }
 
 fn signal_group(pgid: i32, signal: i32) -> bool {
@@ -115,6 +194,8 @@ pub struct LifecycleConfig {
     pub quit_grace_ms: u64,
     pub kill_grace_ms: u64,
     pub monitor_interval_ms: u64,
+    pub render_watchdog_interval_ms: u64,
+    pub render_watchdog_misses: u32,
     pub display: Option<String>,
 }
 
@@ -147,6 +228,14 @@ impl Default for LifecycleConfig {
             quit_grace_ms: 8_000,
             kill_grace_ms: 1_500,
             monitor_interval_ms: 80,
+            render_watchdog_interval_ms: std::env::var("LOAM_ARCADE_RENDER_WATCHDOG_MS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(2_000),
+            render_watchdog_misses: std::env::var("LOAM_ARCADE_RENDER_WATCHDOG_MISSES")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(3),
             display: std::env::var("DISPLAY")
                 .ok()
                 .filter(|value| !value.is_empty()),
@@ -226,6 +315,16 @@ struct ManagedSession {
     reconnect_grace_ms: u64,
     quit_grace_ms: u64,
     kill_grace_ms: u64,
+    #[serde(default)]
+    render_watchdog_interval_ms: u64,
+    #[serde(default)]
+    render_watchdog_misses: u32,
+    #[serde(default)]
+    render_watchdog_miss_count: u32,
+    #[serde(default)]
+    last_render_probe_ms: Option<u64>,
+    #[serde(default)]
+    last_frame_ok_ms: Option<u64>,
     launch_count: u32,
     reconnect_count: u32,
     cleanup_attempts: u32,
@@ -247,6 +346,8 @@ struct ManagedSession {
     cleanup_term_sent: bool,
     cleanup_kill_sent_at_ms: Option<u64>,
     cleanup_runtime_stop_called: bool,
+    #[serde(default)]
+    cleanup_last_stop_ms: Option<u64>,
     next_event_seq: u64,
 }
 
@@ -330,6 +431,10 @@ impl ManagedSession {
             "last_heartbeat_ms": self.last_heartbeat_ms,
             "first_frame_timeout_ms": self.first_frame_timeout_ms,
             "reconnect_grace_ms": self.reconnect_grace_ms,
+            "render_watchdog_interval_ms": self.render_watchdog_interval_ms,
+            "render_watchdog_misses": self.render_watchdog_misses,
+            "render_watchdog_miss_count": self.render_watchdog_miss_count,
+            "last_frame_ok_ms": self.last_frame_ok_ms,
             "launch_count": self.launch_count,
             "reconnect_count": self.reconnect_count,
             "cleanup_attempts": self.cleanup_attempts,
@@ -366,6 +471,13 @@ impl ManagedSession {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PersistedState {
+    #[serde(default)]
+    schema: String,
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    updated_at_ms: u64,
+    #[serde(default)]
     sessions: Vec<ManagedSession>,
 }
 
@@ -377,6 +489,34 @@ struct Inner {
 pub struct ArcadeLifecycleHub {
     config: LifecycleConfig,
     inner: Mutex<Inner>,
+    revision: AtomicU64,
+}
+
+#[cfg(unix)]
+struct TitleFlightGuard {
+    file: fs::File,
+}
+
+#[cfg(unix)]
+impl Drop for TitleFlightGuard {
+    fn drop(&mut self) {
+        use std::os::unix::io::AsRawFd;
+        unsafe {
+            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct TitleFlightGuard;
+
+#[derive(Debug, Clone)]
+struct PlannedCommand {
+    app_name: String,
+    argv: Vec<String>,
+    prefix: Option<String>,
+    markers: Vec<String>,
+    env: BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for ArcadeLifecycleHub {
@@ -392,24 +532,197 @@ impl std::fmt::Debug for ArcadeLifecycleHub {
     }
 }
 
+fn parse_persisted_state(bytes: &[u8]) -> std::result::Result<PersistedState, String> {
+    let state: PersistedState = serde_json::from_slice(bytes)
+        .map_err(|error| format!("invalid lifecycle state: {error}"))?;
+    if !state.schema.is_empty()
+        && state.schema != STATE_SCHEMA
+        && state.schema != LEGACY_STATE_SCHEMA
+    {
+        return Err(format!(
+            "unsupported lifecycle state schema {:?}",
+            state.schema
+        ));
+    }
+    Ok(state)
+}
+
+fn load_persisted_state(path: &Path) -> Result<(Vec<ManagedSession>, u64)> {
+    if !path.exists() {
+        return Ok((Vec::new(), 0));
+    }
+    let backup = path.with_extension("json.bak");
+    let primary = fs::read(path)
+        .map_err(|error| anyhow::anyhow!("read lifecycle state {}: {error}", path.display()))
+        .and_then(|bytes| parse_persisted_state(&bytes).map_err(anyhow::Error::msg));
+    match primary {
+        Ok(state) => Ok((state.sessions, state.revision)),
+        Err(primary_error) => {
+            if let Ok(bytes) = fs::read(&backup)
+                && let Ok(state) = parse_persisted_state(&bytes)
+            {
+                let corrupt = path.with_extension(format!("json.corrupt.{}", now_ms()));
+                let _ = fs::copy(path, &corrupt);
+                return Ok((state.sessions, state.revision));
+            }
+            Err(anyhow::anyhow!(
+                "arcade lifecycle state {} is unreadable ({primary_error}) and no valid backup exists; refusing to start with lost ownership state to avoid duplicate launches",
+                path.display()
+            ))
+        }
+    }
+}
+
+fn sync_directory(path: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = fs::File::open(path) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn shell_words(input: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in input.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            value if value.is_whitespace() => {
+                if !current.is_empty() {
+                    words.push(std::mem::take(&mut current));
+                }
+            }
+            value => current.push(value),
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn script_words(script: &str) -> Vec<String> {
+    // Best-effort token extraction for host-private wrapper configuration
+    // inference only; never used to execute the wrapper text.
+    script
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(shell_words)
+        .collect()
+}
+
+fn extract_assignment_path(text: &str, key: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let marker = format!("{key}=");
+        if !trimmed.starts_with(&marker) && !trimmed.starts_with(&format!("export {marker}")) {
+            continue;
+        }
+        let value = trimmed
+            .split_once(&marker)
+            .map(|(_, rest)| rest)
+            .unwrap_or_default()
+            .trim();
+        let candidate = if let Some((_, rest)) = value.split_once(":-") {
+            rest
+        } else {
+            value
+        };
+        let candidate = candidate.trim_start_matches(['"', '\'']);
+        let end = candidate
+            .find(['"', '\'', '}', ')', ';', ' ', '\t'])
+            .unwrap_or(candidate.len());
+        let path = candidate[..end].trim();
+        if path.starts_with('/') {
+            return Some(path.to_owned());
+        }
+    }
+    None
+}
+
+fn infer_prefix_from_tokens(tokens: &[String]) -> Option<String> {
+    for (index, token) in tokens.iter().enumerate() {
+        if token == "--prefix"
+            && let Some(value) = tokens.get(index + 1).filter(|value| value.starts_with('/'))
+        {
+            return Some(value.clone());
+        }
+        if let Some(value) = token
+            .strip_prefix("WINEPREFIX=")
+            .or_else(|| token.strip_prefix("WINE_PREFIX="))
+            && value.starts_with('/')
+        {
+            return Some(value.to_owned());
+        }
+        if token.starts_with('/')
+            && (token.contains("/prefixes/") || token.contains("/wine-prefix"))
+        {
+            return Some(token.clone());
+        }
+    }
+    None
+}
+
 impl ArcadeLifecycleHub {
     pub fn new(config: LifecycleConfig) -> Result<Arc<Self>> {
-        let sessions = if config.state_file.is_file() {
-            fs::read(&config.state_file)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<PersistedState>(&bytes).ok())
-                .map(|state| state.sessions)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        Ok(Arc::new(Self {
+        let (sessions, revision) = load_persisted_state(&config.state_file)?;
+        let hub = Arc::new(Self {
             config,
             inner: Mutex::new(Inner {
                 sessions,
                 children: HashMap::new(),
             }),
-        }))
+            revision: AtomicU64::new(revision),
+        });
+        hub.recover_persisted_state()?;
+        Ok(hub)
+    }
+
+    fn recover_persisted_state(&self) -> Result<()> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if inner.sessions.is_empty() {
+            return Ok(());
+        }
+        for session in &mut inner.sessions {
+            if session.render_watchdog_interval_ms == 0 {
+                session.render_watchdog_interval_ms = self.config.render_watchdog_interval_ms;
+            }
+            if session.render_watchdog_misses == 0 {
+                session.render_watchdog_misses = self.config.render_watchdog_misses;
+            }
+            session.event(
+                "state-recovered",
+                "durable lifecycle state loaded; reconciling owned process/prefix state",
+            );
+        }
+        // Reconcile immediately so a daemon restart never leaves a dead session
+        // blocking Play as already-running or silently drops a held reservation.
+        self.tick(&mut inner);
+        self.persist(&inner);
+        Ok(())
     }
 
     /// Start the background readiness/timeout/cleanup monitor.
@@ -438,20 +751,89 @@ impl ArcadeLifecycleHub {
         if fs::create_dir_all(parent).is_err() {
             return;
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+        let revision = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
         let state = PersistedState {
+            schema: STATE_SCHEMA.into(),
+            revision,
+            updated_at_ms: now_ms(),
             sessions: inner.sessions.clone(),
         };
         let Ok(bytes) = serde_json::to_vec_pretty(&state) else {
             return;
         };
         let tmp = parent.join(format!(".sessions.{}.tmp", std::process::id()));
-        if fs::write(&tmp, bytes).is_ok() {
+        let backup = self.config.state_file.with_extension("json.bak");
+        if self.config.state_file.is_file() {
+            let _ = fs::copy(&self.config.state_file, &backup);
+        }
+        let write_ok = (|| -> std::io::Result<()> {
+            use std::io::Write as _;
+            let mut file = fs::File::create(&tmp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
             }
-            let _ = fs::rename(&tmp, &self.config.state_file);
+            fs::rename(&tmp, &self.config.state_file)?;
+            sync_directory(parent);
+            Ok(())
+        })();
+        if write_ok.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+
+    fn acquire_title_flight(&self, title_id: &str) -> Result<TitleFlightGuard> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            use std::os::unix::io::AsRawFd;
+            let parent = self
+                .config
+                .state_file
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("lifecycle state path has no parent"))?;
+            let lock_dir = parent.join("title-locks");
+            fs::create_dir_all(&lock_dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&lock_dir, fs::Permissions::from_mode(0o700));
+            }
+            let digest = Sha256::digest(title_id.as_bytes());
+            let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            let path = lock_dir.join(format!("{name}.lock"));
+            let file = fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path)?;
+            loop {
+                let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+                if result == 0 {
+                    break;
+                }
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                return Err(anyhow::anyhow!("acquire title launch lock: {error}"));
+            }
+            Ok(TitleFlightGuard { file })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = title_id;
+            Ok(TitleFlightGuard)
         }
     }
 
@@ -565,7 +947,7 @@ impl ArcadeLifecycleHub {
         );
     }
 
-    fn plan_app_command(&self, title: &Value) -> Option<(String, Vec<String>, Option<String>)> {
+    fn plan_app_command(&self, title: &Value) -> Option<PlannedCommand> {
         let root = self.config.session_root.as_ref()?;
         let entries = fs::read_dir(root).ok()?;
         let wanted_apps: Vec<String> = title
@@ -607,7 +989,7 @@ impl ArcadeLifecycleHub {
                 if !matched {
                     continue;
                 }
-                let Some(argv) = app
+                let detached = app
                     .get("detached")
                     .and_then(Value::as_array)
                     .and_then(|items| {
@@ -617,16 +999,86 @@ impl ArcadeLifecycleHub {
                             .map(ToOwned::to_owned)
                             .collect();
                         (!parts.is_empty()).then_some(parts)
-                    })
-                else {
+                    });
+                let cmd = app
+                    .get("cmd")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                if detached.is_none() && cmd.is_none() {
                     continue;
-                };
-                let prefix = if argv.len() >= 3 && argv.get(1).map(String::as_str) == Some("wine") {
-                    Some(argv[2].clone())
+                }
+                let mut prefix = None;
+                let mut markers: Vec<String> = Vec::new();
+                let mut env: BTreeMap<String, String> = BTreeMap::new();
+                env.insert("LOAM_LIFECYCLE_MANAGED".into(), "1".into());
+                env.insert("CANVAS_SESSION_MANAGED".into(), "1".into());
+                let argv = if let Some(argv) = detached {
+                    if argv.len() >= 3 && argv.get(1).map(String::as_str) == Some("wine") {
+                        prefix = Some(argv[2].clone());
+                    }
+                    if prefix.is_none() {
+                        prefix = infer_prefix_from_tokens(&argv);
+                    }
+                    for part in argv.iter().skip(1) {
+                        if part.starts_with('/') {
+                            markers.push(part.clone());
+                        }
+                    }
+                    argv
                 } else {
-                    None
+                    let cmd = cmd.unwrap().to_owned();
+                    let tokens = shell_words(&cmd);
+                    if let Some(first) = tokens.first() {
+                        if first.starts_with('/') {
+                            markers.push(first.clone());
+                        }
+                        for token in tokens.iter().skip(1) {
+                            if token.starts_with('/') {
+                                markers.push(token.clone());
+                            }
+                        }
+                        let path = Path::new(first);
+                        if path.is_file()
+                            && path
+                                .metadata()
+                                .map(|meta| meta.len() <= 512 * 1024)
+                                .unwrap_or(false)
+                            && let Ok(script) = fs::read_to_string(path)
+                        {
+                            if let Some(value) = extract_assignment_path(&script, "WINE_PREFIX")
+                                .or_else(|| extract_assignment_path(&script, "WINEPREFIX"))
+                            {
+                                prefix = Some(value);
+                            }
+                            if prefix.is_none() {
+                                prefix = infer_prefix_from_tokens(&script_words(&script));
+                            }
+                            if let Some(game) = extract_assignment_path(&script, "GAME") {
+                                markers.push(game);
+                            }
+                            if script.contains("SUNSHINE_LOG")
+                                || script.contains("CLIENT DISCONNECTED")
+                            {
+                                // Loam owns reconnect grace and scoped cleanup. A
+                                // legacy wrapper watchdog must not tear the game down
+                                // before the managed reconnect window expires.
+                                env.insert("SUNSHINE_LOG".into(), "/dev/null".into());
+                            }
+                        }
+                    }
+                    vec!["/bin/sh".to_owned(), "-c".to_owned(), cmd]
                 };
-                return Some((name.to_owned(), argv, prefix));
+                // Stable de-duplication keeps busy matching deterministic.
+                let mut seen = HashSet::new();
+                markers.retain(|marker| !marker.is_empty() && seen.insert(marker.clone()));
+                return Some(PlannedCommand {
+                    app_name: name.to_owned(),
+                    argv,
+                    prefix,
+                    markers,
+                    env,
+                });
             }
         }
         None
@@ -636,9 +1088,7 @@ impl ArcadeLifecycleHub {
         &self,
         session_id: &str,
         title: &Value,
-        app_name: &str,
-        argv: &[String],
-        prefix: Option<&str>,
+        planned: &PlannedCommand,
     ) -> Result<(PathBuf, PathBuf)> {
         let base = self
             .config
@@ -661,11 +1111,13 @@ impl ArcadeLifecycleHub {
             "provider": title.get("provider").cloned().unwrap_or(Value::Null),
             "store": title.get("store").cloned().unwrap_or(Value::Null),
             "adapter": title.get("launch_adapter").cloned().unwrap_or(Value::Null),
-            "app": app_name,
-            "command": argv,
+            "app": planned.app_name,
+            "command": planned.argv,
+            "markers": planned.markers,
+            "env": planned.env,
             "display": self.config.display,
             "session_dir": session_dir,
-            "cleanup_prefix": prefix,
+            "cleanup_prefix": planned.prefix,
             "session_id": session_id,
         });
         fs::write(&plan_path, serde_json::to_vec_pretty(&plan)?)?;
@@ -700,6 +1152,54 @@ impl ArcadeLifecycleHub {
             },
             "session": session.map(ManagedSession::public_json),
         })
+    }
+
+    fn probe_ready(&self, session: &ManagedSession) -> bool {
+        let Some(plan) = session.plan_path.as_ref() else {
+            return false;
+        };
+        self.runtime_command("probe", Path::new(plan))
+            .and_then(|mut command| command.status().ok())
+            .is_some_and(|status| status.success())
+    }
+
+    fn check_render_watchdog(&self, session: &mut ManagedSession, now: u64) -> bool {
+        if !session.process_running() {
+            return false;
+        }
+        let interval = session.render_watchdog_interval_ms.max(20);
+        if session
+            .last_render_probe_ms
+            .is_some_and(|last| now.saturating_sub(last) < interval)
+        {
+            return false;
+        }
+        session.last_render_probe_ms = Some(now);
+        if self.probe_ready(session) {
+            session.render_watchdog_miss_count = 0;
+            session.last_frame_ok_ms = Some(now);
+            return false;
+        }
+        session.render_watchdog_miss_count = session.render_watchdog_miss_count.saturating_add(1);
+        let threshold = session.render_watchdog_misses.max(1);
+        if session.render_watchdog_miss_count < threshold {
+            return false;
+        }
+        let failure = FailureInfo::new(
+            "render-lost",
+            &format!(
+                "{} rendered a first frame but the display is now black/blank or unavailable after {} consecutive probes. Audio may still be playing; the owned process and scoped prefix will be cleaned up while the reservation stays held until exit is verified.",
+                session.title, threshold
+            ),
+            "Quit or Retry Play after checking the runtime/display; Return to Library keeps the session cleanup explicit.",
+        );
+        session.failure = Some(failure);
+        session.event(
+            "render-lost",
+            "post-ready render watchdog observed consecutive black/blank/missing frames",
+        );
+        self.begin_cleanup(session, "render-lost");
+        true
     }
 
     fn tick(&self, inner: &mut Inner) {
@@ -769,6 +1269,9 @@ impl ArcadeLifecycleHub {
                         if ready {
                             session.first_frame_seen = true;
                             session.ready_at_ms = Some(now);
+                            session.last_frame_ok_ms = Some(now);
+                            session.last_render_probe_ms = Some(now);
+                            session.render_watchdog_miss_count = 0;
                             session.status = if session.client_attached {
                                 "ready"
                             } else {
@@ -809,6 +1312,8 @@ impl ArcadeLifecycleHub {
                         );
                         self.begin_cleanup(session, "game-exited");
                         changed = true;
+                    } else {
+                        changed |= self.check_render_watchdog(session, now);
                     }
                 }
                 "detached" => {
@@ -833,6 +1338,8 @@ impl ArcadeLifecycleHub {
                         );
                         self.begin_cleanup(session, "reconnect-grace-expired");
                         changed = true;
+                    } else {
+                        changed |= self.check_render_watchdog(session, now);
                     }
                 }
                 "stopping" | "cleanup-pending" => {
@@ -847,6 +1354,16 @@ impl ArcadeLifecycleHub {
                 self.persist(inner);
             }
         }
+    }
+
+    fn runtime_verify_clean(&self, session: &ManagedSession) -> bool {
+        if !self.runtime_configured() {
+            return true;
+        }
+        let Some(plan) = session.plan_path.as_ref() else {
+            return true;
+        };
+        self.run_runtime_status("verify-clean", Path::new(plan)) == Some(0)
     }
 
     fn begin_cleanup(&self, session: &mut ManagedSession, reason: &str) {
@@ -898,6 +1415,7 @@ impl ArcadeLifecycleHub {
             && let Some(plan) = session.plan_path.as_ref()
         {
             session.cleanup_runtime_stop_called = true;
+            session.cleanup_last_stop_ms = Some(now_ms());
             let _ = self.run_runtime_status("stop", Path::new(plan));
             session.event(
                 "scoped-runtime-stop",
@@ -967,13 +1485,57 @@ impl ArcadeLifecycleHub {
             !still_same && !group
         });
         if verified {
+            if !self.runtime_verify_clean(session) {
+                // The owned process group is gone, but the runtime still sees a
+                // scoped marker/prefix process (e.g. escaped Wine helper). Retry
+                // the scoped stop hook while holding the reservation; never
+                // release on an unverified cleanup.
+                let now = now_ms();
+                if session
+                    .cleanup_last_stop_ms
+                    .is_none_or(|last| now.saturating_sub(last) >= 500)
+                    && let Some(plan) = session.plan_path.as_ref()
+                {
+                    session.cleanup_last_stop_ms = Some(now);
+                    let _ = self.run_runtime_status("stop", Path::new(plan));
+                    session.event(
+                        "scoped-stop-retry",
+                        "scoped runtime stop retried while verifying prefix cleanup",
+                    );
+                    changed = true;
+                }
+                let elapsed = now.saturating_sub(session.cleanup_started_at_ms.unwrap_or(now));
+                let limit = session
+                    .quit_grace_ms
+                    .saturating_add(session.kill_grace_ms)
+                    .saturating_add(2_000);
+                if elapsed >= limit {
+                    session.status = "cleanup-pending".into();
+                    session.failure = Some(FailureInfo {
+                        code: "cleanup-incomplete".into(),
+                        message: format!(
+                            "{} process group exited but scoped prefix/marker cleanup could not be verified; the GPU reservation remains held.",
+                            session.title
+                        ),
+                        action: "Retry cleanup with Quit or inspect the owned prefix process table; Return to Library is safe.".into(),
+                        retryable: true,
+                        cleanup_required: true,
+                    });
+                    session.event(
+                        "cleanup-unverified",
+                        "runtime verify-clean still detected scoped prefix/marker processes",
+                    );
+                    changed = true;
+                }
+                return changed;
+            }
             session.cleanup_verified = true;
             session.ended_at_ms = Some(now);
             session.client_attached = false;
             session.reconnect_deadline_ms = None;
             session.event(
                 "cleanup-verified",
-                "owned process and process group verified exited",
+                "owned process, process group and scoped prefix cleanup verified exited",
             );
             let reason = session
                 .cleanup_reason
@@ -1119,6 +1681,7 @@ impl ArcadeLifecycleHub {
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.tick(&mut inner);
         let catalog = self.reconcile_library(library, &mut inner);
         let sessions: Vec<Value> = inner
             .sessions
@@ -1142,6 +1705,8 @@ impl ArcadeLifecycleHub {
                 "first_frame_timeout_ms": self.config.first_frame_timeout_ms,
                 "reconnect_grace_ms": self.config.reconnect_grace_ms,
                 "quit_grace_ms": self.config.quit_grace_ms,
+                "render_watchdog_interval_ms": self.config.render_watchdog_interval_ms,
+                "render_watchdog_misses": self.config.render_watchdog_misses,
                 "reservation_kind": "gpu.lease",
             },
             "catalog": catalog,
@@ -1159,10 +1724,30 @@ impl ArcadeLifecycleHub {
     }
 
     pub fn play(&self, library: &Value, title_id: &str) -> Value {
+        // Durable per-title single-flight lock: concurrent threads serialize on
+        // the hub mutex, while a second daemon/process is excluded by this lock
+        // before any preflight or spawn can happen.
+        let _flight = match self.acquire_title_flight(title_id) {
+            Ok(guard) => guard,
+            Err(error) => {
+                return Self::failure_result(
+                    None,
+                    FailureInfo {
+                        code: "single-flight-lock-unavailable".into(),
+                        message: format!("Could not acquire the per-title launch lock: {error}"),
+                        action: "Inspect the host lifecycle state directory permissions, then Retry Play.".into(),
+                        retryable: true,
+                        cleanup_required: false,
+                    },
+                    "single-flight-lock-unavailable",
+                );
+            }
+        };
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.tick(&mut inner);
         let catalog = self.reconcile_library(library, &mut inner);
         let title_obj = library
             .get("titles")
@@ -1200,6 +1785,8 @@ impl ArcadeLifecycleHub {
                     session.reconnect_deadline_ms = None;
                     session.reconnect_count += 1;
                     session.last_heartbeat_ms = Some(now);
+                    session.render_watchdog_miss_count = 0;
+                    session.last_render_probe_ms = Some(now);
                     session.status = if session.first_frame_seen {
                         "ready".into()
                     } else {
@@ -1257,7 +1844,7 @@ impl ArcadeLifecycleHub {
                 "runtime-unconfigured",
             );
         }
-        let Some((app_name, argv, prefix)) = self.plan_app_command(&title) else {
+        let Some(planned) = self.plan_app_command(&title) else {
             self.persist(&inner);
             return Self::failure_result(
                 None,
@@ -1275,25 +1862,24 @@ impl ArcadeLifecycleHub {
             "arc-{}",
             random_hex(12).unwrap_or_else(|_| format!("{}", now_ms()))
         );
-        let (session_dir, plan_path) =
-            match self.write_plan(&session_id, &title, &app_name, &argv, prefix.as_deref()) {
-                Ok(paths) => paths,
-                Err(error) => {
-                    self.persist(&inner);
-                    return Self::failure_result(
-                        None,
-                        FailureInfo {
-                            code: "runtime-plan-write-failed".into(),
-                            message: format!("Could not prepare private lifecycle plan: {error}"),
-                            action: "Check host lifecycle state directory permissions, then retry."
-                                .into(),
-                            retryable: true,
-                            cleanup_required: false,
-                        },
-                        "runtime-plan-write-failed",
-                    );
-                }
-            };
+        let (session_dir, plan_path) = match self.write_plan(&session_id, &title, &planned) {
+            Ok(paths) => paths,
+            Err(error) => {
+                self.persist(&inner);
+                return Self::failure_result(
+                    None,
+                    FailureInfo {
+                        code: "runtime-plan-write-failed".into(),
+                        message: format!("Could not prepare private lifecycle plan: {error}"),
+                        action: "Check host lifecycle state directory permissions, then retry."
+                            .into(),
+                        retryable: true,
+                        cleanup_required: false,
+                    },
+                    "runtime-plan-write-failed",
+                );
+            }
+        };
         // Preflight check: detects existing unmanaged process/prefix before any
         // duplicate launch. Nonzero exit 3 means busy.
         if let Some(status) = self.run_runtime_status("check", &plan_path)
@@ -1366,6 +1952,11 @@ impl ArcadeLifecycleHub {
             reconnect_grace_ms: self.config.reconnect_grace_ms,
             quit_grace_ms: self.config.quit_grace_ms,
             kill_grace_ms: self.config.kill_grace_ms,
+            render_watchdog_interval_ms: self.config.render_watchdog_interval_ms,
+            render_watchdog_misses: self.config.render_watchdog_misses,
+            render_watchdog_miss_count: 0,
+            last_render_probe_ms: None,
+            last_frame_ok_ms: None,
             launch_count: 1,
             reconnect_count: 0,
             cleanup_attempts: 0,
@@ -1379,7 +1970,7 @@ impl ArcadeLifecycleHub {
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
                 title_present: true,
-                sunshine_app_name: Some(app_name),
+                sunshine_app_name: Some(planned.app_name.clone()),
                 sunshine_app_present: true,
                 reconciled_at_ms: now,
             },
@@ -1389,12 +1980,13 @@ impl ArcadeLifecycleHub {
             start_ticks: None,
             plan_path: Some(plan_path.to_string_lossy().into_owned()),
             session_dir: Some(session_dir.to_string_lossy().into_owned()),
-            cleanup_prefix: prefix,
+            cleanup_prefix: planned.prefix.clone(),
             cleanup_reason: None,
             cleanup_started_at_ms: None,
             cleanup_term_sent: false,
             cleanup_kill_sent_at_ms: None,
             cleanup_runtime_stop_called: false,
+            cleanup_last_stop_ms: None,
             next_event_seq: 0,
         };
         session.event(
@@ -1417,9 +2009,14 @@ impl ArcadeLifecycleHub {
                     "LOAM_LIFECYCLE_DISPLAY",
                     self.config.display.as_deref().unwrap_or(""),
                 )
+                .env("LOAM_LIFECYCLE_MANAGED", "1")
+                .env("CANVAS_SESSION_MANAGED", "1")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
+            for (key, value) in &planned.env {
+                command.env(key, value);
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;
@@ -1603,6 +2200,7 @@ impl ArcadeLifecycleHub {
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.tick(&mut inner);
         let catalog = self.reconcile_library(library, &mut inner);
         self.persist(&inner);
         let sessions: Vec<Value> = inner
@@ -1620,6 +2218,8 @@ impl ArcadeLifecycleHub {
                 "first_frame_timeout_ms": self.config.first_frame_timeout_ms,
                 "reconnect_grace_ms": self.config.reconnect_grace_ms,
                 "quit_grace_ms": self.config.quit_grace_ms,
+                "render_watchdog_interval_ms": self.config.render_watchdog_interval_ms,
+                "render_watchdog_misses": self.config.render_watchdog_misses,
             },
             "catalog": catalog,
             "sessions": sessions,
@@ -1692,6 +2292,22 @@ mod tests {
     }
 
     fn setup(first_frame_timeout_ms: u64, reconnect_grace_ms: u64, quit_grace_ms: u64) -> Fixture {
+        setup_with(
+            first_frame_timeout_ms,
+            reconnect_grace_ms,
+            quit_grace_ms,
+            2_000,
+            3,
+        )
+    }
+
+    fn setup_with(
+        first_frame_timeout_ms: u64,
+        reconnect_grace_ms: u64,
+        quit_grace_ms: u64,
+        render_watchdog_interval_ms: u64,
+        render_watchdog_misses: u32,
+    ) -> Fixture {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().to_path_buf();
         let fixture = root.join("arcade-lifecycle-fixture.py");
@@ -1703,6 +2319,8 @@ mod tests {
         let apps = json!({"apps": [
             {"name": "Fixture Ready", "detached": [fixture, "noop"]},
             {"name": "Fixture Black", "detached": [fixture, "noop"]},
+            {"name": "Fixture Black Audio", "detached": [fixture, "noop"]},
+            {"name": "Fixture Render Loss", "detached": [fixture, "noop"]},
             {"name": "Fixture Ignore", "detached": [fixture, "noop"]},
             {"name": "Fixture Busy", "detached": [fixture, "noop"]},
             {"name": "Fixture Other", "detached": [fixture, "noop"]}
@@ -1725,12 +2343,16 @@ mod tests {
             quit_grace_ms,
             kill_grace_ms: 180,
             monitor_interval_ms: 60_000,
+            render_watchdog_interval_ms,
+            render_watchdog_misses,
             display: None,
         });
         let hub = ArcadeLifecycleHub::new(config).unwrap();
         let lib = library(json!([
             {"id": "ready-fixture", "title": "Ready Fixture", "app": "Fixture Ready", "managed_apps": ["Fixture Ready"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "black-screen-fixture", "title": "Black Screen Fixture", "app": "Fixture Black", "managed_apps": ["Fixture Black"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
+            {"id": "black-audio-fixture", "title": "Black Audio Fixture", "app": "Fixture Black Audio", "managed_apps": ["Fixture Black Audio"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
+            {"id": "render-loss-fixture", "title": "Render Loss Fixture", "app": "Fixture Render Loss", "managed_apps": ["Fixture Render Loss"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "ignore-term-fixture", "title": "Ignore Term Fixture", "app": "Fixture Ignore", "managed_apps": ["Fixture Ignore"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "busy-fixture", "title": "Busy Fixture", "app": "Fixture Busy", "managed_apps": ["Fixture Busy"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"}
         ]));
@@ -2012,5 +2634,214 @@ mod tests {
             .hub
             .wait_until(&sid, 1500, |s| s["cleanup_verified"] == true);
         assert_eq!(failed["reservation"]["held"], false);
+    }
+
+    #[test]
+    fn black_screen_with_audio_times_out_and_cleans_up() {
+        let f = setup(320, 300, 180);
+        let started = play(&f.hub, &f.library, "black-audio-fixture");
+        assert_eq!(started["ok"], true);
+        let sid = session_id(&started);
+        let session_dir = f.state_root.join("sessions").join(&sid);
+        let audio_active = session_dir.join("fixture-audio-active");
+        let deadline = now_ms() + 1500;
+        while !audio_active.exists() && now_ms() < deadline {
+            f.hub.tick_now();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            audio_active.exists(),
+            "fixture did not simulate active audio: {audio_active:?}"
+        );
+        let failed = f.hub.wait_until(&sid, 2500, |s| {
+            s["status"] == "failed" && s["cleanup_verified"] == true
+        });
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["failure"]["code"], "first-frame-timeout");
+        assert_eq!(failed["failure"]["reservation_held"], false);
+        assert_eq!(failed["cleanup_verified"], true);
+        assert_eq!(failed["reservation"]["held"], false);
+        let events = event_order(&failed);
+        assert!(
+            events.iter().position(|e| e == "cleanup-verified").unwrap()
+                < events
+                    .iter()
+                    .position(|e| e == "reservation-released")
+                    .unwrap()
+        );
+    }
+
+    #[test]
+    fn render_watchdog_after_ready_fails_actionably_and_cleans_up() {
+        let f = setup_with(5000, 300, 180, 60, 2);
+        let started = play(&f.hub, &f.library, "render-loss-fixture");
+        assert_eq!(started["ok"], true);
+        let sid = session_id(&started);
+        let ready = f.hub.wait_until(&sid, 3000, |s| s["status"] == "ready");
+        assert_eq!(ready["status"], "ready");
+        let failed = f.hub.wait_until(&sid, 5000, |s| {
+            s["status"] == "failed" && s["cleanup_verified"] == true
+        });
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["failure"]["code"], "render-lost");
+        assert!(
+            failed["failure"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Audio may still be playing")
+        );
+        assert_eq!(failed["failure"]["reservation_held"], false);
+        assert_eq!(failed["cleanup_verified"], true);
+        assert_eq!(failed["reservation"]["held"], false);
+        let events = event_order(&failed);
+        assert!(events.iter().any(|e| e == "render-lost"));
+        assert!(
+            events.iter().position(|e| e == "cleanup-verified").unwrap()
+                < events
+                    .iter()
+                    .position(|e| e == "reservation-released")
+                    .unwrap()
+        );
+    }
+
+    #[test]
+    fn durable_state_recovers_live_session_after_restart_and_releases_after_exit() {
+        let f = setup(1500, 300, 180);
+        let started = play(&f.hub, &f.library, "ready-fixture");
+        let sid = session_id(&started);
+        let ready = f.hub.wait_until(&sid, 1500, |s| s["status"] == "ready");
+        assert_eq!(ready["status"], "ready");
+        let persisted: Value =
+            serde_json::from_slice(&fs::read(&f.hub.config.state_file).unwrap()).unwrap();
+        assert_eq!(persisted["schema"], STATE_SCHEMA);
+        assert!(persisted["revision"].as_u64().unwrap() >= 1);
+        assert_eq!(persisted["sessions"][0]["session_id"], sid.as_str());
+
+        // Recreate the hub from the durable state file while the process remains
+        // alive, simulating a daemon restart without losing ownership.
+        let restarted = ArcadeLifecycleHub::new(f.hub.config.clone()).unwrap();
+        let recovered = restarted.status(&f.library, Some("ready-fixture"));
+        assert_eq!(recovered["sessions"][0]["session_id"], sid.as_str());
+        assert_eq!(recovered["sessions"][0]["process_owned"], true);
+        assert_eq!(recovered["sessions"][0]["launch_count"], 1);
+        assert!(
+            event_order(&recovered["sessions"][0])
+                .iter()
+                .any(|event| event == "state-recovered")
+        );
+        let stopped = restarted.quit(&sid).unwrap();
+        assert_eq!(stopped["ok"], true);
+        assert_eq!(stopped["session"]["status"], "stopped");
+        assert_eq!(stopped["session"]["cleanup_verified"], true);
+        assert_eq!(stopped["session"]["reservation"]["held"], false);
+    }
+
+    #[test]
+    fn corrupt_durable_state_fails_closed_and_backup_state_recovers() {
+        let f = setup(700, 300, 180);
+        let state_file = f.hub.config.state_file.clone();
+        fs::write(&state_file, b"{not valid json").unwrap();
+        assert!(
+            ArcadeLifecycleHub::new(f.hub.config.clone()).is_err(),
+            "corrupt lifecycle state without backup must fail closed"
+        );
+        let backup = state_file.with_extension("json.bak");
+        let valid = json!({
+            "schema": STATE_SCHEMA,
+            "revision": 7,
+            "updated_at_ms": now_ms(),
+            "sessions": []
+        });
+        fs::write(&backup, serde_json::to_vec(&valid).unwrap()).unwrap();
+        let restarted = ArcadeLifecycleHub::new(f.hub.config.clone()).unwrap();
+        let sessions = restarted.status(&f.library, None);
+        assert_eq!(sessions["sessions"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn cmd_wrapper_plan_extracts_prefix_markers_and_managed_env() {
+        let f = setup(700, 300, 180);
+        let root = f._temp.path();
+        let wrapper = root.join("wrapper.sh");
+        let prefix = root.join("prefixes/house-party");
+        let game = root.join("HouseParty.exe");
+        fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/bash\nWINE_PREFIX=\"${{WINE_PREFIX:-{}}}\nGAME=\"{}\"\n# SUNSHINE_LOG CLIENT DISCONNECTED watchdog\n",
+                prefix.display(),
+                game.display()
+            ),
+        )
+        .unwrap();
+        let apps_path = root.join("session-root/arcade/apps.json");
+        let mut apps: Value = serde_json::from_slice(&fs::read(&apps_path).unwrap()).unwrap();
+        let items = apps["apps"].as_array_mut().unwrap();
+        items.push(json!({"name": "Fixture Wrapper", "cmd": wrapper.to_string_lossy()}));
+        fs::write(&apps_path, serde_json::to_vec(&apps).unwrap()).unwrap();
+        let title = json!({
+            "id": "wrapper-fixture",
+            "title": "Wrapper Fixture",
+            "app": "Fixture Wrapper",
+            "managed_apps": ["Fixture Wrapper"],
+            "provider": "fixture",
+            "store": "standalone",
+            "launch_adapter": "fixture"
+        });
+        let planned = f.hub.plan_app_command(&title).unwrap();
+        assert_eq!(
+            planned.prefix.as_deref(),
+            Some(prefix.to_string_lossy().as_ref())
+        );
+        assert!(
+            planned
+                .markers
+                .contains(&wrapper.to_string_lossy().into_owned())
+        );
+        assert!(
+            planned
+                .markers
+                .contains(&game.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            planned.env.get("SUNSHINE_LOG").map(String::as_str),
+            Some("/dev/null")
+        );
+        assert_eq!(
+            planned
+                .env
+                .get("LOAM_LIFECYCLE_MANAGED")
+                .map(String::as_str),
+            Some("1")
+        );
+
+        // A stale process carrying the wrapper marker must be refused as an
+        // existing unmanaged instance and must not be signalled by preflight.
+        let mut stale = Command::new("/bin/bash")
+            .arg("-c")
+            .arg("sleep 30; :")
+            .arg(wrapper.to_string_lossy().into_owned())
+            .spawn()
+            .unwrap();
+        let stale_pid = stale.id() as i32;
+        let prod_runtime = root.join("canvas-session-lifecycle.py");
+        fs::write(
+            &prod_runtime,
+            include_str!("../../../scripts/canvas-session-lifecycle.py"),
+        )
+        .unwrap();
+        fs::set_permissions(&prod_runtime, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut config = f.hub.config.clone();
+        config.runtime = Some(prod_runtime);
+        let prod_hub = Arc::new(ArcadeLifecycleHub::new(config).unwrap());
+        let mut lib = f.library.clone();
+        lib["titles"].as_array_mut().unwrap().push(title.clone());
+        let refused = prod_hub.play(&lib, "wrapper-fixture");
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["failure"]["code"], "existing-unmanaged-instance");
+        assert_eq!(refused["action"], "existing-unmanaged-instance");
+        assert!(process_alive(stale_pid));
+        let _ = stale.kill();
+        let _ = stale.wait();
     }
 }
