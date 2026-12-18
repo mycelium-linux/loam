@@ -108,6 +108,7 @@ mod policy;
 pub mod principal_host;
 #[cfg(feature = "records")]
 pub mod records_host;
+pub mod registration;
 #[cfg(feature = "wasi")]
 mod service;
 pub mod spore;
