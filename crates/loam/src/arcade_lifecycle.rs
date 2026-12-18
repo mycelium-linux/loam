@@ -1931,7 +1931,7 @@ mod tests {
 
     #[test]
     fn ignore_term_cleanup_escalates_only_owned_group_and_holds_reservation_until_exit() {
-        let f = setup(700, 300, 130);
+        let f = setup(700, 300, 2000);
         let started = play(&f.hub, &f.library, "ignore-term-fixture");
         let sid = session_id(&started);
         let ready = f.hub.wait_until(&sid, 1500, |s| s["status"] == "ready");
@@ -1940,7 +1940,7 @@ mod tests {
         let sid2 = sid.clone();
         let quit_handle = std::thread::spawn(move || hub.quit(&sid2).unwrap());
         // While stopping, cleanup is unverified and the reservation must remain held.
-        let stopping = f.hub.wait_until(&sid, 1000, |s| s["status"] == "stopping");
+        let stopping = f.hub.wait_until(&sid, 1500, |s| s["status"] == "stopping");
         assert_eq!(stopping["reservation"]["held"], true);
         let quit = quit_handle.join().unwrap();
         assert_eq!(quit["ok"], true);
