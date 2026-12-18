@@ -263,6 +263,10 @@ pub struct Options {
     pub arcade_lifecycle_reconnect_grace_ms: Option<u64>,
     /// Graceful cleanup wait before scoped SIGKILL.
     pub arcade_lifecycle_quit_grace_ms: Option<u64>,
+    /// Post-ready render watchdog probe interval.
+    pub arcade_lifecycle_render_watchdog_ms: Option<u64>,
+    /// Consecutive render watchdog misses before failure/cleanup.
+    pub arcade_lifecycle_render_watchdog_misses: Option<u32>,
     /// `soil:streams` listeners. Built without a transport feature they are
     /// reported and skipped, not fatal: a host may be configured for a stream
     /// it was not compiled to serve.
@@ -300,6 +304,8 @@ impl Options {
             arcade_lifecycle_first_frame_timeout_ms: None,
             arcade_lifecycle_reconnect_grace_ms: None,
             arcade_lifecycle_quit_grace_ms: None,
+            arcade_lifecycle_render_watchdog_ms: None,
+            arcade_lifecycle_render_watchdog_misses: None,
             stream: None,
         }
     }
@@ -402,6 +408,12 @@ pub fn serve(options: Options) -> Result<()> {
             }
             if let Some(grace) = options.arcade_lifecycle_quit_grace_ms {
                 lifecycle_config.quit_grace_ms = grace;
+            }
+            if let Some(interval) = options.arcade_lifecycle_render_watchdog_ms {
+                lifecycle_config.render_watchdog_interval_ms = interval;
+            }
+            if let Some(misses) = options.arcade_lifecycle_render_watchdog_misses {
+                lifecycle_config.render_watchdog_misses = misses;
             }
             let hub = crate::arcade_lifecycle::ArcadeLifecycleHub::new(lifecycle_config)?;
             hub.start()?;

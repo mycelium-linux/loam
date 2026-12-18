@@ -32,6 +32,21 @@ def proc_cmdline(pid):
         return []
 
 
+def proc_environ(pid):
+    try:
+        raw = Path(f"/proc/{pid}/environ").read_bytes()
+        return [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+    except Exception:
+        return []
+
+
+def proc_cwd(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except Exception:
+        return ""
+
+
 def busy_for_plan(plan):
     prefix = plan.get("cleanup_prefix") or ""
     command = plan.get("command") or []
@@ -39,20 +54,24 @@ def busy_for_plan(plan):
         return True
     me = os.getpid()
     parent = os.getppid()
-    # Match the concrete executable/content paths from the live Sunshine
-    # command against other processes' argv. Wrapper .sh/.py paths are ignored
-    # because the detached child runs the underlying exe/content; this catches
-    # stale Wine/exe processes that escaped a previous Moonlight launch without
-    # signalling or trusting an unowned process.
+    # Concrete executable/content paths plus wrapper markers. This catches
+    # stale Wine/exe and wrapper/cmd processes that escaped a previous launch
+    # without signalling or trusting an unowned process.
     paths = []
+    for part in plan.get("markers") or []:
+        if isinstance(part, str) and part.startswith("/") and part != prefix:
+            paths.append(part)
     for part in command[1:]:
         if not isinstance(part, str) or not part.startswith("/"):
             continue
-        if part.endswith((".sh", ".py")):
+        if part.endswith((".sh", ".py")) and part not in paths:
+            # Detached adapter/script paths are not title markers; cmd wrapper
+            # script paths are explicitly included in plan.markers.
             continue
         if part == prefix:
             continue
-        paths.append(part)
+        if part not in paths:
+            paths.append(part)
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
@@ -62,13 +81,26 @@ def busy_for_plan(plan):
         argv = proc_cmdline(pid)
         if not argv:
             continue
+        env = proc_environ(pid)
         joined = "\0".join(argv)
-        if prefix and prefix in joined:
+        env_joined = "\0".join(env)
+        cwd = proc_cwd(pid)
+        if prefix and (
+            prefix in joined
+            or f"WINEPREFIX={prefix}" in env_joined
+            or f"WINE_PREFIX={prefix}" in env_joined
+            or cwd == prefix
+            or cwd.startswith(prefix + "/")
+        ):
             return True
         if any(path in joined for path in paths):
             return True
+        if any(path in cwd for path in paths):
+            return True
         # Wine command lines may show the Windows path with backslashes.
         if any(part.replace("/", "\\") in joined for part in paths):
+            return True
+        if any(path in env_joined for path in paths):
             return True
     return False
 
@@ -160,6 +192,8 @@ def main():
     plan = read_plan(plan_path)
     if cmd == "check":
         return 3 if busy_for_plan(plan) else 0
+    if cmd == "verify-clean":
+        return 0 if not busy_for_plan(plan) else 3
     if cmd == "probe":
         return 0 if probe_plan(plan) else 1
     if cmd == "stop":
@@ -171,6 +205,8 @@ def main():
         env = os.environ.copy()
         if plan.get("display"):
             env["DISPLAY"] = str(plan["display"])
+        for key, value in (plan.get("env") or {}).items():
+            env[str(key)] = str(value)
         os.execvpe(str(command[0]), [str(part) for part in command], env)
     return 2
 

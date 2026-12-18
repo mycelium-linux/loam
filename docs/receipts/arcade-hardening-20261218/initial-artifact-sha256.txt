@@ -1,0 +1,2 @@
+6d5393d06b2943b59877da6c239b278e901b72ca08b0eefe013a9572a4da269d  /Users/ajmwagar/artifacts/arcade-hardening-1218/loam
+5b8ea2d2e761e273ec4bf6b04269028cd5fcf6f4cf0ab97422d8adc6b336d4e3  /Users/ajmwagar/artifacts/arcade-hardening-1218/loamd

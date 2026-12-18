@@ -10,6 +10,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -37,9 +38,15 @@ def main():
             return 3
         return 0
 
+    if cmd == "verify-clean":
+        return 0
+
     if cmd == "probe":
-        if "black-screen" in title_id:
+        if "black-screen" in title_id or "black-audio" in title_id:
             return 1
+        if "render-loss" in title_id:
+            black_after = session_dir / "fixture-black-after"
+            return 0 if ready_file.exists() and not black_after.exists() else 1
         return 0 if ready_file.exists() else 1
 
     if cmd == "stop":
@@ -58,7 +65,18 @@ def main():
             )
         stopping = {"now": False}
         ignore_term = "ignore-term" in title_id
-        black_screen = "black-screen" in title_id
+        black_screen = "black-screen" in title_id or "black-audio" in title_id
+        render_loss = "render-loss" in title_id
+
+        if "black-audio" in title_id:
+            (session_dir / "fixture-audio-active").write_text(
+                json.dumps({"synthetic_audio": True, "at": time.time()}) + "\n"
+            )
+            with (session_dir / "fixture-audio.log").open("a") as audio:
+                for beat in range(20):
+                    audio.write(json.dumps({"beat": beat, "at": time.time()}) + "\n")
+                    audio.flush()
+                    time.sleep(0.02)
 
         def on_term(_signum, _frame):
             if ignore_term:
@@ -71,6 +89,11 @@ def main():
             time.sleep(0.05)
             if not stopping["now"]:
                 ready_file.write_text("ready\n")
+            if render_loss:
+                def blackout():
+                    time.sleep(1.20)
+                    (session_dir / "fixture-black-after").write_text("black\n")
+                threading.Thread(target=blackout, daemon=True).start()
         if not black_screen and ignore_term:
             time.sleep(0.05)
             ready_file.write_text("ready\n")

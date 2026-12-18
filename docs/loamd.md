@@ -290,7 +290,9 @@ loamd ... \
   --arcade-lifecycle-display :94 \
   --arcade-first-frame-timeout-ms 30000 \
   --arcade-reconnect-grace-ms 15000 \
-  --arcade-quit-grace-ms 8000
+  --arcade-quit-grace-ms 8000 \
+  --arcade-render-watchdog-ms 2000 \
+  --arcade-render-watchdog-misses 3
 ```
 
 Runtime plans and process identifiers are host-private. Host authority covers:
@@ -299,18 +301,32 @@ Runtime plans and process identifiers are host-private. Host authority covers:
   reuses the same owned process; a detached session within the reconnect grace
   reattaches (`Reconnect`, no second launch). Preflight `check` refuses a
   duplicate when an unmanaged process/prefix is already active.
+- **Durable state / per-title single-flight:** session state is written
+  atomically with `fsync` and a backup, loaded with schema validation, and
+  reconciled immediately on daemon restart; corrupt state fails closed rather
+  than losing ownership. A per-title file lock plus persisted active session
+  serializes concurrent/repeated Play across threads/processes, and preflight
+  covers both `detached` and `cmd` Sunshine entries including wrapper markers
+  and inferred Wine prefixes. Unmanaged wrapper/prefix processes are refused
+  without signalling, and a managed wrapper watchdog's own disconnect cleanup
+  is neutralized via `SUNSHINE_LOG=/dev/null` so Loam owns the reconnect grace.
 - **Per-title ownership:** each session stores its own process group,
   PID/start-time identity, private plan, session directory and optional
   Wine/Proton prefix. Cleanup signals only that owned process group and calls
   the scoped prefix stop hook; unrelated processes are never signalled.
+  Terminal verification also runs the runtime `verify-clean` marker/prefix
+  scan (retrying the scoped stop hook while holding the reservation) before
+  marking cleanup verified.
 - **Reconnect vs Quit:** `detach` marks a client disconnect while the owned
   process/reservation remain held during the reconnect grace. Reconnect Play
   resumes the same session; grace expiry triggers scoped cleanup. `quit` is an
   explicit stop request.
-- **Readiness/first-frame timeout and actionable UI:** `probe` must observe a
+- **Readiness/render watchdog and actionable UI:** `probe` must observe a
   non-black frame (and no fatal-error dialog) before `ready`; timeout produces
   `first-frame-timeout` with message/action, retryable Play and Return to
-  Library. The Soil/Mu detail page renders Play / Reconnect / Retry Play,
+  Library. After `ready`, periodic probes detect consecutive black/blank/missing
+  frames and produce actionable `render-lost` (audio may still be playing) with
+  scoped cleanup and reservation held until verified exit. The Soil/Mu detail page renders Play / Reconnect / Retry Play,
   Disconnect (keep for reconnect), Quit (clean up & release) and a
   controller-focusable Return to Library; transient states use HTTP Refresh
   rather than a JavaScript application.
@@ -343,11 +359,13 @@ POST /title/<id>/play|detach|quit         Soil/Mu form actions
 ```
 
 The disposable fixture (`scripts/arcade-lifecycle-fixture.py`) and production
-bridge (`scripts/canvas-session-lifecycle.py`) cover black-screen timeout,
-duplicate/concurrent Play, busy preflight, quit/retry, detach/reconnect,
-disconnect expiry, SIGTERM escalation, scoped unrelated-process preservation,
-catalog/app reconciliation and reservation ordering without launching a real
-game or touching personal saves.
+bridge (`scripts/canvas-session-lifecycle.py`) cover black-screen and
+black-screen-with-active-audio timeout, post-ready render loss, repeated/
+concurrent Play, stale-instance busy preflight (including wrapper marker and
+prefix), durable restart recovery/backup fail-closed, quit/retry,
+detach/reconnect, disconnect expiry, SIGTERM escalation, scoped unrelated-
+process preservation, catalog/app reconciliation and reservation ordering
+without launching a real game or touching personal saves.
 
 ## Control
 

@@ -161,6 +161,8 @@ fn parse_options(args: &[String]) -> Result<Options> {
     let mut arcade_lifecycle_first_frame_timeout_ms = None;
     let mut arcade_lifecycle_reconnect_grace_ms = None;
     let mut arcade_lifecycle_quit_grace_ms = None;
+    let mut arcade_lifecycle_render_watchdog_ms = None;
+    let mut arcade_lifecycle_render_watchdog_misses = None;
     let stream = config.stream.clone();
     let mut roots_from_cli = false;
 
@@ -350,6 +352,24 @@ fn parse_options(args: &[String]) -> Result<Options> {
                 );
                 i += 2;
             }
+            "--arcade-render-watchdog-ms" => {
+                arcade_lifecycle_render_watchdog_ms = Some(
+                    args.get(i + 1)
+                        .context("--arcade-render-watchdog-ms N")?
+                        .parse()
+                        .context("--arcade-render-watchdog-ms N")?,
+                );
+                i += 2;
+            }
+            "--arcade-render-watchdog-misses" => {
+                arcade_lifecycle_render_watchdog_misses = Some(
+                    args.get(i + 1)
+                        .context("--arcade-render-watchdog-misses N")?
+                        .parse()
+                        .context("--arcade-render-watchdog-misses N")?,
+                );
+                i += 2;
+            }
             other => bail!("unknown loamd option {other}"),
         }
     }
@@ -414,6 +434,8 @@ fn parse_options(args: &[String]) -> Result<Options> {
         arcade_lifecycle_first_frame_timeout_ms,
         arcade_lifecycle_reconnect_grace_ms,
         arcade_lifecycle_quit_grace_ms,
+        arcade_lifecycle_render_watchdog_ms,
+        arcade_lifecycle_render_watchdog_misses,
         stream,
     })
 }
