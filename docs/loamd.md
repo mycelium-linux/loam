@@ -278,6 +278,77 @@ directly to the live UDP edge. Chromium's local-network-access check also needs
 the documented headless flag; a normal browser may prompt for local network
 permission when connecting to the LAN endpoint.
 
+### Managed Arcade session lifecycle
+
+Loam owns the canonical managed session lifecycle separate from the read-only
+library projection. Configure it with:
+
+```sh
+loamd ... \
+  --arcade-lifecycle-runtime /path/to/canvas-session-lifecycle.py \
+  --arcade-lifecycle-state ~/.local/state/loam/arcade-lifecycle/sessions.json \
+  --arcade-lifecycle-display :94 \
+  --arcade-first-frame-timeout-ms 30000 \
+  --arcade-reconnect-grace-ms 15000 \
+  --arcade-quit-grace-ms 8000
+```
+
+Runtime plans and process identifiers are host-private. Host authority covers:
+
+- **Idempotent Play:** one active session per title. Concurrent/repeated Play
+  reuses the same owned process; a detached session within the reconnect grace
+  reattaches (`Reconnect`, no second launch). Preflight `check` refuses a
+  duplicate when an unmanaged process/prefix is already active.
+- **Per-title ownership:** each session stores its own process group,
+  PID/start-time identity, private plan, session directory and optional
+  Wine/Proton prefix. Cleanup signals only that owned process group and calls
+  the scoped prefix stop hook; unrelated processes are never signalled.
+- **Reconnect vs Quit:** `detach` marks a client disconnect while the owned
+  process/reservation remain held during the reconnect grace. Reconnect Play
+  resumes the same session; grace expiry triggers scoped cleanup. `quit` is an
+  explicit stop request.
+- **Readiness/first-frame timeout and actionable UI:** `probe` must observe a
+  non-black frame (and no fatal-error dialog) before `ready`; timeout produces
+  `first-frame-timeout` with message/action, retryable Play and Return to
+  Library. The Soil/Mu detail page renders Play / Reconnect / Retry Play,
+  Disconnect (keep for reconnect), Quit (clean up & release) and a
+  controller-focusable Return to Library; transient states use HTTP Refresh
+  rather than a JavaScript application.
+- **Scoped cleanup and verified exit:** cleanup sends SIGTERM to the owned
+  process group, calls the runtime `stop` hook (Wine `wineserver -k` scoped to
+  the plan's prefix), waits the grace window, then escalates SIGKILL only to
+  the owned group. State becomes stopped/failed only after process identity
+  and group exit are verified; failures become `cleanup-pending` with
+  actionable retry.
+- **Reservation release only on actual end:** a `gpu.lease` reservation token
+  is acquired at Play and remains held through detach, stopping and unverified
+  cleanup; it is released only after verified exit (with events ordered
+  `cleanup-verified` before `reservation-released`). An optional
+  `--arcade-lifecycle-reservation-hook` receives acquire/release only around
+  that lifecycle.
+- **Live Sunshine catalog reconciliation:** every Play/status/template
+  projection re-reads the live library projection and managed Sunshine
+  `apps.json` files. Missing title or lost Sunshine app fails the session with
+  `catalog-title-missing` / `sunshine-app-missing` and scoped cleanup, never a
+  cached second registry.
+
+API routes (private web route grants `soil:records` + `soil:vfs`):
+
+```text
+GET  /api/arcade/sessions                 reconciled state + sessions
+POST /api/arcade/session/play             {"title_id":"..."} idempotent Play
+POST /api/arcade/session/detach           {"session_id":"..."} disconnect grace
+POST /api/arcade/session/quit             {"session_id":"..."} explicit quit
+POST /title/<id>/play|detach|quit         Soil/Mu form actions
+```
+
+The disposable fixture (`scripts/arcade-lifecycle-fixture.py`) and production
+bridge (`scripts/canvas-session-lifecycle.py`) cover black-screen timeout,
+duplicate/concurrent Play, busy preflight, quit/retry, detach/reconnect,
+disconnect expiry, SIGTERM escalation, scoped unrelated-process preservation,
+catalog/app reconciliation and reservation ordering without launching a real
+game or touching personal saves.
+
 ## Control
 
 The same binary is the local control client:

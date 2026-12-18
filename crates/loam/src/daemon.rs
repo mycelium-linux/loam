@@ -249,6 +249,20 @@ pub struct Options {
     pub wt_public_url: Option<String>,
     /// Encoder binary for the disposable NVENC test pattern.
     pub ffmpeg_bin: Option<PathBuf>,
+    /// Canonical Soil/Loam managed session lifecycle runtime script.
+    pub arcade_lifecycle_runtime: Option<PathBuf>,
+    /// Host-private lifecycle session state file.
+    pub arcade_lifecycle_state: Option<PathBuf>,
+    /// Optional reservation acquire/release hook.
+    pub arcade_lifecycle_reservation_hook: Option<PathBuf>,
+    /// Display handed to the canonical lifecycle runtime plan.
+    pub arcade_lifecycle_display: Option<String>,
+    /// First-frame readiness timeout override.
+    pub arcade_lifecycle_first_frame_timeout_ms: Option<u64>,
+    /// Reconnect grace after client detach.
+    pub arcade_lifecycle_reconnect_grace_ms: Option<u64>,
+    /// Graceful cleanup wait before scoped SIGKILL.
+    pub arcade_lifecycle_quit_grace_ms: Option<u64>,
     /// `soil:streams` listeners. Built without a transport feature they are
     /// reported and skipped, not fatal: a host may be configured for a stream
     /// it was not compiled to serve.
@@ -279,6 +293,13 @@ impl Options {
             wt_listen: None,
             wt_public_url: None,
             ffmpeg_bin: None,
+            arcade_lifecycle_runtime: None,
+            arcade_lifecycle_state: None,
+            arcade_lifecycle_reservation_hook: None,
+            arcade_lifecycle_display: None,
+            arcade_lifecycle_first_frame_timeout_ms: None,
+            arcade_lifecycle_reconnect_grace_ms: None,
+            arcade_lifecycle_quit_grace_ms: None,
             stream: None,
         }
     }
@@ -352,14 +373,47 @@ pub fn serve(options: Options) -> Result<()> {
     if options.wt_listen.is_some() {
         bail!("--wt-listen requires a loam build with feature wt");
     }
+    let session_root = options.session_root.clone().or_else(|| {
+        std::env::var_os("LOAM_SESSION_ROOT")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    });
+    let arcade_lifecycle =
+        if options.arcade_lifecycle_runtime.is_some() || options.arcade_lifecycle_state.is_some() {
+            let mut lifecycle_config = crate::arcade_lifecycle::LifecycleConfig::default();
+            lifecycle_config.runtime = options
+                .arcade_lifecycle_runtime
+                .clone()
+                .or(lifecycle_config.runtime);
+            if let Some(state) = options.arcade_lifecycle_state.clone() {
+                lifecycle_config.state_file = state;
+            }
+            lifecycle_config.session_root = session_root.clone();
+            lifecycle_config.reservations_hook = options.arcade_lifecycle_reservation_hook.clone();
+            lifecycle_config.display = options
+                .arcade_lifecycle_display
+                .clone()
+                .or(lifecycle_config.display);
+            if let Some(timeout) = options.arcade_lifecycle_first_frame_timeout_ms {
+                lifecycle_config.first_frame_timeout_ms = timeout;
+            }
+            if let Some(grace) = options.arcade_lifecycle_reconnect_grace_ms {
+                lifecycle_config.reconnect_grace_ms = grace;
+            }
+            if let Some(grace) = options.arcade_lifecycle_quit_grace_ms {
+                lifecycle_config.quit_grace_ms = grace;
+            }
+            let hub = crate::arcade_lifecycle::ArcadeLifecycleHub::new(lifecycle_config)?;
+            hub.start()?;
+            Some(hub)
+        } else {
+            None
+        };
     let web_context = Arc::new(crate::web::WebContext {
         roots: options.roots.clone(),
         records: options.records.clone(),
-        session_root: options.session_root.clone().or_else(|| {
-            std::env::var_os("LOAM_SESSION_ROOT")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        }),
+        session_root,
+        arcade_lifecycle,
         soil_root: options.soil_root.clone().or_else(|| {
             std::env::var_os("SOIL_ROOT")
                 .filter(|value| !value.is_empty())

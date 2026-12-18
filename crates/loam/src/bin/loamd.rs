@@ -18,6 +18,10 @@ fn usage() -> &'static str {
                      [--mycelium-home DIR] [--no-publish-leases]
                      [--session-root DIR] [--soil-root DIR] [--soil-lang PATH]
                      [--wt-listen ADDR] [--wt-public-url URL] [--ffmpeg PATH]
+                     [--arcade-lifecycle-runtime PATH] [--arcade-lifecycle-state FILE]
+                     [--arcade-lifecycle-reservation-hook PATH] [--arcade-lifecycle-display DISPLAY]
+                     [--arcade-first-frame-timeout-ms N] [--arcade-reconnect-grace-ms N]
+                     [--arcade-quit-grace-ms N]
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
        loamd install plan|apply|update PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]... [--socket PATH]
        loamd install uninstall ID [--root DIR] [--socket PATH]
@@ -150,6 +154,13 @@ fn parse_options(args: &[String]) -> Result<Options> {
     let mut wt_listen = None;
     let mut wt_public_url = None;
     let mut ffmpeg_bin = None;
+    let mut arcade_lifecycle_runtime = None;
+    let mut arcade_lifecycle_state = None;
+    let mut arcade_lifecycle_reservation_hook = None;
+    let mut arcade_lifecycle_display = None;
+    let mut arcade_lifecycle_first_frame_timeout_ms = None;
+    let mut arcade_lifecycle_reconnect_grace_ms = None;
+    let mut arcade_lifecycle_quit_grace_ms = None;
     let stream = config.stream.clone();
     let mut roots_from_cli = false;
 
@@ -285,6 +296,60 @@ fn parse_options(args: &[String]) -> Result<Options> {
                 ffmpeg_bin = Some(PathBuf::from(args.get(i + 1).context("--ffmpeg PATH")?));
                 i += 2;
             }
+            "--arcade-lifecycle-runtime" => {
+                arcade_lifecycle_runtime = Some(PathBuf::from(
+                    args.get(i + 1).context("--arcade-lifecycle-runtime PATH")?,
+                ));
+                i += 2;
+            }
+            "--arcade-lifecycle-state" => {
+                arcade_lifecycle_state = Some(PathBuf::from(
+                    args.get(i + 1).context("--arcade-lifecycle-state FILE")?,
+                ));
+                i += 2;
+            }
+            "--arcade-lifecycle-reservation-hook" => {
+                arcade_lifecycle_reservation_hook = Some(PathBuf::from(
+                    args.get(i + 1)
+                        .context("--arcade-lifecycle-reservation-hook PATH")?,
+                ));
+                i += 2;
+            }
+            "--arcade-lifecycle-display" => {
+                arcade_lifecycle_display = Some(
+                    args.get(i + 1)
+                        .context("--arcade-lifecycle-display DISPLAY")?
+                        .clone(),
+                );
+                i += 2;
+            }
+            "--arcade-first-frame-timeout-ms" => {
+                arcade_lifecycle_first_frame_timeout_ms = Some(
+                    args.get(i + 1)
+                        .context("--arcade-first-frame-timeout-ms N")?
+                        .parse()
+                        .context("--arcade-first-frame-timeout-ms N")?,
+                );
+                i += 2;
+            }
+            "--arcade-reconnect-grace-ms" => {
+                arcade_lifecycle_reconnect_grace_ms = Some(
+                    args.get(i + 1)
+                        .context("--arcade-reconnect-grace-ms N")?
+                        .parse()
+                        .context("--arcade-reconnect-grace-ms N")?,
+                );
+                i += 2;
+            }
+            "--arcade-quit-grace-ms" => {
+                arcade_lifecycle_quit_grace_ms = Some(
+                    args.get(i + 1)
+                        .context("--arcade-quit-grace-ms N")?
+                        .parse()
+                        .context("--arcade-quit-grace-ms N")?,
+                );
+                i += 2;
+            }
             other => bail!("unknown loamd option {other}"),
         }
     }
@@ -342,6 +407,13 @@ fn parse_options(args: &[String]) -> Result<Options> {
         wt_listen,
         wt_public_url,
         ffmpeg_bin,
+        arcade_lifecycle_runtime,
+        arcade_lifecycle_state,
+        arcade_lifecycle_reservation_hook,
+        arcade_lifecycle_display,
+        arcade_lifecycle_first_frame_timeout_ms,
+        arcade_lifecycle_reconnect_grace_ms,
+        arcade_lifecycle_quit_grace_ms,
         stream,
     })
 }

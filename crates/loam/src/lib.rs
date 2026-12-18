@@ -62,6 +62,8 @@ pub(crate) fn wasmtime_config() -> wasmtime::Config {
 pub mod arcade_art;
 #[cfg(all(unix, feature = "wasi"))]
 pub mod arcade_library;
+#[cfg(all(unix, feature = "wasi"))]
+pub mod arcade_lifecycle;
 #[cfg(all(unix, feature = "wasi", feature = "wt"))]
 pub mod arcade_stream;
 #[cfg(all(unix, feature = "wasi"))]

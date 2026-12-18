@@ -9,10 +9,13 @@
 (defun arcade/or (value fallback)
   (if (nil? value) fallback value))
 
+(defun arcade/key-name (value)
+  (string-replace (str value) ":" ""))
+
 (defun arcade/get (object name)
   (if (nil? object)
       nil
-      (if (= (str (first (first object))) (str name))
+      (if (= (arcade/key-name (first (first object))) (arcade/key-name name))
           (nth 1 (first object))
           (arcade/get (rest object) name))))
 
@@ -321,6 +324,139 @@
         (arcade/fact "Authorization" (arcade/str (field title :authorization)))
         (arcade/fact "App ID" (arcade/str (field title :appid)))))))
 
+(defun arcade/lifecycle-tone (status)
+  (cond
+    ((= status "ready") "good")
+    ((= status "stopped") "good")
+    ((= status "failed") "bad")
+    ((= status "cleanup-pending") "bad")
+    ((= status "detached") "warn")
+    ((= status "stopping") "warn")
+    ((= status "waiting-for-frame") "warn")
+    (else "neutral")))
+
+(defun arcade/lifecycle-label (status)
+  (cond
+    ((= status "starting") "STARTING")
+    ((= status "waiting-for-frame") "WAITING FOR FIRST FRAME")
+    ((= status "ready") "READY / PLAYING")
+    ((= status "detached") "DETACHED · RECONNECT WINDOW")
+    ((= status "stopping") "STOPPING · CLEANUP")
+    ((= status "cleanup-pending") "CLEANUP PENDING · RESERVATION HELD")
+    ((= status "stopped") "STOPPED · VERIFIED EXIT")
+    ((= status "failed") "FAILED · ACTIONABLE")
+    (else "IDLE")))
+
+(defun arcade/lifecycle-active (session)
+  (if (nil? session)
+      #f
+      (let ((status (arcade/str (arcade/get session :status)))
+            (verified (arcade/get session :cleanup_verified)))
+        (if (= status "stopped")
+            #f
+            (if (and (= status "failed") verified)
+                #f
+                #t)))))
+
+(defun arcade/lifecycle-panel (data title)
+  (let ((id (arcade/str (field title :id)))
+        (name (arcade/str (field title :title))))
+    (let ((lc (field data :arcade_lifecycle)))
+      (let ((session (if (nil? lc) nil (arcade/get (arcade/get lc :by_title) id))))
+        (let ((status (if (nil? session) "idle" (arcade/str (arcade/or (arcade/get session :status) "unknown"))))
+              (failure (if (nil? session) nil (arcade/get session :failure)))
+              (reservation (if (nil? session) nil (arcade/get session :reservation)))
+              (catalog (if (nil? session) nil (arcade/get session :catalog)))
+              (sid (if (nil? session) "" (arcade/str (arcade/get session :session_id))))
+              (active (arcade/lifecycle-active session))
+              (runtime (if (nil? lc) nil (arcade/get lc :runtime)))
+              (runtime-ok (if (nil? runtime) #f (arcade/get runtime :configured)))
+              (play-label (if (nil? session)
+                              "Play"
+                              (if (= status "detached")
+                                  "Reconnect"
+                                  (if (= status "failed")
+                                      "Retry Play"
+                                      "Play (idempotent)")))))
+          (el "section" (list (attr :class "arcade-detail-panel arcade-lifecycle-panel")
+                              (attr :data-lifecycle-title id)
+                              (attr :data-lifecycle-status status)
+                              (attr :data-lifecycle-session sid)
+                              (attr :data-reservation-held (if (nil? reservation) #f (arcade/get reservation :held))))
+            (list
+              (el "div" (list (attr :class "arcade-section-head"))
+                (list
+                  (el "h2" nil (list (txt "Managed session")))
+                  (el "p" nil (list (txt "Host-owned idempotent Play with scoped process/prefix cleanup, first-frame timeout and reconnect-vs-quit separation. Reservation releases only after verified exit.")))))
+              (el "div" (list (attr :class "arcade-lifecycle-status"))
+                (list
+                  (ui/badge (arcade/lifecycle-label status) (arcade/lifecycle-tone status))
+                  (if runtime-ok
+                      (ui/badge "LIFECYCLE RUNTIME READY" "good")
+                      (ui/badge "LIFECYCLE RUNTIME NOT CONFIGURED" "warn"))
+                  (el "span" nil (list (txt (str "Provider " (arcade/str (arcade/or (field title :provider) "unknown")) " · " name))))))
+              (if (nil? failure)
+                  nil
+                  (el "div" (list (attr :class "arcade-failure-box")
+                                  (attr :data-failure-code (arcade/str (arcade/get failure :code)))
+                                  (attr :data-reservation-held (if (nil? reservation) #f (arcade/get reservation :held))))
+                    (list
+                      (el "strong" nil (list (txt (str "Action needed: " (arcade/str (arcade/get failure :code))))))
+                      (el "p" nil (list (txt (arcade/str (arcade/get failure :message)))))
+                      (el "p" (list (attr :class "arcade-failure-action"))
+                        (list (txt (arcade/str (arcade/get failure :action)))))
+                      (el "p" (list (attr :class "arcade-note"))
+                        (list (txt (if (arcade/get failure :reservation-held)
+                                       "GPU reservation is still held until scoped cleanup verifies process exit."
+                                       "No reservation remains held; Retry Play starts a fresh session or Return to Library.")))))))
+              (if (nil? session)
+                  (el "p" (list (attr :class "arcade-note"))
+                    (list (txt "No session has been started for this title in this host state. Play is idempotent: repeated or concurrent clicks reuse one owned process.")))
+                  (el "dl" (list (attr :class "arcade-facts arcade-lifecycle-facts"))
+                    (list
+                      (arcade/fact "Session" sid)
+                      (arcade/fact "Status" status)
+                      (arcade/fact "Launch count" (arcade/str (arcade/get session :launch_count)))
+                      (arcade/fact "Reconnect count" (arcade/str (arcade/get session :reconnect_count)))
+                      (arcade/fact "First frame" (if (arcade/get session :first_frame_seen) "seen" "not seen"))
+                      (arcade/fact "Cleanup verified" (if (arcade/get session :cleanup_verified) "yes" "no"))
+                      (arcade/fact "Reservation" (if (and (not (nil? reservation)) (arcade/get reservation :held))
+                                                     (str "held · " (arcade/str (arcade/get reservation :kind)))
+                                                     "released"))
+                      (arcade/fact "Reservation release" (if (nil? reservation) "—" (arcade/str (arcade/or (arcade/get reservation :release_reason) "—"))))
+                      (arcade/fact "Live catalog" (if (nil? catalog) "—" (if (arcade/get catalog :title_present) "reconciled" "title missing")))
+                      (arcade/fact "Sunshine app" (if (nil? catalog) "—" (if (arcade/get catalog :sunshine_app_present) "present" "missing"))))))
+              (el "div" (list (attr :class "arcade-lifecycle-actions"))
+                (list
+                  (el "form" (list (attr :method "post") (attr :action (str "/title/" id "/play")))
+                    (list (el "button" (list (attr :type "submit")
+                                             (attr :id "arcade-lifecycle-play")
+                                             (attr :class "ui-button ui-button-primary"))
+                              (list (txt play-label)))))
+                  (if active
+                      (el "form" (list (attr :method "post") (attr :action (str "/title/" id "/detach")))
+                        (list
+                          (el "input" (list (attr :type "hidden") (attr :name "session_id") (attr :value sid)) nil)
+                          (el "button" (list (attr :type "submit")
+                                             (attr :id "arcade-lifecycle-detach")
+                                             (attr :class "ui-button"))
+                            (list (txt "Disconnect · keep for reconnect")))))
+                      nil)
+                  (if active
+                      (el "form" (list (attr :method "post") (attr :action (str "/title/" id "/quit")))
+                        (list
+                          (el "input" (list (attr :type "hidden") (attr :name "session_id") (attr :value sid)) nil)
+                          (el "button" (list (attr :type "submit")
+                                             (attr :id "arcade-lifecycle-quit")
+                                             (attr :class "ui-button ui-button-danger"))
+                            (list (txt "Quit · clean up & release")))))
+                      nil)
+                  (el "a" (list (attr :href "/")
+                                (attr :id "arcade-return-library")
+                                (attr :class "ui-button arcade-return-library")
+                                (if (not (nil? failure)) (attr :autofocus #t) nil))
+                    (list (txt "← Return to Library"))))))))))))
+
 (defun arcade/detail-page (data selected-id)
   (let ((title (arcade/find-title (field data :titles) selected-id)))
     (if (nil? title)
@@ -380,6 +516,7 @@
                                               " · " (arcade/str (arcade/or (field title :provider) "unknown"))))))))))))
                 (ui/stack
                   (list
+                    (arcade/lifecycle-panel data title)
                     (if (arcade/get art :fallback)
                         (el "p" (list (attr :class "arcade-fallback-note") (attr :data-artwork-fallback "true"))
                           (list (txt (str "Official artwork unavailable for this title. Provider: "
@@ -618,6 +755,19 @@ a { color:inherit; }
   .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .arcade-detail-grid { grid-template-columns:1fr; }
 }
+.arcade-lifecycle-panel { border-color:#31404c; background:linear-gradient(180deg,#12181d,#111519); }
+.arcade-lifecycle-status { display:flex; flex-wrap:wrap; align-items:center; gap:9px; color:var(--muted); font-size:12px; }
+.arcade-lifecycle-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.arcade-lifecycle-actions form { margin:0; display:inline-flex; }
+.arcade-lifecycle-actions .ui-button, .arcade-return-library { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:38px; padding:9px 14px; border-radius:999px; border:1px solid var(--line); background:#0f1418; color:var(--text); text-decoration:none; font-size:12px; font-weight:700; letter-spacing:.02em; cursor:pointer; }
+.arcade-lifecycle-actions .ui-button-primary { background:var(--accent-2); color:#071b14; border-color:transparent; }
+.arcade-lifecycle-actions .ui-button-danger { border-color:#ff8d7a88; color:#ffb3a6; }
+.arcade-lifecycle-actions .ui-button:focus, .arcade-lifecycle-actions .ui-button:focus-visible, .arcade-return-library:focus, .arcade-return-library:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
+.arcade-failure-box { border:1px solid #ff8d7a88; border-radius:14px; background:#2a1513; padding:14px 16px; display:flex; flex-direction:column; gap:6px; }
+.arcade-failure-box strong { color:#ffc1b6; font-size:13px; letter-spacing:.02em; }
+.arcade-failure-box p { margin:0; font-size:12px; line-height:1.5; color:#f3d9d3; }
+.arcade-failure-box .arcade-failure-action { color:#ffd27a; }
+.arcade-lifecycle-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media (max-width: 700px) {
   .arcade-shell { padding:18px 14px 56px; }
   .arcade-topbar { align-items:flex-start; flex-direction:column; gap:10px; }
