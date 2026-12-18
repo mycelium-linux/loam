@@ -1,0 +1,413 @@
+{
+  "after": {
+    "artwork_coverage": 91,
+    "artwork_fallback": 4,
+    "artwork_fallbacks": [
+      {
+        "id": "house-party",
+        "provider": "itch",
+        "reason": "no verified official artwork source configured for this installed itch manifest",
+        "title": "House Party"
+      },
+      {
+        "id": "minecraft-java-1.12.2",
+        "provider": "managed-sunshine",
+        "reason": "no verified official artwork source configured for this managed Sunshine/Prism title",
+        "title": "Minecraft Java 1.12.2"
+      },
+      {
+        "id": "minecraft-java-1.8.9",
+        "provider": "managed-sunshine",
+        "reason": "no verified official artwork source configured for this managed Sunshine/Prism title",
+        "title": "Minecraft Java 1.8.9"
+      },
+      {
+        "id": "minecraft-java-26.4",
+        "provider": "managed-sunshine",
+        "reason": "no verified official artwork source configured for this managed Sunshine/Prism title",
+        "title": "Minecraft Java 26.4"
+      }
+    ],
+    "artwork_pending": 0,
+    "artwork_screenshots": 161,
+    "artwork_vfs": 42,
+    "canonical_house_party_record": {
+      "alias_merged": true,
+      "canonical_card": "house-party",
+      "entity": "game_manifest/[\"itch-house-party\"]",
+      "id": "itch-house-party",
+      "schema": "mycelium.library/canvas_game_manifest@1",
+      "sources": [
+        "catalog",
+        "canonical-records",
+        "installed-manifest",
+        "managed-sunshine"
+      ]
+    },
+    "canonical_records": 40,
+    "cards_dom": 46,
+    "catalog_games": 4,
+    "deduplicated": [
+      {
+        "alias": "itch-house-party",
+        "canonical": "house-party",
+        "reason": "canonical record house-party merged across aliases",
+        "sources": [
+          "canonical-records",
+          "installed-manifest"
+        ]
+      }
+    ],
+    "installed_titles": 46,
+    "managed_apps": 16,
+    "managed_non_title_apps": 7,
+    "managed_non_title_apps_audit": [
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Cemu 2.6 (native Linux, Vulkan)",
+        "reason": "emulator frontend, not a game title"
+      },
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Controller & Keyboard Test (SDL2)",
+        "reason": "input test fixture, not a game title"
+      },
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Desktop",
+        "reason": "desktop shell, not a game title"
+      },
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Minecraft Prism Launcher (login)",
+        "reason": "launcher/login entry, not a game title"
+      },
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Steam (login / library)",
+        "reason": "login/account entry, not a game title"
+      },
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Steam Big Picture",
+        "reason": "Steam launcher entry, not a game title"
+      },
+      {
+        "instances": [
+          "founder",
+          "arcade"
+        ],
+        "name": "Xenia Canary (native Vulkan)",
+        "reason": "emulator frontend, not a game title"
+      }
+    ],
+    "managed_title_apps": 9,
+    "managed_title_apps_audit": [
+      {
+        "app": "Cemu Space Game (open-source homebrew)",
+        "canonical": "space-game",
+        "disposition": "merged-existing"
+      },
+      {
+        "app": "House Party (itch.io / Wine)",
+        "canonical": "house-party",
+        "disposition": "merged-existing"
+      },
+      {
+        "app": "Minecraft Java 1.12.2",
+        "canonical": "minecraft-java-1.12.2",
+        "disposition": "added-managed-title"
+      },
+      {
+        "app": "Minecraft Java 1.8.9",
+        "canonical": "minecraft-java-1.8.9",
+        "disposition": "added-managed-title"
+      },
+      {
+        "app": "Minecraft Java 26.4",
+        "canonical": "minecraft-java-26.4",
+        "disposition": "added-managed-title"
+      },
+      {
+        "app": "Mount & Blade II: Bannerlord (Steam/Proton)",
+        "canonical": "steam-261550",
+        "disposition": "merged-existing"
+      },
+      {
+        "app": "RetroArch 2048 (public domain)",
+        "canonical": "2048",
+        "disposition": "merged-existing"
+      },
+      {
+        "app": "RetroArch Freedoom (open source)",
+        "canonical": "freedoom",
+        "disposition": "merged-existing"
+      },
+      {
+        "app": "Stellaris (Steam)",
+        "canonical": "steam-281990",
+        "disposition": "merged-existing"
+      }
+    ],
+    "missing_targets": [],
+    "owned_titles": 40,
+    "ready_titles": 4,
+    "records_schemas": {
+      "mycelium.library/canvas_game_manifest@1": 1,
+      "mycelium.library/steam_app@1": 39
+    },
+    "titles_api": 46
+  },
+  "auth": {
+    "authorized_status": 200,
+    "credentials_logged": false,
+    "method": "mycelium-frontdoor mTLS client certificate",
+    "route": "spore-arcade",
+    "unauthenticated_body": "client certificate required",
+    "unauthenticated_status": 403
+  },
+  "before": {
+    "artwork_coverage": 97,
+    "artwork_fallback": 1,
+    "artwork_generated": 1,
+    "artwork_vfs": 42,
+    "canonical_records": 39,
+    "cards_dom": 43,
+    "catalog_games": 4,
+    "missing_source_alias": [
+      "itch-house-party"
+    ],
+    "missing_title_ids": [
+      "minecraft-java-1.8.9",
+      "minecraft-java-1.12.2",
+      "minecraft-java-26.4"
+    ],
+    "reason": "managed Sunshine apps were not part of the Arcade union; canonical Records had no canvas_game_manifest for newly imported House Party itch manifest; House Party card present via catalog but only silent generated art fallback",
+    "records_schemas": {
+      "mycelium.library/steam_app@1": 39
+    },
+    "titles_api": 43
+  },
+  "boundaries": {
+    "active_stream_interrupted": false,
+    "credentials_logged": false,
+    "duplicate_registry": false,
+    "fabricated_art": false,
+    "fallback_explicit": true,
+    "frontdoor_modified": false,
+    "host_paths_exposed": false,
+    "missing_cards_silent": false,
+    "neo_or_paid_compute": false,
+    "personal_game_launched": false,
+    "save_access": false,
+    "sunshine_restarted_by_this_work": false
+  },
+  "branch": "feat/arcade-union-1218",
+  "browser_proof": {
+    "additional_artifact_screenshot": {
+      "bytes": 2720058,
+      "file": "arcade-union-freedoom-detail-1440.png",
+      "sha256": "e6a6f445da9798f226d803b5803fcfeaff042b45fbac2bec0cb7dd504c24e6d3"
+    },
+    "checks": {
+      "all_cards_have_explicit_provider": true,
+      "all_desktop_images_loaded": true,
+      "all_detail_images_loaded": true,
+      "all_minecraft_cards_present": true,
+      "all_mobile_images_loaded": true,
+      "all_tv_images_loaded": true,
+      "canonical_records_40_itch_alias_dedup": true,
+      "controller_focus_visible": true,
+      "coverage_42_of_46_explicit_fallback_4": true,
+      "desktop_status_200": true,
+      "detail_statuses_200": true,
+      "dom_count_46_unique": true,
+      "dom_matches_api_titles": true,
+      "fallback_cards_explicit_four": true,
+      "fallback_images_use_explicit_svg": true,
+      "house_detail_fallback_explicit": true,
+      "house_party_card_present_once": true,
+      "installed_46_owned_40_ready_4": true,
+      "inventory_missing_targets_empty": true,
+      "managed_apps_16_title_9_non_title_7": true,
+      "managed_new_minecraft_three": true,
+      "minecraft_detail_fallback_explicit": true,
+      "mobile_status_200": true,
+      "mobile_tv_dom_counts_46": true,
+      "no_browser_errors": true,
+      "no_host_path_leak": true,
+      "no_tables": true,
+      "official_detail_preserved": true,
+      "official_images_use_cid": true,
+      "tv_status_200": true
+    },
+    "passed": true,
+    "receipt": {
+      "bytes": 177474,
+      "file": "union-browser-proof.json",
+      "sha256": "76cf073019b3064600b6c7e03bf65bb16387ea409d87e0d89adac0e480f647fb"
+    },
+    "screenshots": {
+      "arcade-union-desktop-1440.png": {
+        "bytes": 4750956,
+        "file": "arcade-union-desktop-1440.png",
+        "sha256": "5116fb410c62054033df1caf5d594086c0aba1bc8e89b52475d4e4ba512b0142"
+      },
+      "arcade-union-house-party-detail-1440.png": {
+        "bytes": 468638,
+        "file": "arcade-union-house-party-detail-1440.png",
+        "sha256": "6880aa1482b619e5a77ddb1e5544c0cea59f5b1c6931737a1c86860a8729f273"
+      },
+      "arcade-union-minecraft-detail-1440.png": {
+        "bytes": 452400,
+        "file": "arcade-union-minecraft-detail-1440.png",
+        "sha256": "bee28ebcf5b5204ebf97fd1a6069f3034f48b26fc8e5078c289922ffeaaeb01a"
+      },
+      "arcade-union-mobile-390.png": {
+        "bytes": 3161358,
+        "file": "arcade-union-mobile-390.png",
+        "sha256": "dfbe9e9cc57cff614b7d17fdd7459022ed36bdf2b60dc9e1f00b8b2a3535bf15"
+      },
+      "arcade-union-tv-1920.png": {
+        "bytes": 7854590,
+        "file": "arcade-union-tv-1920.png",
+        "sha256": "edb05a02f15855b4f3ab3e9ec6b9ae4ddb1cdf8a113f0e763f5238f13af20876"
+      }
+    }
+  },
+  "code_commit": "12f6ff55fb06eb19802401cb25d021315590c0f4",
+  "date": "2026-12-18T10:40:40.006386+00:00",
+  "remaining_boundaries": [
+    "House Party and the three Prism Minecraft Java titles have no verified official artwork source configured; they render explicit provider-labelled monogram fallbacks (ART FALLBACK badge plus detail notice/reason) rather than fabricated art or omitted cards.",
+    "Managed Sunshine app names classified non-title: Desktop, Minecraft Prism Launcher (login), Cemu 2.6 native Linux, Xenia Canary, Controller & Keyboard Test (SDL2), Steam Big Picture, Steam (login / library). These are listed in audit.managed_apps.non_title_apps with reasons.",
+    "No new itch/GOG/Epic titles beyond the installed House Party itch manifest exist on Agora; canonical records read can automatically accept future canvas_game_manifest rows.",
+    "WebTransport endpoint remains the existing direct LAN UDP fixture; stream regression passed after deployment."
+  ],
+  "schema": "fpl.arcade-union.deployment.v1",
+  "service": {
+    "host": "agora-one",
+    "live_observed_pids": {
+      "arcade_sunshine": 3807352,
+      "founder_gst": 2771799,
+      "founder_sunshine": 2771552,
+      "loamd": 3879302
+    },
+    "loam_sha256": "76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18",
+    "loamd_sha256": "db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70",
+    "process": "loamd serve",
+    "sunshine_modified_or_restarted_by_this_work": false,
+    "webtransport_listen": "192.168.2.67:8798"
+  },
+  "signed_fab_ota": {
+    "channel": "arcade-union-1218",
+    "installed_digest_matches": {
+      "loam": true,
+      "loamd": true
+    },
+    "key_material_logged": false,
+    "receipt": {
+      "bytes": 4613,
+      "file": "signed-ota-qualification.json",
+      "sha256": "af465a89ef9263e4ac6039c37c0fd6032123b7d2b119684f6a84234795c3ee2a"
+    },
+    "schema": "fpl.signed-fab-ota-qualification/1",
+    "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+    "target": "x86_64-unknown-linux-gnu",
+    "version": "0.1.0-arcade-union.1218"
+  },
+  "signed_release_manifests": {
+    "loam": {
+      "manifest": {
+        "artifact_digest": "76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18",
+        "artifact_size": 69813392,
+        "channel": "arcade-union-1218",
+        "protocol_version": 1,
+        "signature": "32e8af36763089530e0d267b521a6c081103e8f35868030b7c3e308e8114f22c1bccb85d4c10f8da67aaf75c53be55e1bc9d64b0cc8554560d574d9aaece7e0a",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-union.1218"
+      },
+      "verify": "verified 0.1.0-arcade-union.1218 channel=arcade-union-1218 target=x86_64-unknown-linux-gnu digest=76c657b64de96bf411988d964d9daa6afb574ccfad70db057b12be1f5e326a18"
+    },
+    "loamd": {
+      "manifest": {
+        "artifact_digest": "db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70",
+        "artifact_size": 55308880,
+        "channel": "arcade-union-1218",
+        "protocol_version": 1,
+        "signature": "536192d78232ddc9c0c3288a7d0f5abd48b93f143a22497499fc1062d0ed541c7daf5dfb016e8577e17afb80eb49b839e193d20e2d4f060241054f009c899704",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-union.1218"
+      },
+      "verify": "verified 0.1.0-arcade-union.1218 channel=arcade-union-1218 target=x86_64-unknown-linux-gnu digest=db20618694f0524f28dc6c393f1a7feb0afca9777df50718e36e19111224fb70"
+    }
+  },
+  "signed_spore": {
+    "archive": {
+      "bytes": 81408,
+      "file": "arcade-library.spore",
+      "sha256": "52b3a48588111b142d3d466c8cdb3250cb3dd0bb453c4e2a08f7966fd387f473"
+    },
+    "generation": "8d5c7176b9fde2a25ca82ca27d7eb38055da552c82f386d19df64033bf6f85d8",
+    "installed_live": {
+      "dev": false,
+      "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+      "signature_file": "signatures/581398A72C9F8330B9530EA05870364245897A4B.asc",
+      "trust": "signed"
+    },
+    "package_digest": "a3c6db362b606c242cc84bf0186ae54ecd0c66fea488165a7c245f157614ac38",
+    "package_id": "dev.fungos.arcade.library",
+    "previous_generation": "f9531f191c7395130962ab67104ebe5c4ae33531ffa0680b2806c9fe1497fa89",
+    "schema": "fpl.arcade-union.signed-spore.v1",
+    "signature": {
+      "file": "arcade-library.spore.asc",
+      "sha256": "03352cce80681fb502df9238e20f07f0354c9cec406815e54751319e59834c25",
+      "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B",
+      "signer_uid": "fungOS release <release@fungos.dev>"
+    },
+    "version": "0.1.0"
+  },
+  "stream_regression": {
+    "audio_packets_decoded": 202,
+    "frames_decoded": 120,
+    "frames_dropped": 0,
+    "gaps": 0,
+    "input_released": true,
+    "latency_avg_ms": 3.589,
+    "passed": true,
+    "receipt": {
+      "bytes": 7950,
+      "file": "stream-regression-proof.json",
+      "sha256": "db1afdb95fa3206809febdae82d61a242b7e20e608e7d31413be412beeae2f41"
+    },
+    "rtt_avg_ms": 1.573
+  },
+  "url": "https://arcade.myc/",
+  "vfs_screenshots": {
+    "prefix": "artifacts/arcade-union-1218/web",
+    "receipt": {
+      "bytes": 2411,
+      "file": "VFS-RECEIPT.json",
+      "sha256": "45cac0f7a4a7dc601289d68bbfb5ddc59e04b4bac0154e94cf26f3be9820c95f"
+    }
+  }
+}

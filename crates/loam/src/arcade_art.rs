@@ -198,6 +198,8 @@ pub fn project_manifest(id: &str, manifest: &Value) -> Value {
         "screenshots": screenshots,
         "screenshot_count": screenshots.len(),
         "cached_at_ms": manifest.get("generated_at_ms").cloned().unwrap_or(Value::Null),
+        "fallback": false,
+        "fallback_reason": Value::Null,
     })
 }
 
@@ -252,14 +254,106 @@ pub fn pending_projection(id: &str, title: &str) -> Value {
         },
         "screenshots": [],
         "screenshot_count": 0,
+        "fallback": false,
+        "fallback_reason": Value::Null,
+    })
+}
+
+/// A title has an official hydration definition only when its id is a Steam
+/// appid record or one of the explicit verified upstream free titles. Unknown
+/// catalog/installed/managed titles must render an explicit fallback instead
+/// of being silently omitted or left in a pending state.
+pub fn can_hydrate(id: &str) -> bool {
+    let steam_appid = id.strip_prefix("steam-").is_some_and(|value| {
+        !value.is_empty() && value.len() <= 10 && value.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    steam_appid || matches!(id, "space-game" | "freedoom" | "2048")
+}
+
+/// Explicit fallback projection for a title with no verified official artwork
+/// definition. Every image URL still renders a deterministic monogram route,
+/// but the source/provider/reason are surfaced so omission is never silent.
+pub fn fallback_projection(id: &str, title: &str, provider: &str, reason: &str) -> Value {
+    let query = percent_encode(title);
+    let fallback = format!("/api/arcade/artwork/{id}.svg?title={query}");
+    json!({
+        "source": "fallback",
+        "provider": provider,
+        "verified": false,
+        "verification": Value::Null,
+        "metadata_status": Value::Null,
+        "title_match": Value::Null,
+        "official_title": Value::Null,
+        "source_page": Value::Null,
+        "license": Value::Null,
+        "authorization": Value::Null,
+        "provenance_url": Value::Null,
+        "fallback_url": fallback,
+        "portrait": {
+            "url": fallback,
+            "sm_url": fallback,
+            "lg_url": fallback,
+            "srcset": Value::Null,
+            "width": 640,
+            "height": 360,
+        },
+        "hero": {
+            "url": fallback,
+            "sm_url": fallback,
+            "lg_url": fallback,
+            "srcset": Value::Null,
+            "width": 640,
+            "height": 360,
+        },
+        "capsule": {
+            "url": fallback,
+            "sm_url": fallback,
+            "lg_url": fallback,
+            "srcset": Value::Null,
+            "width": 640,
+            "height": 360,
+        },
+        "screenshots": [],
+        "screenshot_count": 0,
+        "cached_at_ms": Value::Null,
+        "fallback": true,
+        "fallback_reason": reason,
     })
 }
 
 pub fn projection(id: &str, title: &str, manifests: &HashMap<String, Value>) -> Value {
-    manifests
-        .get(id)
-        .map(|manifest| project_manifest(id, manifest))
-        .unwrap_or_else(|| pending_projection(id, title))
+    if let Some(manifest) = manifests.get(id) {
+        project_manifest(id, manifest)
+    } else if let Some(appid) = id.strip_prefix("steam-") {
+        let provider = if appid.bytes().all(|byte| byte.is_ascii_digit()) && !appid.is_empty() {
+            "steam"
+        } else {
+            "unknown"
+        };
+        pending_projection(id, title).tap_provider(provider)
+    } else if matches!(id, "space-game" | "freedoom" | "2048") {
+        pending_projection(id, title).tap_provider("upstream")
+    } else {
+        fallback_projection(
+            id,
+            title,
+            "unknown",
+            "no verified official artwork source is configured for this title",
+        )
+    }
+}
+
+trait TapProvider {
+    fn tap_provider(self, provider: &str) -> Self;
+}
+
+impl TapProvider for Value {
+    fn tap_provider(mut self, provider: &str) -> Self {
+        if let Some(object) = self.as_object_mut() {
+            object.insert("provider".into(), Value::String(provider.to_owned()));
+        }
+        self
+    }
 }
 
 pub fn cid_from_path(path: &str) -> Option<&str> {
@@ -711,7 +805,7 @@ fn role_entry(vfs_prefix: &str, input: &RoleInput) -> Result<Value, String> {
     }))
 }
 
-fn normalize_title(value: &str) -> String {
+pub fn normalize_title(value: &str) -> String {
     let mut out = String::new();
     let mut pending_space = false;
     for ch in value.chars() {

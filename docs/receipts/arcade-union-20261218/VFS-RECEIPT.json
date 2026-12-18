@@ -1,0 +1,65 @@
+{
+  "count": 8,
+  "files": [
+    {
+      "content_id": "blake3:a9e9755715242170f552618f01569284b5846551a7329009dc39702552ec6504",
+      "path": "SHA256SUMS",
+      "size": 688,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/SHA256SUMS"
+    },
+    {
+      "content_id": "blake3:5766acff90e244ec0d2b140f18b0b717a4d40410185f6e940525cc69e1a5e287",
+      "path": "arcade-union-desktop-1440.png",
+      "size": 4750956,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/arcade-union-desktop-1440.png"
+    },
+    {
+      "content_id": "blake3:33d7662b290ad071ea2d2571bcf0612edc566a7890cf4ae89aa10e2aa47796dc",
+      "path": "arcade-union-freedoom-detail-1440.png",
+      "size": 2720058,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/arcade-union-freedoom-detail-1440.png"
+    },
+    {
+      "content_id": "blake3:f813763102d6383222dc975dc9f9133ac6300e4e42bd5f3ec54364cb0ad16374",
+      "path": "arcade-union-house-party-detail-1440.png",
+      "size": 468638,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/arcade-union-house-party-detail-1440.png"
+    },
+    {
+      "content_id": "blake3:368ea6bba0bd82a7e44fa954b617a53301e5c20ddec94cbd29ae5d524fac51e6",
+      "path": "arcade-union-minecraft-detail-1440.png",
+      "size": 452400,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/arcade-union-minecraft-detail-1440.png"
+    },
+    {
+      "content_id": "blake3:069b6a21b54f0fa889245b1386da426c971a65b1636d82bf3fa59604eeee0545",
+      "path": "arcade-union-mobile-390.png",
+      "size": 3161358,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/arcade-union-mobile-390.png"
+    },
+    {
+      "content_id": "blake3:39ce53beb01c87916802339b32e1dc9165811c6850f2fada6132dea6d0b14bca",
+      "path": "arcade-union-tv-1920.png",
+      "size": 7854590,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/arcade-union-tv-1920.png"
+    },
+    {
+      "content_id": "blake3:bec6e5ba54b35429ab947d3a17e225fde3ec572e59cda46236874631338dc726",
+      "path": "union-browser-proof.json",
+      "size": 177474,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-union-1218/web/union-browser-proof.json"
+    }
+  ],
+  "prefix": "artifacts/arcade-union-1218/web",
+  "published_at": "2026-12-18",
+  "root": "Studio VFS",
+  "schema": "mycelium.vfs-publish-receipt.v1"
+}

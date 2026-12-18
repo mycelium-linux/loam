@@ -1,0 +1,27 @@
+--- archive signature
+gpg:                using EDDSA key 581398A72C9F8330B9530EA05870364245897A4B
+gpg: Good signature from "fungOS release <release@fungos.dev>" [unknown]
+Primary key fingerprint: 5813 98A7 2C9F 8330 B953  0EA0 5870 3642 4589 7A4B
+--- installed state
+{
+  "id": "dev.fungos.arcade.library",
+  "version": "0.1.0",
+  "package_digest": "a3c6db362b606c242cc84bf0186ae54ecd0c66fea488165a7c245f157614ac38",
+  "generation": "8d5c7176b9fde2a25ca82ca27d7eb38055da552c82f386d19df64033bf6f85d8",
+  "previous": "f9531f191c7395130962ab67104ebe5c4ae33531ffa0680b2806c9fe1497fa89",
+  "dev": false,
+  "trust": "signed"
+}
+--- installed signature file
+-rw-r--r-- 1 ajmwagar ajmwagar 265 Dec 18 02:37 /home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/8d5c7176b9fde2a25ca82ca27d7eb38055da552c82f386d19df64033bf6f85d8/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+--- records book canonical manifest
+[["mycelium.library/canvas_game_inventory_run@1", 1], ["mycelium.library/canvas_game_manifest@1", 1], ["mycelium.library/steam_app@1", 39], ["mycelium.library/steam_content@1", 2], ["mycelium.library/steam_content_import@1", 1], ["mycelium.library/steam_content_lifecycle@1", 2], ["mycelium.library/steam_content_run@1", 2], ["mycelium.library/steam_fixture_file@1", 2], ["mycelium.library/steam_import@1", 1], ["mycelium.library/steam_library@1", 2], ["mycelium.library/steam_lifecycle_plan@1", 2], ["mycelium.library/steam_placement_policy@1", 5], ["mycelium.library/steam_policy_run@1", 1]]
+{"entity": "game_manifest/[\"itch-house-party\"]", "schema": "mycelium.library/canvas_game_manifest@1", "id": "itch-house-party", "title": "House Party", "store": "itch", "authorization": "installed-manifest", "has_manifest_cas": true}
+--- vfs artwork
+manifests=42
+cid_variants=576
+--- preserved pids
+    PID COMMAND
+2771552 sunshine
+2771799 gst-launch-1.0
+3879302 loamd
