@@ -169,6 +169,8 @@ pub struct InstallRecord {
     pub dev: bool,
     #[serde(default)]
     pub dependencies: Vec<DependencyPin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration: Option<crate::registration::RegistrationReceipt>,
     pub installed_at: u64,
     /// Set by `loam status` when the active generation or package link is
     /// missing. It is not persisted; a clean status leaves it absent.
@@ -517,6 +519,33 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         Some(record) => Some(record.current.clone()),
         None => None,
     };
+    let registration = if inspected.is_spore {
+        match crate::registration::build(
+            &generation_dir(&options.root, &inspected.package_dir, &generation),
+            &inspected.id,
+            &inspected.version,
+            &inspected.package_digest,
+            &generation,
+            inspected.dev,
+        ) {
+            Ok(receipt) => Some(receipt),
+            Err(error) => {
+                if created_generation {
+                    let _ = fs::remove_dir_all(generation_dir(
+                        &options.root,
+                        &inspected.package_dir,
+                        &generation,
+                    ));
+                }
+                return Err(error).context(format!(
+                    "registration failed for {} {}; installed generation was not activated",
+                    inspected.id, inspected.version
+                ));
+            }
+        }
+    } else {
+        None
+    };
     let record = InstallRecord {
         id: inspected.id.clone(),
         root: options.root.clone(),
@@ -529,6 +558,7 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         warm,
         dev: inspected.dev,
         dependencies: dependencies.clone(),
+        registration,
         installed_at: now(),
         drift: None,
     };
@@ -843,6 +873,37 @@ pub fn doctor(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Do
                         repairable: true,
                     });
                 }
+                let generation = generation_dir(root, &record.package, &record.current);
+                if crate::registration::declares_exports(&generation) {
+                    match crate::registration::build(
+                        &generation,
+                        &record.id,
+                        &known.version,
+                        &known.package_digest,
+                        &record.current,
+                        record.dev,
+                    ) {
+                        Ok(expected) => {
+                            if record.registration.as_ref() != Some(&expected) {
+                                issues.push(DoctorIssue {
+                                    id: Some(record.id.clone()),
+                                    kind: "registration_missing_or_stale".to_string(),
+                                    detail: format!(
+                                        "{} declares CLI/MCP exports but its managed registration receipt is missing or stale; run loam repair to register them",
+                                        record.id
+                                    ),
+                                    repairable: true,
+                                });
+                            }
+                        }
+                        Err(error) => issues.push(DoctorIssue {
+                            id: Some(record.id.clone()),
+                            kind: "registration_failed".to_string(),
+                            detail: format!("{error:#}"),
+                            repairable: false,
+                        }),
+                    }
+                }
             }
             Err((kind, detail)) => {
                 issues.push(DoctorIssue {
@@ -950,7 +1011,41 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
                     activate(root, &record.package, &record.current)?;
                     actions.push(format!("relink_current:{install_id}:{}", record.current));
                     if !repaired.contains(&known) {
-                        repaired.push(known);
+                        repaired.push(known.clone());
+                    }
+                }
+                let generation = generation_dir(root, &record.package, &record.current);
+                if crate::registration::declares_exports(&generation) {
+                    match crate::registration::build(
+                        &generation,
+                        &record.id,
+                        &known.version,
+                        &known.package_digest,
+                        &record.current,
+                        record.dev,
+                    ) {
+                        Ok(expected) => {
+                            let changed = state
+                                .installs
+                                .get(&install_id)
+                                .and_then(|current| current.registration.as_ref())
+                                != Some(&expected);
+                            if changed {
+                                if let Some(current) = state.installs.get_mut(&install_id) {
+                                    current.registration = Some(expected);
+                                }
+                                actions.push(format!("register_exports:{install_id}"));
+                            }
+                        }
+                        Err(error) => {
+                            actions.push(format!("registration_failed:{install_id}"));
+                            remaining.push(DoctorIssue {
+                                id: Some(install_id.clone()),
+                                kind: "registration_failed".to_string(),
+                                detail: format!("{error:#}"),
+                                repairable: false,
+                            });
+                        }
                     }
                 }
             }
@@ -966,6 +1061,33 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
                         current.version = known.version.clone();
                         current.package_digest = known.package_digest.clone();
                         current.installed_at = now();
+                    }
+                    let generation = generation_dir(root, &record.package, &previous);
+                    if crate::registration::declares_exports(&generation) {
+                        match crate::registration::build(
+                            &generation,
+                            &record.id,
+                            &known.version,
+                            &known.package_digest,
+                            &previous,
+                            record.dev,
+                        ) {
+                            Ok(expected) => {
+                                if let Some(current) = state.installs.get_mut(&install_id) {
+                                    current.registration = Some(expected);
+                                }
+                                actions.push(format!("register_exports:{install_id}"));
+                            }
+                            Err(error) => {
+                                actions.push(format!("registration_failed:{install_id}"));
+                                remaining.push(DoctorIssue {
+                                    id: Some(install_id.clone()),
+                                    kind: "registration_failed".to_string(),
+                                    detail: format!("{error:#}"),
+                                    repairable: false,
+                                });
+                            }
+                        }
                     }
                     actions.push(format!(
                         "restore_previous_known_good:{install_id}:{previous}"
@@ -1242,6 +1364,20 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         command::warm_entry(entry, &final_package)
             .with_context(|| format!("warm rollback command {}", entry.name))?;
     }
+    let registration = if previous_package.join("spore.toml").is_file()
+        || previous_package.join("spore.soil").is_file()
+    {
+        Some(crate::registration::build(
+            &previous_package,
+            &record.id,
+            &previous_version,
+            &previous_digest,
+            &previous,
+            record.dev,
+        )?)
+    } else {
+        None
+    };
     activate(root, &record.package, &previous)?;
 
     let rolled_back = InstallRecord {
@@ -1251,6 +1387,7 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         package_digest: previous_digest,
         composition_key: previous_composition,
         warm: !entries.is_empty(),
+        registration,
         installed_at: now(),
         drift: None,
         ..record
@@ -1860,6 +1997,149 @@ mod tests {
         assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
         let rolled = rollback(root.path(), &first.id).unwrap();
         assert_eq!(rolled.generation, first.generation);
+    }
+
+    fn registration_package(root: &Path, version: &str) -> PathBuf {
+        let package = root.join("journals");
+        fs::create_dir_all(package.join("mcp")).unwrap();
+        fs::create_dir_all(package.join("ipc")).unwrap();
+        fs::write(package.join("module.wasm"), component_bytes()).unwrap();
+        fs::write(package.join("ipc/provider.py"), b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(
+            package.join("spore.toml"),
+            format!(
+                r#"schema = 1
+[spore]
+id = "dev.test.journals"
+name = "journals"
+version = "{version}"
+license = "MIT"
+summary = "registration lifecycle fixture"
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+[module]
+path = "module.wasm"
+[launch]
+default = "canvas"
+surfaces = ["canvas"]
+[assets.mcp]
+path = "mcp/provider.json"
+media_type = "application/json"
+[grants]
+"soil:journals.control" = "read"
+[[actions]]
+id = "journals.list"
+title = "List"
+input = "soil:journals.control/list@0.3.1"
+requires = ["soil:journals.control"]
+expose = ["mcp"]
+idempotent = true
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(
+            package.join("mcp/provider.json"),
+            format!(
+                r#"{{
+  "schema": "mycelium.mcp.provider.v1",
+  "id": "journals",
+  "version": "{version}",
+  "tenant": "fpl",
+  "command": "ipc/provider.py",
+  "spore": {{"id": "dev.test.journals", "allow_unsigned_dev": true}},
+  "operations": [{{"id": "list", "method": "list", "effect": "read"}}],
+  "mcp": {{"tools": [{{"name": "journals_list", "operation": "list"}}]}}
+}}"#
+            ),
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        package
+    }
+
+    #[test]
+    fn registration_reconciles_across_install_update_rollback_and_uninstall() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = registration_package(source.path(), "0.1.0");
+        let first = install(options(&package, root.path(), true)).unwrap();
+        let current = status(root.path()).unwrap();
+        let receipt = current.installs[0].registration.as_ref().unwrap();
+        assert_eq!(receipt.version, "0.1.0");
+        assert_eq!(receipt.package_digest, first.package_digest);
+        assert_eq!(receipt.generation, first.generation);
+        assert_eq!(receipt.actions[0].backing, "provider:journals_list:list");
+        assert_eq!(receipt.provider.as_ref().unwrap().id, "journals");
+
+        fs::write(
+            package.join("module.wasm"),
+            wat::parse_str("(component)").unwrap(),
+        )
+        .unwrap();
+        // change version in both manifest and descriptor
+        let manifest = fs::read_to_string(package.join("spore.toml"))
+            .unwrap()
+            .replace("0.1.0", "0.2.0");
+        fs::write(package.join("spore.toml"), manifest).unwrap();
+        let provider = fs::read_to_string(package.join("mcp/provider.json"))
+            .unwrap()
+            .replace("0.1.0", "0.2.0");
+        fs::write(package.join("mcp/provider.json"), provider).unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        let second = update(options(&package, root.path(), true)).unwrap();
+        let current = status(root.path()).unwrap();
+        let receipt = current.installs[0].registration.as_ref().unwrap();
+        assert_eq!(receipt.version, "0.2.0");
+        assert_eq!(receipt.package_digest, second.package_digest);
+        assert_eq!(receipt.generation, second.generation);
+
+        let rolled = rollback(root.path(), "dev.test.journals").unwrap();
+        let current = status(root.path()).unwrap();
+        let receipt = current.installs[0].registration.as_ref().unwrap();
+        assert_eq!(rolled.version, "0.1.0");
+        assert_eq!(receipt.version, "0.1.0");
+        assert_eq!(receipt.package_digest, first.package_digest);
+        assert_eq!(receipt.generation, first.generation);
+
+        let removed = uninstall(root.path(), "dev.test.journals").unwrap();
+        assert!(removed.user_data_preserved);
+        assert!(status(root.path()).unwrap().installs.is_empty());
+    }
+
+    #[test]
+    fn registration_failure_does_not_leave_installed_generation() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = registration_package(source.path(), "0.1.0");
+        fs::write(
+            package.join("mcp/provider.json"),
+            r#"{
+  "schema": "mycelium.mcp.provider.v1",
+  "id": "journals",
+  "version": "0.1.0",
+  "tenant": "fpl",
+  "command": "ipc/provider.py",
+  "spore": {"id": "dev.test.journals", "allow_unsigned_dev": true},
+  "operations": [],
+  "mcp": {"tools": []}
+}"#,
+        )
+        .unwrap();
+        let manifest = crate::spore::Manifest::load(&package).unwrap();
+        let lock = crate::spore::compute_lock(&package, &manifest).unwrap();
+        fs::write(package.join("spore.lock"), lock.render()).unwrap();
+        let error = install(options(&package, root.path(), true))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("registration failed"), "{error}");
+        assert!(status(root.path()).unwrap().installs.is_empty());
+        assert!(!root.path().join("journals").exists());
     }
 
     #[test]
