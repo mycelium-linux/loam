@@ -435,9 +435,14 @@ fn http_response(
     stream.flush()
 }
 
-fn read_http_request(
-    stream: &mut TcpStream,
-) -> std::io::Result<Option<(String, String, HashMap<String, String>, Vec<u8>)>> {
+struct HttpRequest {
+    method: String,
+    path: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<HttpRequest>> {
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
@@ -489,7 +494,12 @@ fn read_http_request(
         .get(body_start..body_start + content_length.min(data.len().saturating_sub(body_start)))
         .unwrap_or_default()
         .to_vec();
-    Ok(Some((method, path, headers, body)))
+    Ok(Some(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    }))
 }
 
 fn delegation_header(headers: &HashMap<String, String>) -> Option<String> {
@@ -522,7 +532,12 @@ fn handle_http_connection(mut stream: TcpStream, mcp: &ConnectorMcp) {
             return;
         }
     };
-    let (method, path, headers, body) = request;
+    let HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    } = request;
     if method == "GET" && path == "/health" {
         let _ = http_response(
             &mut stream,
