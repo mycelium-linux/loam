@@ -40,9 +40,10 @@ New `crates/loam/src/arcade_lifecycle.rs` host module and `scripts/canvas-sessio
 
 ## Signed delivery
 
-- Code commit: `c13c8e58ac266a6e9ee16aae3e705a84207b906c`
-- Bob/Pris release binaries: `loam` `d55cfe76…`, `loamd` `a012b9ce…`
-- Signed Fab OTA qualification in isolated `MYCELIUM_HOME` passed channel `arcade-lifecycle-1218`, version `0.1.0-arcade-lifecycle.1218`; installed digests match source, remote key material cleaned.
+- Final code commit: `567e8205c0cac3804b1473cae3ae6a38a6395e48` (CI follow-ups: `c87a376` helper placement for clippy; `567e820` macOS process identity with Linux behavior unchanged).
+- Bob/Pris final release binaries: `loam` `af3cf0d6…`, `loamd` `1b2272f1…` (initial `c13c8e58` binaries `d55cfe76…`/`a012b9ce…` were deployed then replaced by final signed r2 binaries; live `loamd` PID `288284`).
+- Signed Fab OTA qualification in isolated `MYCELIUM_HOME` passed channel `arcade-lifecycle-1218-r2`, version `0.1.0-arcade-lifecycle.1218-r2`; installed digests match source, remote key material cleaned.
+- macOS CI failure was caused by Linux `/proc` checks in lifecycle tests; fixed with portable `kill(pid,0)`/`ps` identity fallback while keeping `/proc` on Linux. Local macOS fixture tests 6/6 passed; Ubuntu CI rerun passed after a pre-existing flaky SQLite VFS test (`database is locked`) rerun.
 - Signed release manifests for `loam`/`loamd` verify with signer `14f54945…`.
 - Signed Spore package digest `d7a54abb9f749dfc074772a6c08f89ae300071611c13b8355b47e305656f7c13` installed live: `dev:false`, `trust:"signed"`, GPG Good signature `581398A7…`.
 

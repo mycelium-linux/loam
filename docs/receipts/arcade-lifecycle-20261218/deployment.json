@@ -1,8 +1,8 @@
 {
   "artifacts": {
     "fixture_runtime": "scripts/arcade-lifecycle-fixture.py",
-    "loam_sha256": "d55cfe7697941d993d0c3ec732c5b4a59d5951274076eaa8646675015e3e1ff6",
-    "loamd_sha256": "a012b9cef8b68435714c4c04294db34da55724918155d702ccc1ee01aee9c723",
+    "loam_sha256": "af3cf0d623504656151040eee9872380f862d85a346482b08950784c01e4debb",
+    "loamd_sha256": "1b2272f1f06b0a29bee49b9bd4a111a0348306d135fa172a1e29707f5422d3ec",
     "runtime_bridge": "scripts/canvas-session-lifecycle.py"
   },
   "boundaries": {
@@ -16,7 +16,7 @@
     "reservation_released_only_after_verified_exit": true
   },
   "branch": "feat/arcade-union-1218",
-  "code_commit": "c13c8e58ac266a6e9ee16aae3e705a84207b906c",
+  "code_commit": "567e8205c0cac3804b1473cae3ae6a38a6395e48",
   "coordination": {
     "artifact": "COORDINATION.md",
     "notes": "Read recovery receipts/playtests; lifecycle preflight refuses duplicate unmanaged HouseParty prefix/exe, timeout probe rejects fatal-error dialogs, Wine cleanup scoped to owned plan prefix; no recovery runtime files modified.",
@@ -97,11 +97,19 @@
     "live_catalog_titles": 46,
     "live_sessions_at_deploy": 0,
     "live_sunshine_apps": 16,
+    "loamd_pid": 288284,
     "loamd_restarted_only": true,
     "no_game_launched_by_this_work": true,
     "quit_grace_ms": 8000,
     "reconnect_grace_ms": 15000,
     "sunshine_or_frontdoor_signaled_by_this_work": false
+  },
+  "portability_followup": {
+    "commits": [
+      "c87a376",
+      "567e820"
+    ],
+    "note": "moved session_id_title helper before test module (clippy) and added macOS-compatible process_alive/start identity; Linux release path unchanged; rebuilt final signed r2 binaries deployed."
   },
   "remaining_boundaries": [
     "Recovery worker cc56be25/other agents were independently testing/restarting House Party and arcade Sunshine during the window; this work only restarted Loamd with new lifecycle flags and did not signal those processes.",
@@ -127,6 +135,8 @@
     "target": "x86_64-unknown-linux-gnu",
     "version": "0.1.0-arcade-lifecycle.1218"
   },
+  "signed_ota_channel": "arcade-lifecycle-1218-r2",
+  "signed_ota_version": "0.1.0-arcade-lifecycle.1218-r2",
   "signed_release_manifests": {
     "loam": {
       "manifest": {
