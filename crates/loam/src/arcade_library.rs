@@ -1983,7 +1983,6 @@ pub fn safe_query_id_from_path(path: &str) -> Option<&str> {
     safe_id(id).then_some(id)
 }
 
-
 const LIBRARY_FILTERS: [(&str, &str); 4] = [
     ("all", "All"),
     ("installed", "Installed"),
@@ -2147,11 +2146,15 @@ pub(crate) fn attach_library_view(library: &mut Value, query: &str, filter: &str
     let empty_message = if total_count == 0 {
         "The merged Arcade catalog and canonical library records are empty.".to_owned()
     } else if !query.is_empty() && filter != "all" {
-        format!("No {active_label} titles match \"{query}\". Try another title or alias, or show all titles.")
+        format!(
+            "No {active_label} titles match \"{query}\". Try another title or alias, or show all titles."
+        )
     } else if !query.is_empty() {
         format!("No titles match \"{query}\". Try another title or alias, or show all titles.")
     } else {
-        format!("No titles in {active_label} right now. Show all titles to browse the full library.")
+        format!(
+            "No titles in {active_label} right now. Show all titles to browse the full library."
+        )
     };
     let result_summary = if query.is_empty() && filter == "all" && visible_count == total_count {
         format!("{total_count} titles")
@@ -2640,28 +2643,50 @@ entry = "ui/status.lua"
         let view = &library["view"];
         assert_eq!(view["visible_count"], 1);
         assert_eq!(view["titles"][0]["id"], "house-party");
-        assert_eq!(view["titles"][0]["library_href"], "/title/house-party?q=itch-house-party");
+        assert_eq!(
+            view["titles"][0]["library_href"],
+            "/title/house-party?q=itch-house-party"
+        );
         assert_eq!(view["query_present"], true);
         assert_eq!(view["clear_search_href"], "/");
 
         attach_library_view(&mut library, "stellar", "ready");
         assert_eq!(library["view"]["visible_count"], 0);
         assert_eq!(library["view"]["no_matches"], true);
-        assert!(library["view"]["empty_message"].as_str().unwrap().contains("Ready to Play"));
-        assert_eq!(library["view"]["filters"][2]["href"], "/?filter=ready&q=stellar");
+        assert!(
+            library["view"]["empty_message"]
+                .as_str()
+                .unwrap()
+                .contains("Ready to Play")
+        );
+        assert_eq!(
+            library["view"]["filters"][2]["href"],
+            "/?filter=ready&q=stellar"
+        );
         assert_eq!(library["view"]["filters"][2]["active"], true);
 
         attach_library_view(&mut library, "", "owned-uninstalled");
         assert_eq!(library["view"]["visible_count"], 1);
         assert_eq!(library["view"]["titles"][0]["id"], "steam-233150");
-        assert_eq!(library["view"]["titles"][0]["library_href"], "/title/steam-233150?filter=owned-uninstalled");
+        assert_eq!(
+            library["view"]["titles"][0]["library_href"],
+            "/title/steam-233150?filter=owned-uninstalled"
+        );
 
         attach_library_view(&mut library, "not a title", "installed");
         assert_eq!(library["view"]["visible_count"], 0);
-        assert!(library["view"]["empty_message"].as_str().unwrap().contains("not a title"));
+        assert!(
+            library["view"]["empty_message"]
+                .as_str()
+                .unwrap()
+                .contains("not a title")
+        );
         assert_eq!(library["view"]["clear_search_href"], "/?filter=installed");
         assert_eq!(library["view"]["all_href"], "/");
-        assert_eq!(return_to_library_url("house party", "installed"), "/?filter=installed&q=house%20party");
+        assert_eq!(
+            return_to_library_url("house party", "installed"),
+            "/?filter=installed&q=house%20party"
+        );
         assert_eq!(return_to_library_url("", "all"), "/");
         // Unknown filter is normalized safely to all.
         attach_library_view(&mut library, "", "bogus");
