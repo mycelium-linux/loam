@@ -1533,6 +1533,7 @@ fn _format_keys(repo_id: &str, worktree_id: &str) -> (String, String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use std::sync::mpsc;
     use tempfile::TempDir;
 
