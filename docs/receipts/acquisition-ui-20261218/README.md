@@ -1,6 +1,7 @@
 # Acquisition Mu UI / API / Spore projection receipt
 
 Date: 2026-12-18 UTC
+PR: https://github.com/mycelium-linux/loam/pull/301
 Baseline: `mycelium-linux/loam` main containing merged PR #289 (`e624f403`) and later main `105141e2` (local branch `feat/acquisition-mu-ui-1218`).
 Scope: acquisition UI/API/WIT/Spore projection only; no VPN architecture, credentials, production VPN, public torrents, shared-network mutation or live deployment.
 

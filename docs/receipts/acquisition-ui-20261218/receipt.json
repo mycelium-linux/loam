@@ -38,5 +38,6 @@
     "external authenticated MCP live deployment/consent catalog release",
     "production VPN/credentials/signed activation",
     "live Marbles task mutation"
-  ]
+  ],
+  "pr": "https://github.com/mycelium-linux/loam/pull/301"
 }
