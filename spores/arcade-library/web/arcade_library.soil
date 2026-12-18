@@ -106,6 +106,10 @@
 
 (defun arcade/library-row (item)
   (list
+    (el "img" (list (attr :class "arcade-thumb")
+                    (attr :src (arcade/str (field item :artwork_url)))
+                    (attr :alt (str (arcade/str (field item :title)) " artwork"))
+                    (attr :loading "lazy")) nil)
     (txt (arcade/str (field item :title)))
     (txt (arcade/str (arcade/or (field item :platform) "steam")))
     (txt (arcade/bytes (field item :installed_bytes)))
@@ -116,6 +120,51 @@
         (if (arcade/get item :appid)
             (el "small" nil (list (txt (str "app " (arcade/str (field item :appid))))))
             nil)))))
+
+(defun arcade/connection-tone (state)
+  (cond
+    ((= state "records-connected") "good")
+    ((= state "connected-local") "good")
+    ((= state "ready") "good")
+    ((= state "not-connected") "warn")
+    ((= state "local-library-no-account") "warn")
+    ((= state "authorization-required") "warn")
+    (else "neutral")))
+
+(defun arcade/connection-row (data key id label)
+  (let ((connection (arcade/get (field data :store_connections) key))
+        (state (arcade/str (arcade/or (arcade/get connection :state) "unknown"))))
+    (el "article" (list (attr :class "arcade-connection")
+                        (attr :data-store-connection id))
+      (list
+        (el "div" (list (attr :class "arcade-connection-head"))
+          (list
+            (el "h3" nil (list (txt label)))
+            (ui/badge (arcade/str (arcade/or (arcade/get connection :label) state))
+                      (arcade/connection-tone state))))
+        (el "p" (list (attr :class "arcade-connection-state"))
+          (list (txt state)))
+        (el "p" nil (list (txt (arcade/str (arcade/or (arcade/get connection :detail) "")))))
+        (el "p" (list (attr :class "arcade-connection-action"))
+          (list (txt (arcade/str (arcade/or (arcade/get connection :action) "")))))
+        (el "div" (list (attr :class "arcade-connection-flags"))
+          (list
+            (ui/badge "NO LOGIN" "neutral")
+            (ui/badge "NO SECRETS READ" "neutral")))))))
+
+(defun arcade/accounts-section (data)
+  (let ((connections (field data :store_connections)))
+    (ui/card "Accounts & store connections"
+             "Connection guidance without login forms or credential access. This host never reads secrets; console and app sign-in stay in your own desktop clients."
+      (if (nil? connections)
+          (ui/empty "No store connections" "No store connection data is configured.")
+          (el "div" (list (attr :class "arcade-connection-grid"))
+            (list
+              (arcade/connection-row data :steam "steam" "Steam")
+              (arcade/connection-row data :itch "itch" "itch.io")
+              (arcade/connection-row data :gog "gog" "GOG")
+              (arcade/connection-row data :epic "epic" "Epic / Heroic")
+              (arcade/connection-row data :standalone "standalone" "Standalone")))))))
 
 (defun arcade/summary (data)
   (let ((summary (field data :summary))
@@ -180,7 +229,7 @@
             (el "details" (list (attr :class "arcade-details") (attr :open #t))
               (list
                 (el "summary" nil (list (txt "Show canonical library records")))
-                (ui/table (list "Title" "Platform" "Installed" "Evidence")
+                (ui/table (list "Cover" "Title" "Platform" "Installed" "Evidence")
                           (map 'arcade/library-row items)))))))))
 
 (defun arcade/provenance (data)
@@ -200,6 +249,54 @@
           (list "Save roots exposed" (arcade/str (arcade/or (arcade/get privacy :save_roots_exposed) #f)))
           (list "Launch argv exposed" (arcade/str (arcade/or (arcade/get privacy :launch_argv_exposed) #f)))
           (list "Generated at" (arcade/str generated)))))))
+
+(defun arcade/stream-page (data)
+  (el "div" (list (attr :class "arcade-shell")
+                  (attr :data-arcade-surface "arcade-stream"))
+    (list
+      (el "header" (list (attr :class "arcade-topbar"))
+        (list
+          (el "span" nil (list (txt "FPL · Arcade Library · WebTransport test pattern")))
+          (el "span" (list (attr :class "arcade-topbar-links"))
+            (list
+              (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Back to Library")))
+              (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Reload")))))))
+      (el "section" (list (attr :class "arcade-stream-hero"))
+        (list
+          (el "p" (list (attr :class "arcade-eyebrow")) (list (txt "Disposable non-game fixture")))
+          (el "h1" nil (list (txt "Live test pattern")))
+          (el "p" (list (attr :class "arcade-lede"))
+            (list (txt "A disposable moving test pattern encoded by Rust Loam + FFmpeg NVENC as H.264, carried over HTTP/3 WebTransport, decoded with WebCodecs, and accompanied by Opus audio and scoped input datagrams. No personal game, save, or host input is touched.")))))
+      (ui/stack
+        (list
+          (ui/card "Browser streaming edge"
+                   "Soil/Mu renders this panel; stream-bindings.js is limited to WebTransport, WebCodecs, audio, gamepad/pointer-lock and metric bindings."
+            (list
+              (el "div" (list (attr :class "arc-stream-toolbar"))
+                (list
+                  (el "button" (list (attr :type "button") (attr :id "arc-stream-start") (attr :class "ui-button ui-button-primary")) (list (txt "Start disposable test pattern")))
+                  (el "button" (list (attr :type "button") (attr :id "arc-stream-stop") (attr :class "ui-button")) (list (txt "Stop & release input")))
+                  (el "span" (list (attr :id "arc-stream-status") (attr :class "ui-badge")) (list (txt "idle")))))
+              (el "div" (list (attr :class "arc-stream-stage"))
+                (list
+                  (el "canvas" (list (attr :id "arc-stream-canvas")
+                                     (attr :width 640)
+                                     (attr :height 360)
+                                     (attr :class "arc-stream-canvas")
+                                     (attr :aria-label "Disposable H.264 WebCodecs test pattern frame")) nil)))
+              (el "dl" (list (attr :class "arc-stream-metrics"))
+                (list
+                  (el "div" nil (list (el "dt" nil (list (txt "Video frames"))) (el "dd" (list (attr :id "arc-stream-frames")) (list (txt "0")))))
+                  (el "div" nil (list (el "dt" nil (list (txt "Decode + draw latency"))) (el "dd" (list (attr :id "arc-stream-latency")) (list (txt "—")))))
+                  (el "div" nil (list (el "dt" nil (list (txt "Datagram RTT"))) (el "dd" (list (attr :id "arc-stream-rtt")) (list (txt "—")))))
+                  (el "div" nil (list (el "dt" nil (list (txt "Dropped / gaps"))) (el "dd" (list (attr :id "arc-stream-drops")) (list (txt "0")))))
+                  (el "div" nil (list (el "dt" nil (list (txt "Audio packets"))) (el "dd" (list (attr :id "arc-stream-audio")) (list (txt "0")))))
+                  (el "div" nil (list (el "dt" nil (list (txt "Input / release"))) (el "dd" (list (attr :id "arc-stream-input")) (list (txt "idle")))))))
+              (el "p" (list (attr :class "arcade-note"))
+                (list (txt "Click the canvas after starting to request pointer lock; gamepad state uses the browser Gamepad API. Input is scoped to this disposable test-pattern session, never injected into host input, and released on stop or disconnect.")))
+              (el "pre" (list (attr :id "arc-stream-detail") (attr :class "arc-stream-detail")) (list (txt "Session not started.")))))
+          (arcade/provenance data)
+      (el "script" (list (attr :src "/stream-bindings.js") (attr :defer #t)) nil))))))
 
 (defun arcade/css ()
   "
@@ -264,6 +361,28 @@ body { margin:0; background:radial-gradient(1100px 520px at 12% -10%, #1d2421 0%
 .ui-kv-row:first-child { border-top:0; }
 .ui-kv dt { color:var(--muted); }
 .ui-kv dd { margin:0; text-align:right; overflow-wrap:anywhere; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; }
+.arcade-topbar-links { display:flex; flex-wrap:wrap; gap:8px; }
+.arcade-connection-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; }
+.arcade-connection { background:var(--panel-2); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:7px; min-width:0; }
+.arcade-connection h3 { margin:0; font-size:17px; letter-spacing:-.02em; }
+.arcade-connection-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.arcade-connection p { margin:0; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.arcade-connection .arcade-connection-state { color:var(--text); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; letter-spacing:.04em; text-transform:uppercase; }
+.arcade-connection .arcade-connection-action { color:#c8c3b6; }
+.arcade-connection-flags { display:flex; flex-wrap:wrap; gap:5px; margin-top:auto; padding-top:7px; }
+.arcade-thumb { width:64px; height:30px; object-fit:cover; border-radius:5px; border:1px solid var(--line); background:#0a0d10; display:block; }
+.arcade-stream-hero { max-width:880px; margin-bottom:22px; }
+.arcade-stream-hero h1 { margin:0; font:800 clamp(48px,7vw,92px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
+.arc-stream-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; }
+.arc-stream-stage { background:#050607; border:1px solid var(--line); border-radius:16px; overflow:hidden; display:grid; place-items:center; min-height:220px; }
+.arc-stream-canvas { width:100%; max-width:960px; aspect-ratio:16/9; display:block; background:#050607; cursor:crosshair; }
+.arc-stream-metrics { margin:14px 0 10px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 16px; font-size:12px; }
+.arc-stream-metrics div { display:flex; justify-content:space-between; gap:10px; border-top:1px solid #ffffff0c; padding-top:7px; }
+.arc-stream-metrics dt { color:var(--muted); }
+.arc-stream-metrics dd { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; }
+.arc-stream-detail { margin:0; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#0b0f12; color:var(--muted); font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+@media (max-width:1040px) { .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:700px) { .arcade-connection-grid { grid-template-columns:1fr; } .arc-stream-metrics { grid-template-columns:1fr; } }
 @media (max-width:1040px) { .arcade-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .arcade-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:700px) { .arcade-shell { padding:18px 14px 48px; } .arcade-grid { grid-template-columns:1fr; } .arcade-topbar { align-items:flex-start; flex-direction:column; } .arcade-stats { grid-template-columns:1fr 1fr; } .arcade-stats .ui-stat-value { font-size:34px; } .ui-card-body { padding:16px; } .arcade-hero h1 { font-size:64px; } }
 ")
@@ -277,11 +396,15 @@ body { margin:0; background:radial-gradient(1100px 520px at 12% -10%, #1d2421 0%
       (el "header" (list (attr :class "arcade-topbar"))
         (list
           (el "span" nil (list (txt "FPL · Arcade Library · private frontdoor route")))
-          (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Refresh live snapshot")))))
+          (el "span" (list (attr :class "arcade-topbar-links"))
+            (list
+              (el "a" (list (attr :href "/stream") (attr :rel "noreferrer")) (list (txt "Live test pattern →")))
+              (el "a" (list (attr :href "/") (attr :rel "noreferrer")) (list (txt "Refresh live snapshot")))))))
       (arcade/summary data)
       (ui/stack
         (list
           (arcade/sessions-section data)
+          (arcade/accounts-section data)
           (arcade/catalog-section data)
           (arcade/records-section data)
           (arcade/provenance data))))))
@@ -289,8 +412,9 @@ body { margin:0; background:radial-gradient(1100px 520px at 12% -10%, #1d2421 0%
 (defun main ()
   (let ((args (cli-args)))
     (let ((data (json-decode (first args))))
-      (println
-        (render-page
-          "Arcade Library · FPL"
-          (str (ui/base-css) (arcade/css))
-          (arcade/shell data))))))
+      (let ((stream-page (= (arcade/str (arcade/or (field data :page) "")) "stream")))
+        (println
+          (render-page
+            (if stream-page "Arcade Stream · FPL" "Arcade Library · FPL")
+            (str (ui/base-css) (arcade/css))
+            (if stream-page (arcade/stream-page data) (arcade/shell data))))))))

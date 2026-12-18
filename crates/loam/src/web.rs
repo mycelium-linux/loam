@@ -58,6 +58,8 @@ pub struct WebContext {
     pub session_root: Option<PathBuf>,
     pub soil_root: Option<PathBuf>,
     pub soil_lang: Option<PathBuf>,
+    #[cfg(feature = "wt")]
+    pub arcade_stream: Option<Arc<crate::arcade_stream::ArcadeStreamHub>>,
 }
 
 /// Find static web surfaces in a set of package roots.
@@ -339,6 +341,69 @@ fn handle(
             Err(error) => json_response(&mut stream, 404, &json!({"error": error}), origin),
         };
     }
+    if path == "/api/arcade/stream/session" || path == "/api/arcade/stream/status" {
+        if !site.read_records || !site.read_vfs {
+            return respond(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"error":"this surface has no soil:records and soil:vfs grants"}"#,
+                origin,
+            );
+        }
+        #[cfg(feature = "wt")]
+        {
+            let Some(hub) = context.arcade_stream.as_ref() else {
+                return json_response(
+                    &mut stream,
+                    503,
+                    &json!({"error": "arcade streaming edge is not configured"}),
+                    origin,
+                );
+            };
+            if path == "/api/arcade/stream/status" {
+                if request.method != "GET" {
+                    return respond(
+                        &mut stream,
+                        405,
+                        "text/plain",
+                        b"method not allowed",
+                        origin,
+                    );
+                }
+                let session = crate::arcade_stream::status_query_value(query).unwrap_or_default();
+                return match hub.status(&session) {
+                    Some(status) => json_response(&mut stream, 200, &status, origin),
+                    None => json_response(
+                        &mut stream,
+                        404,
+                        &json!({"error": "unknown stream session", "denied_attempts": hub.denied_attempts()}),
+                        origin,
+                    ),
+                };
+            }
+            if request.method != "POST" {
+                return respond(
+                    &mut stream,
+                    405,
+                    "text/plain",
+                    b"method not allowed",
+                    origin,
+                );
+            }
+            return match hub.issue_session("test-pattern") {
+                Ok(descriptor) => json_response(&mut stream, 200, &descriptor, origin),
+                Err(error) => json_response(&mut stream, 500, &json!({"error": error}), origin),
+            };
+        }
+        #[cfg(not(feature = "wt"))]
+        return json_response(
+            &mut stream,
+            503,
+            &json!({"error": "loam was built without the wt feature"}),
+            origin,
+        );
+    }
     if request.method == "OPTIONS" {
         return respond(&mut stream, 204, "text/plain", b"", origin);
     }
@@ -352,7 +417,7 @@ fn handle(
         );
     }
 
-    if path == "/"
+    if (path == "/" || path == "/stream")
         && let Some(template) = site.web.as_ref().and_then(|web| web.template.as_deref())
     {
         let vfs_prefix = site
@@ -360,7 +425,7 @@ fn handle(
             .as_ref()
             .map(|web| web.vfs_root.as_str())
             .unwrap_or_default();
-        let library = crate::arcade_library::build(
+        let mut library = crate::arcade_library::build(
             &context.roots,
             &crate::arcade_library::Sources {
                 records: context.records.clone(),
@@ -368,6 +433,9 @@ fn handle(
             },
             vfs_prefix,
         );
+        if path == "/stream" {
+            library["page"] = json!("stream");
+        }
         return match render_template(site, template, context, &library) {
             Ok(html) => respond(
                 &mut stream,
@@ -1827,6 +1895,8 @@ mod tests {
             session_root: None,
             soil_root: Some(soil_root),
             soil_lang: Some(lang),
+            #[cfg(feature = "wt")]
+            arcade_stream: None,
         };
         let html = render_template(&site, "web/view.soil", &context, &json!({"schema":"test"}))
             .expect("template render");

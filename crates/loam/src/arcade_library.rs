@@ -16,8 +16,9 @@
 
 use std::{
     fs,
+    io::Read as _,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -597,6 +598,7 @@ pub fn build(roots: &[PathBuf], sources: &Sources, vfs_prefix: &str) -> Value {
             "artwork_vfs": artwork_vfs,
             "artwork_generated": artwork_generated,
         },
+        "store_connections": store_connections(),
         "privacy": {
             "host_paths_exposed": false,
             "save_roots_exposed": false,
@@ -610,6 +612,185 @@ pub fn build(roots: &[PathBuf], sources: &Sources, vfs_prefix: &str) -> Value {
             "mode": "read-only",
         },
     })
+}
+
+/// Account connection UX without login or secret access. This checks only
+/// whether known local metadata files exist; it never opens credential files,
+/// never performs a login, and never returns a path.
+fn store_connections() -> Value {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let itch_db_present = home
+        .as_ref()
+        .is_some_and(|home| home.join(".config/itch/db/butler.db").exists());
+    let itch_creds_present = home
+        .as_ref()
+        .is_some_and(|home| home.join(".config/itch/butler_creds").exists());
+    let itch_state = if itch_creds_present {
+        "connected-local"
+    } else if itch_db_present {
+        "local-library-no-account"
+    } else {
+        "not-connected"
+    };
+    let itch_detail = if itch_creds_present {
+        "A local itch sign-in marker exists on this host. The viewer never opens credential files or reads tokens."
+    } else if itch_db_present {
+        "A local itch library database exists, but no account connection marker is present; installed titles can still be imported read-only."
+    } else {
+        "No itch.io account connection is present on this host."
+    };
+    json!({
+        "steam": {
+            "label": "Steam",
+            "state": "records-connected",
+            "detail": "Titles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.",
+            "action": "Existing read-only Steam metadata import",
+            "login_performed": false,
+            "secrets_read": false
+        },
+        "itch": {
+            "label": "itch.io",
+            "state": itch_state,
+            "detail": itch_detail,
+            "action": "Sign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.",
+            "local_library_present": itch_db_present,
+            "credential_marker_present": itch_creds_present,
+            "login_performed": false,
+            "secrets_read": false
+        },
+        "gog": {
+            "label": "GOG",
+            "state": "offline-no-account",
+            "detail": "Installed offline GOG titles need no account in the viewer.",
+            "action": "Use the existing read-only installed-manifest inventory; no credentials are requested.",
+            "login_performed": false,
+            "secrets_read": false
+        },
+        "epic": {
+            "label": "Epic / Heroic",
+            "state": "authorization-required",
+            "detail": "Epic titles require sign-in in the host Epic or Heroic client before launch.",
+            "action": "Sign in yourself in Heroic or the Epic client on the host. The viewer never handles Epic credentials.",
+            "login_performed": false,
+            "secrets_read": false
+        },
+        "standalone": {
+            "label": "Standalone",
+            "state": "ready",
+            "detail": "Open-license and standalone titles need no store account.",
+            "action": "Ready from the canonical catalog",
+            "login_performed": false,
+            "secrets_read": false
+        }
+    })
+}
+
+#[cfg(feature = "vfs")]
+fn read_vfs_relative(vfs_prefix: &str, relative: &str) -> Option<(String, Vec<u8>)> {
+    let workspace = crate::web::workspace_root();
+    let mut vfs = fungos_vfs::Vfs::open_with_role(&workspace, fungos_vfs::NodeRole::Full).ok()?;
+    let path = format!("{vfs_prefix}/{relative}")
+        .trim_start_matches('/')
+        .to_owned();
+    let bytes = vfs.get(&path).ok()?;
+    let media_type = vfs
+        .file(&path)
+        .ok()
+        .flatten()
+        .map(|entry| entry.media_type)
+        .unwrap_or_else(|| {
+            if relative.ends_with(".svg") {
+                "image/svg+xml".into()
+            } else if relative.ends_with(".jpg") || relative.ends_with(".jpeg") {
+                "image/jpeg".into()
+            } else if relative.ends_with(".png") {
+                "image/png".into()
+            } else if relative.ends_with(".webp") {
+                "image/webp".into()
+            } else {
+                "application/octet-stream".into()
+            }
+        });
+    Some((media_type, bytes))
+}
+
+#[cfg(not(feature = "vfs"))]
+fn read_vfs_relative(_vfs_prefix: &str, _relative: &str) -> Option<(String, Vec<u8>)> {
+    None
+}
+
+#[cfg(feature = "vfs")]
+fn cache_vfs_relative(vfs_prefix: &str, relative: &str, bytes: &[u8], media_type: &str) -> bool {
+    let workspace = crate::web::workspace_root();
+    let Ok(mut vfs) = fungos_vfs::Vfs::open_with_role(&workspace, fungos_vfs::NodeRole::Full)
+    else {
+        return false;
+    };
+    let path = format!("{vfs_prefix}/{relative}")
+        .trim_start_matches('/')
+        .to_owned();
+    vfs.put(&path, bytes, media_type, fungos_vfs::Expect::Any)
+        .is_ok()
+}
+
+#[cfg(not(feature = "vfs"))]
+fn cache_vfs_relative(
+    _vfs_prefix: &str,
+    _relative: &str,
+    _bytes: &[u8],
+    _media_type: &str,
+) -> bool {
+    false
+}
+
+fn steam_appid_from_id(id: &str) -> Option<&str> {
+    let appid = id.strip_prefix("steam-")?;
+    (!appid.is_empty() && appid.len() <= 10 && appid.bytes().all(|byte| byte.is_ascii_digit()))
+        .then_some(appid)
+}
+
+/// Fetch the official public Steam header capsule for one appid. No account,
+/// credential, token or user-specific URL is involved; redirects are disabled
+/// and only the exact Valve CDN path is accepted.
+fn fetch_steam_header(appid: &str) -> Option<(String, Vec<u8>)> {
+    if !appid.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let url = format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg");
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(8))
+        .redirects(0)
+        .build();
+    let response = agent
+        .get(&url)
+        .set("User-Agent", "loam-arcade-artwork/0.1")
+        .call()
+        .ok()?;
+    if response.status() != 200 {
+        return None;
+    }
+    let media_type = response
+        .header("content-type")
+        .unwrap_or_default()
+        .to_owned();
+    if !media_type.starts_with("image/jpeg") && !media_type.starts_with("image/png") {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(2_000_001)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.len() > 2_000_000 {
+        return None;
+    }
+    let mime = if media_type.starts_with("image/png") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Some((mime.to_owned(), bytes))
 }
 
 #[cfg(feature = "vfs")]
@@ -647,33 +828,26 @@ pub fn artwork(
         if relative.split('/').any(|part| part == ".." || part == ".") {
             return Err("invalid artwork path".into());
         }
-        #[cfg(feature = "vfs")]
-        {
-            let workspace = crate::web::workspace_root();
-            if let Ok(mut vfs) =
-                fungos_vfs::Vfs::open_with_role(&workspace, fungos_vfs::NodeRole::Full)
-            {
-                let path = format!("{vfs_prefix}/{relative}")
-                    .trim_start_matches('/')
-                    .to_owned();
-                if let Ok(bytes) = vfs.get(&path) {
-                    let media_type = vfs
-                        .file(&path)
-                        .ok()
-                        .flatten()
-                        .map(|entry| entry.media_type)
-                        .unwrap_or_else(|| {
-                            if relative.ends_with(".svg") {
-                                "image/svg+xml".into()
-                            } else {
-                                "application/octet-stream".into()
-                            }
-                        });
-                    return Ok((media_type, bytes));
-                }
-            }
+        if let Some(found) = read_vfs_relative(vfs_prefix, relative) {
+            return Ok(found);
         }
-        let _ = (vfs_prefix, relative);
+    }
+    // Authorized public artwork hydration: only Steam appids, only the exact
+    // Valve CDN header path, with the result cached in the canonical VFS CAS.
+    if requested_path.is_none()
+        && let Some(appid) = steam_appid_from_id(id)
+    {
+        if let Some((_, relative)) = lookup_vfs_artwork(vfs_prefix, id)
+            && let Some(found) = read_vfs_relative(vfs_prefix, &relative)
+        {
+            return Ok(found);
+        }
+        if let Some((mime, bytes)) = fetch_steam_header(appid) {
+            let extension = if mime == "image/png" { "png" } else { "jpg" };
+            let relative = format!("artwork/{id}.{extension}");
+            let _ = cache_vfs_relative(vfs_prefix, &relative, &bytes, &mime);
+            return Ok((mime, bytes));
+        }
     }
     let monogram = monogram(title.unwrap_or(id));
     let title = title.unwrap_or(id);
