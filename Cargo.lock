@@ -6269,6 +6269,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "soil-schedule"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "soil-scrub"
 version = "0.1.0"
 dependencies = [
