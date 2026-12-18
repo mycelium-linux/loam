@@ -123,6 +123,30 @@ grants `soil:spore` or `soil:spore.catalog`. The launcher Spore
 (`examples/spores/home`) declares that grant and reads the catalog instead of
 hard-coding a dock, so an install appears on the next page load.
 
+## Server-rendered Mu templates and the Arcade projection
+
+A manifest web surface may declare `[web] template = "web/view.soil"`. For the
+root path, `loamd` builds the host projection, runs the Soil template with the
+canonical `core/prelude.soil`, `core/ui.soil` and `std/bindings/wasi-cli.soil`
+inputs, and serves the rendered HTML. The interpreter and source root are host
+paths, configured with `--soil-root DIR` and `--soil-lang PATH` (or
+`SOIL_ROOT`/`SOIL_LANG`); packages never name host paths.
+
+The Arcade library surface uses the same mechanism. A Spore with both
+`soil:records` and `soil:vfs` read grants can call:
+
+```text
+GET /api/arcade/library          fungos.arcade.library.v1 JSON
+GET /api/arcade/artwork/<id>.svg VFS artwork or generated monogram SVG
+```
+
+The host joins the installed `dev.fungos.sunshine.managed` package's
+`canvas.arcade.games.v2` catalog, the configured Records book, the
+`--session-root DIR` managed Sunshine `fungos.sunshine.session.v1` contracts,
+and the web surface's VFS prefix. It strips host paths, save roots, launch
+argv, Steam local paths and observability paths before returning data. The
+session root can also be set with `LOAM_SESSION_ROOT`.
+
 ## Control
 
 The same binary is the local control client:

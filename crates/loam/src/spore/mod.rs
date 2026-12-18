@@ -332,6 +332,10 @@ pub struct Web {
     /// string is the whole workspace; absent is assets-only. The host prepends
     /// this prefix, so the page cannot escape it with `..`.
     pub vfs_root: String,
+    /// Optional Soil/Mu template rendered server-side by the host for the
+    /// root path. Relative to the package root and bounded like an entry path.
+    #[serde(default)]
+    pub template: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

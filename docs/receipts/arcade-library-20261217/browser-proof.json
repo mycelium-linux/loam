@@ -1,0 +1,171 @@
+{
+  "schema": "fpl.arcade-library.browser-proof.v1",
+  "date": "2026-12-18T00:42:17.938Z",
+  "url": "https://arcade.myc/",
+  "browser": "/Users/ajmwagar/.hermes/tools/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "playwright": "/Users/ajmwagar/.hermes/hermes-agent/node_modules/.pnpm/playwright@1.64.0/node_modules/playwright/index.mjs",
+  "auth": {
+    "route": "spore-arcade",
+    "host": "arcade.myc",
+    "method": "mycelium-frontdoor mTLS client certificate",
+    "unauthenticated_status": 403,
+    "unauthenticated_body": "client certificate required",
+    "authorized_desktop_status": 200,
+    "authorized_mobile_status": 200,
+    "credentials_logged": false
+  },
+  "desktop": {
+    "file": "arcade-library-desktop-1440.png",
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    },
+    "fullPage": true,
+    "status": 200,
+    "title": "Arcade Library · FPL",
+    "textSample": "FPL · ARCADE LIBRARY · PRIVATE FRONTDOOR ROUTE\nREFRESH LIVE SNAPSHOT\n\nFPL ARCADE · CANONICAL LOAM SPORE\n\nLibrary\n\nMerged multistore catalog, canonical Records, VFS artwork and the live Sunshine session contract — read-only, host-path-free, and ready for native Canvas/Hysteresis reuse.\n\nPRIVATE ROUTE\nREAD ONLY\nCATALOG LIVE\nSESSIONS 2\n3\nCATALOG TITLES\ncanvas.arcade.games.v2\n3\nLAUNCH READY\nhost launch path checked\n39\nLIBRARY RECORDS\nfpl/avery/library\n2\nRUNNING SESSIONS\nfungos.sunshine.session.v1\nHost sessions\n\nRead from managed Sunshine session contracts; no process control is exposed.\n\narcade · running\nnvenc / idle · 1920x1080\nfounder · running\nnvenc / idle · 1920x1080\nArcade catalog\n\nThe merged multistore catalog, with launch readiness resolved from live session contracts and explicit authorization state.\n\nAR\nWII U · MIT\nREADY\nSpace Game\n\nCemu Space Game (open-source homebrew)\n\nStore\nstandalone\nAdapter\ncemu · cemu_elf\nController\ngamepad\nGPU lease\nnvenc-session · exclusive\nAuth\nopen-license\nLaunch path ready\nAR\nRETRO · BSD-3-CLAUSE\nREADY\nFreedoom: Phase 1\n\nRetroArch Freedoom (open source)\n\nStore\nstandalone\nAdapter\nretroarch · libretro\nController\ngamepad\nGPU lease\nnvenc-session · excl",
+    "apiStatus": 200,
+    "schema": "fungos.arcade.library.v1",
+    "catalog": {
+      "available": true,
+      "digest": "3650de224dafc9c68f4fd9d6d1be62b56c53f956df85a7c06a66b007c8d2acc7",
+      "metadata_only": true,
+      "schema": "canvas.arcade.games.v2",
+      "source": "agora-one host Spore dev.fungos.sunshine.managed"
+    },
+    "summary": {
+      "artwork_generated": 42,
+      "artwork_vfs": 0,
+      "games": 3,
+      "library_records": 39,
+      "ready_games": 3,
+      "sessions_running": 2
+    },
+    "privacy": {
+      "credentials_exposed": false,
+      "host_paths_exposed": false,
+      "launch_argv_exposed": false,
+      "save_roots_exposed": false
+    },
+    "cardIds": [
+      "space-game",
+      "freedoom",
+      "2048"
+    ],
+    "readiness": {
+      "2048": "ready",
+      "space-game": "ready",
+      "freedoom": "ready"
+    },
+    "recordsCount": 39,
+    "sessions": [
+      {
+        "instance": "arcade",
+        "state": "running"
+      },
+      {
+        "instance": "founder",
+        "state": "running"
+      }
+    ],
+    "imageCount": 3,
+    "hasHostPathLeak": false,
+    "consoleErrors": [],
+    "pageErrors": [],
+    "sha256": "19e6d2d20d98fd3e8f6fef999baf53ad3d2976d01038678c20fc272e7936d9d2",
+    "bytes": 1286505
+  },
+  "mobile": {
+    "file": "arcade-library-mobile-390.png",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "fullPage": true,
+    "status": 200,
+    "title": "Arcade Library · FPL",
+    "textSample": "FPL · ARCADE LIBRARY · PRIVATE FRONTDOOR ROUTE\nREFRESH LIVE SNAPSHOT\n\nFPL ARCADE · CANONICAL LOAM SPORE\n\nLibrary\n\nMerged multistore catalog, canonical Records, VFS artwork and the live Sunshine session contract — read-only, host-path-free, and ready for native Canvas/Hysteresis reuse.\n\nPRIVATE ROUTE\nREAD ONLY\nCATALOG LIVE\nSESSIONS 2\n3\nCATALOG TITLES\ncanvas.arcade.games.v2\n3\nLAUNCH READY\nhost launch path checked\n39\nLIBRARY RECORDS\nfpl/avery/library\n2\nRUNNING SESSIONS\nfungos.sunshine.session.v1\nHost sessions\n\nRead from managed Sunshine session contracts; no process control is exposed.\n\narcade · running\nnvenc / idle · 1920x1080\nfounder · running\nnvenc / idle · 1920x1080\nArcade catalog\n\nThe merged multistore catalog, with launch readiness resolved from live session contracts and explicit authorization state.\n\nAR\nWII U · MIT\nREADY\nSpace Game\n\nCemu Space Game (open-source homebrew)\n\nStore\nstandalone\nAdapter\ncemu · cemu_elf\nController\ngamepad\nGPU lease\nnvenc-session · exclusive\nAuth\nopen-license\nLaunch path ready\nAR\nRETRO · BSD-3-CLAUSE\nREADY\nFreedoom: Phase 1\n\nRetroArch Freedoom (open source)\n\nStore\nstandalone\nAdapter\nretroarch · libretro\nController\ngamepad\nGPU lease\nnvenc-session · excl",
+    "apiStatus": 200,
+    "schema": "fungos.arcade.library.v1",
+    "catalog": {
+      "available": true,
+      "digest": "3650de224dafc9c68f4fd9d6d1be62b56c53f956df85a7c06a66b007c8d2acc7",
+      "metadata_only": true,
+      "schema": "canvas.arcade.games.v2",
+      "source": "agora-one host Spore dev.fungos.sunshine.managed"
+    },
+    "summary": {
+      "artwork_generated": 42,
+      "artwork_vfs": 0,
+      "games": 3,
+      "library_records": 39,
+      "ready_games": 3,
+      "sessions_running": 2
+    },
+    "privacy": {
+      "credentials_exposed": false,
+      "host_paths_exposed": false,
+      "launch_argv_exposed": false,
+      "save_roots_exposed": false
+    },
+    "cardIds": [
+      "space-game",
+      "freedoom",
+      "2048"
+    ],
+    "readiness": {
+      "2048": "ready",
+      "space-game": "ready",
+      "freedoom": "ready"
+    },
+    "recordsCount": 39,
+    "sessions": [
+      {
+        "instance": "arcade",
+        "state": "running"
+      },
+      {
+        "instance": "founder",
+        "state": "running"
+      }
+    ],
+    "imageCount": 3,
+    "hasHostPathLeak": false,
+    "consoleErrors": [],
+    "pageErrors": [],
+    "sha256": "236a28f3fb6041ddc566b080982a0e903fbb68d3cf492a6c12b3a789dec3248d",
+    "bytes": 557768
+  },
+  "actual": {
+    "catalog_schema": "canvas.arcade.games.v2",
+    "catalog_available": true,
+    "games": [
+      "space-game",
+      "freedoom",
+      "2048"
+    ],
+    "readiness": {
+      "2048": "ready",
+      "space-game": "ready",
+      "freedoom": "ready"
+    },
+    "library_records": 39,
+    "sessions": [
+      {
+        "instance": "arcade",
+        "state": "running"
+      },
+      {
+        "instance": "founder",
+        "state": "running"
+      }
+    ],
+    "privacy": {
+      "credentials_exposed": false,
+      "host_paths_exposed": false,
+      "launch_argv_exposed": false,
+      "save_roots_exposed": false
+    },
+    "host_path_leak": false
+  }
+}

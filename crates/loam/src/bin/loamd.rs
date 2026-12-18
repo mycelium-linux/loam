@@ -16,6 +16,7 @@ fn usage() -> &'static str {
     r#"usage: loamd [serve] [--config FILE] [--socket PATH] [--root DIR]...
                      [--log-dir DIR] [--log-max-bytes N] [--log-keep N]
                      [--mycelium-home DIR] [--no-publish-leases]
+                     [--session-root DIR] [--soil-root DIR] [--soil-lang PATH]
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
        loamd install plan|apply|update PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]... [--socket PATH]
        loamd install uninstall ID [--root DIR] [--socket PATH]
@@ -142,6 +143,9 @@ fn parse_options(args: &[String]) -> Result<Options> {
     let mut log_keep = config.log_keep.unwrap_or(soil::log::DEFAULT_KEEP);
     let mut mycelium_home = config.mycelium_home;
     let mut publish_leases = config.publish_leases.unwrap_or(true);
+    let mut session_root = None;
+    let mut soil_root = None;
+    let mut soil_lang = None;
     let stream = config.stream.clone();
     let mut roots_from_cli = false;
 
@@ -251,6 +255,20 @@ fn parse_options(args: &[String]) -> Result<Options> {
                 publish_leases = false;
                 i += 1;
             }
+            "--session-root" => {
+                session_root = Some(PathBuf::from(
+                    args.get(i + 1).context("--session-root DIR")?,
+                ));
+                i += 2;
+            }
+            "--soil-root" => {
+                soil_root = Some(PathBuf::from(args.get(i + 1).context("--soil-root DIR")?));
+                i += 2;
+            }
+            "--soil-lang" => {
+                soil_lang = Some(PathBuf::from(args.get(i + 1).context("--soil-lang PATH")?));
+                i += 2;
+            }
             other => bail!("unknown loamd option {other}"),
         }
     }
@@ -302,6 +320,9 @@ fn parse_options(args: &[String]) -> Result<Options> {
         log_keep,
         mycelium_home,
         publish_leases,
+        session_root,
+        soil_root,
+        soil_lang,
         stream,
     })
 }
