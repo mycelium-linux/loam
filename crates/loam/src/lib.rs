@@ -69,6 +69,7 @@ pub mod command;
 mod command_service;
 #[cfg(feature = "wasi")]
 pub mod config;
+pub mod connector;
 #[cfg(feature = "wasi")]
 pub mod context;
 #[cfg(feature = "wasi")]

@@ -15,6 +15,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use soil::connector::{GeodeConnectorClient, serve_stdio as serve_connector_stdio};
 
 fn main() {
     if let Err(error) = run() {
@@ -26,9 +27,20 @@ fn main() {
 fn run() -> Result<()> {
     let mut servers = BTreeMap::new();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut connector_context: Option<String> = None;
+    let mut geode_socket: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--connector-context" => {
+                connector_context =
+                    Some(args.get(i + 1).context("--connector-context FILE")?.clone());
+                i += 2;
+            }
+            "--geode-socket" => {
+                geode_socket = Some(args.get(i + 1).context("--geode-socket PATH")?.clone());
+                i += 2;
+            }
             "--server" => {
                 let spec = args.get(i + 1).context("--server id=command")?;
                 let (id, command) = spec
@@ -41,11 +53,23 @@ fn run() -> Result<()> {
                 i += 2;
             }
             "--help" | "-h" => {
-                println!("usage: loam-mcp [--server ID=COMMAND]...");
+                println!(
+                    "usage: loam-mcp [--server ID=COMMAND]... | --connector-context FILE [--geode-socket PATH]"
+                );
                 return Ok(());
             }
             other => bail!("unknown argument {other}"),
         }
+    }
+    if let Some(path) = connector_context {
+        let context_text = std::fs::read_to_string(&path)
+            .with_context(|| format!("read connector context {path}"))?;
+        let context: Value = serde_json::from_str(&context_text)
+            .with_context(|| format!("parse connector context {path}"))?;
+        let client = geode_socket
+            .map(GeodeConnectorClient::new)
+            .unwrap_or_else(GeodeConnectorClient::from_env);
+        return serve_connector_stdio(client, context);
     }
     if servers.is_empty() {
         servers.insert("loopback".into(), McpServer::loopback());
