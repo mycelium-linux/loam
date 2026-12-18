@@ -1,0 +1,247 @@
+{
+  "schema": "fpl.arcade-stream.browser-proof.v1",
+  "date": "2026-12-18T06:45:15.072Z",
+  "url": "https://arcade.myc/stream",
+  "browser": "/Users/ajmwagar/.hermes/tools/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "playwright": "/Users/ajmwagar/.hermes/hermes-agent/node_modules/.pnpm/playwright@1.64.0/node_modules/playwright/index.mjs",
+  "auth": {
+    "route": "spore-arcade",
+    "host": "arcade.myc",
+    "method": "mycelium-frontdoor mTLS client certificate",
+    "credentials_logged": false
+  },
+  "initial": {
+    "title": "Arcade Stream · FPL",
+    "hasCanvas": true,
+    "text": "FPL · ARCADE LIBRARY · WEBTRANSPORT TEST PATTERN\nBACK TO LIBRARY\nRELOAD\n\nDISPOSABLE NON-GAME FIXTURE\n\nLive test pattern\n\nA disposable moving test pattern encoded by Rust Loam + FFmpeg NVENC as H.264, carried over HTTP/3 WebTransport, decoded with WebCodecs, and accompanied by Opus audio and scoped input datagrams. No personal game, save, or host input is touched.\n\nBrowser streaming edge\n\nSoil/Mu renders this panel; stream-bindings.js is limited to WebTransport, WebCodecs, audio, gamepad/pointer-lock and metric bindings.\n\nStart disposable test pattern\nStop & release input\nidle\nVideo frames\n0 decoded / 0 received\nDecode + draw latency\n—\nDatagram RTT\n—\nDropped / gaps\n0 dropped · 0 seq gaps\nAudi",
+    "hasStart": true
+  },
+  "invalidToken": {
+    "rejected": true,
+    "error": "Opening handshake failed.",
+    "descriptorSessionId": "6bf3d55bcc91446985237441b0d77344"
+  },
+  "beforeStop": {
+    "phase": "streaming",
+    "sessionId": "bf1d64f8773c0ca14fa58010d95f7f58",
+    "scope": "test-pattern",
+    "transportReady": true,
+    "framesReceived": 115,
+    "framesDecoded": 115,
+    "keyframesDecoded": 4,
+    "framesDropped": 0,
+    "gaps": 0,
+    "latencyAvgMs": 6.236003420291194,
+    "latencyMaxMs": 128.19999992847443,
+    "rttAvgMs": 2.2633900000000002,
+    "rttMaxMs": 7,
+    "audioDatagrams": 192,
+    "audioPacketsDecoded": 192,
+    "audioBytes": 47959,
+    "inputDatagramsSent": 34,
+    "inputReleaseSessions": 0,
+    "inputSource": "pointer",
+    "config": {
+      "audio": {
+        "channels": 2,
+        "codec": "opus",
+        "sample_rate": 48000
+      },
+      "fixture": true,
+      "scope": "test-pattern",
+      "session_id": "bf1d64f8773c0ca14fa58010d95f7f58",
+      "type": "config",
+      "video": {
+        "codec": "avc1.42c01e",
+        "description": "AULAHv/hACVnQsAelZAKAv+XARAAAD6AAA6mDgAAAwESqAAAW42LvLg+OEyQAQAEaMuPIA==",
+        "fps": 30,
+        "height": 360,
+        "width": 640
+      }
+    },
+    "serverStatus": null,
+    "error": null,
+    "audioCodec": "opus"
+  },
+  "afterStop": {
+    "phase": "stopped",
+    "sessionId": "bf1d64f8773c0ca14fa58010d95f7f58",
+    "scope": "test-pattern",
+    "transportReady": true,
+    "framesReceived": 121,
+    "framesDecoded": 121,
+    "keyframesDecoded": 5,
+    "framesDropped": 0,
+    "gaps": 0,
+    "latencyAvgMs": 3.8985317793551837,
+    "latencyMaxMs": 128.19999992847443,
+    "rttAvgMs": 2.0370510000000004,
+    "rttMaxMs": 7,
+    "audioDatagrams": 202,
+    "audioPacketsDecoded": 201,
+    "audioBytes": 50427,
+    "inputDatagramsSent": 37,
+    "inputReleaseSessions": 1,
+    "inputSource": "pointer",
+    "config": {
+      "audio": {
+        "channels": 2,
+        "codec": "opus",
+        "sample_rate": 48000
+      },
+      "fixture": true,
+      "scope": "test-pattern",
+      "session_id": "bf1d64f8773c0ca14fa58010d95f7f58",
+      "type": "config",
+      "video": {
+        "codec": "avc1.42c01e",
+        "description": "AULAHv/hACVnQsAelZAKAv+XARAAAD6AAA6mDgAAAwESqAAAW42LvLg+OEyQAQAEaMuPIA==",
+        "fps": 30,
+        "height": 360,
+        "width": 640
+      }
+    },
+    "serverStatus": {
+      "audio": {
+        "channels": 2,
+        "codec": "opus",
+        "packets_sent": 202,
+        "sample_rate": 48000,
+        "source": "loam-media-opus-test-tone"
+      },
+      "created_at_ms": 1797576309945,
+      "denied_attempts": 2,
+      "ended_at_ms": 1797576314362,
+      "fixture": true,
+      "host_paths_exposed": false,
+      "input": {
+        "accepted": 37,
+        "active": false,
+        "allow_input": true,
+        "datagrams": 37,
+        "host_input_injected": false,
+        "last_source": "pointer",
+        "profile": "scoped-gamepad-release",
+        "rejected": 0,
+        "release_events": 2,
+        "released": true
+      },
+      "schema": "fungos.arcade.stream_status.v1",
+      "scope": "test-pattern",
+      "session_acl": {
+        "allow_credentials": false,
+        "allow_filesystem": false,
+        "allow_launch": false,
+        "input_profile": "scoped-gamepad-release",
+        "scope": "test-pattern"
+      },
+      "session_id": "bf1d64f8773c0ca14fa58010d95f7f58",
+      "started_at_ms": 1797576310338,
+      "state": "stopped",
+      "transport": "webtransport-h3",
+      "video": {
+        "bytes_sent": 883126,
+        "codec": "h264",
+        "fps": 30,
+        "frames_sent": 121,
+        "height": 360,
+        "keyframes_sent": 5,
+        "source": "ffmpeg-testsrc2-nvenc",
+        "width": 640
+      }
+    },
+    "error": null,
+    "audioCodec": "opus"
+  },
+  "serverStatus": {
+    "audio": {
+      "channels": 2,
+      "codec": "opus",
+      "packets_sent": 202,
+      "sample_rate": 48000,
+      "source": "loam-media-opus-test-tone"
+    },
+    "created_at_ms": 1797576309945,
+    "denied_attempts": 2,
+    "ended_at_ms": 1797576314362,
+    "fixture": true,
+    "host_paths_exposed": false,
+    "input": {
+      "accepted": 37,
+      "active": false,
+      "allow_input": true,
+      "datagrams": 37,
+      "host_input_injected": false,
+      "last_source": "pointer",
+      "profile": "scoped-gamepad-release",
+      "rejected": 0,
+      "release_events": 2,
+      "released": true
+    },
+    "schema": "fungos.arcade.stream_status.v1",
+    "scope": "test-pattern",
+    "session_acl": {
+      "allow_credentials": false,
+      "allow_filesystem": false,
+      "allow_launch": false,
+      "input_profile": "scoped-gamepad-release",
+      "scope": "test-pattern"
+    },
+    "session_id": "bf1d64f8773c0ca14fa58010d95f7f58",
+    "started_at_ms": 1797576310338,
+    "state": "stopped",
+    "transport": "webtransport-h3",
+    "video": {
+      "bytes_sent": 883126,
+      "codec": "h264",
+      "fps": 30,
+      "frames_sent": 121,
+      "height": 360,
+      "keyframes_sent": 5,
+      "source": "ffmpeg-testsrc2-nvenc",
+      "width": 640
+    }
+  },
+  "checks": {
+    "page_status_200": true,
+    "soil_surface_present": true,
+    "transport_ready": true,
+    "frames_received_at_least_30": true,
+    "frames_decoded_at_least_30": true,
+    "keyframes_decoded": true,
+    "latency_measured_ms": true,
+    "rtt_measured_ms": true,
+    "drops_bounded": true,
+    "audio_decoded": true,
+    "audio_datagrams_received": true,
+    "input_accepted": true,
+    "input_released": true,
+    "input_release_events": true,
+    "host_input_not_injected": true,
+    "server_frames_sent": true,
+    "server_audio_sent": true,
+    "acl_scope_test_pattern": true,
+    "acl_no_launch": true,
+    "acl_no_filesystem": true,
+    "acl_no_credentials": true,
+    "invalid_token_rejected": true,
+    "denied_attempt_recorded": true,
+    "no_page_errors": true,
+    "no_unexpected_console_errors": true,
+    "no_host_paths_exposed": true
+  },
+  "passed": true,
+  "consoleErrors": [
+    "Failed to establish a connection to https://192.168.2.67:8798/wt?session=definitely-invalid-token: net::ERR_METHOD_NOT_SUPPORTED."
+  ],
+  "expectedInvalidTokenConsoleErrors": [
+    "Failed to establish a connection to https://192.168.2.67:8798/wt?session=definitely-invalid-token: net::ERR_METHOD_NOT_SUPPORTED."
+  ],
+  "unexpectedConsoleErrors": [],
+  "pageErrors": [],
+  "screenshot": {
+    "file": "arcade-stream-live-1218.png",
+    "sha256": "fb7b6cc52bba1d7a6eff4dd4255e14108b9e0ae5c29380c0cea6b724cad80df3",
+    "bytes": 323790
+  }
+}

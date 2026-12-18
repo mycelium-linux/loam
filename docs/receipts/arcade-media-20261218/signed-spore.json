@@ -1,0 +1,25 @@
+{
+  "archive": {
+    "bytes": 62976,
+    "file": "arcade-library.spore",
+    "sha256": "d15da8ba23e583d98ce7c4e77cc18ded9056d3fad13314085415ec040a3cebe0"
+  },
+  "generation": "b022e18fee05e8a071e04333fd51f26ffd18585baf0a399d6734ec8551807681",
+  "installed_live": {
+    "dev": false,
+    "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+    "signature_file": "signatures/581398A72C9F8330B9530EA05870364245897A4B.asc",
+    "trust": "signed"
+  },
+  "package_digest": "28c384de295b1e929bb7a497f0abcde6ddb4821ccd33d0f8a53c72e655296c00",
+  "package_id": "dev.fungos.arcade.library",
+  "previous_generation": "2710824bb3b9aa7681067e41711fa845422d78173652c54d3efe09121f012833",
+  "schema": "fpl.arcade-library.signed-spore.v1",
+  "signature": {
+    "file": "arcade-library.spore.asc",
+    "sha256": "d2316ee00bf8a7aeaebc630e12b59cebfaf4fd8b13aedb585b612a13464afa05",
+    "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B",
+    "signer_uid": "fungOS release <release@fungos.dev>"
+  },
+  "version": "0.1.0"
+}

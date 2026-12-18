@@ -1,0 +1,138 @@
+{
+  "channel": "arcade-media-1218",
+  "date": "2026-12-18T06:47:55Z",
+  "host": "pris (isolated MYCELIUM_HOME; existing Bob builder, non-Agora)",
+  "installed": {
+    "loam": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loam/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loam/last-activation.json",
+          "sha256": "d30ced1bab6b1f50f30d5ad0cc225a26bc490ad1b11556dccd037b2612d9153c",
+          "size": 168
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loam/releases/0.1.0-arcade-media.1218/loam",
+          "sha256": "960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa",
+          "size": 69707784
+        }
+      ],
+      "source_sha256": "960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa"
+    },
+    "loamd": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loamd/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loamd/last-activation.json",
+          "sha256": "3e1d36ed19f19454086913e094a3b7a1834fea3123102ca36f8033738cb9b5d7",
+          "size": 168
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loamd/releases/0.1.0-arcade-media.1218/loamd",
+          "sha256": "4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec",
+          "size": 54902472
+        }
+      ],
+      "source_sha256": "4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec"
+    }
+  },
+  "installed_digest_matches": {
+    "loam": true,
+    "loamd": true
+  },
+  "isolated_home": "/tmp/arcade-ota-qual-1218/home",
+  "key_material_logged": false,
+  "production_mycelium_home_touched": false,
+  "published": {
+    "loam": {
+      "publish": {
+        "artifact_digest": "960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa",
+        "artifact_size": 69707784,
+        "channel": "arcade-media-1218",
+        "name": "loam",
+        "protocol_version": 1,
+        "signature": "98daf6d74f5b225e1806e5e1c80d9ea55cfde623a76a3a5e4ef2bd68160a04c296cb30f1af40be12ecba39314a3fae5b6ef47c2cfa04c6802e745e16213ed704",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-media.1218"
+      },
+      "source_sha256": "960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa"
+    },
+    "loamd": {
+      "publish": {
+        "artifact_digest": "4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec",
+        "artifact_size": 54902472,
+        "channel": "arcade-media-1218",
+        "name": "loamd",
+        "protocol_version": 1,
+        "signature": "efdfcb5a6c373044e903fdedc5b769646594ecdbbe62eba29af26f56db622aa5c7be33929186e6e0433354eb56fc16b3f25bbf857d190d7fc853c6beefd2400b",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-media.1218"
+      },
+      "source_sha256": "4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec"
+    }
+  },
+  "schema": "fpl.signed-fab-ota-qualification/1",
+  "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+  "software_status": [
+    {
+      "channel": "arcade-media-1218",
+      "desired_version": "0.1.0-arcade-media.1218",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-media-1218",
+      "desired_version": "0.1.0-arcade-media.1218",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "software_status_after_activate": [
+    {
+      "channel": "arcade-media-1218",
+      "desired_version": "0.1.0-arcade-media.1218",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-media-1218",
+      "desired_version": "0.1.0-arcade-media.1218",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "target": "x86_64-unknown-linux-gnu",
+  "version": "0.1.0-arcade-media.1218"
+}

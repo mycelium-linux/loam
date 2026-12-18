@@ -1,0 +1,289 @@
+{
+  "blockers": [
+    "WebTransport edge is a direct LAN UDP endpoint rather than same-origin Frontdoor HTTP/3; production same-origin transport or browser local-network permission handling remains follow-up.",
+    "Streaming is the disposable test-pattern vertical slice only; wiring live game/session ACL and host input injection to Sunshine sessions is not claimed.",
+    "itch.io account connection remains user-only; no local butler_creds/profile exists on Agora, and the UX never logs in or reads secrets.",
+    "Epic/Heroic authorization remains necessary before future Epic launches."
+  ],
+  "boundaries": {
+    "active_sunshine_stream_restarted": false,
+    "credentials_read_or_logged": false,
+    "duplicate_registry_or_transport_registry_added": false,
+    "host_paths_exposed": false,
+    "neo_or_paid_compute": false,
+    "personal_game_launched": false,
+    "save_access": false,
+    "spore_unsigned_dev_override_removed": true
+  },
+  "branch": "feat/arcade-media-1218",
+  "code_commit": "ccc672ef4df39f5cf561f27f9fcc10113d9c22cd",
+  "date": "2026-12-18T06:55:46.647184+00:00",
+  "p0": {
+    "accounts_heading_present": true,
+    "all_connections_no_login_or_secrets": true,
+    "connection_states": {
+      "epic": "authorization-required",
+      "gog": "offline-no-account",
+      "itch": "not-connected",
+      "standalone": "ready",
+      "steam": "records-connected"
+    },
+    "hydrated_thumb_count": 39,
+    "library_records": 39,
+    "passed": true,
+    "proof": {
+      "bytes": 13997,
+      "file": "library-browser-proof.json",
+      "sha256": "12fd5456c5cfef064440d1cd15d8d3d0d812116e0a350d68ab852a2f85685181"
+    },
+    "sample_hydrated_thumb": {
+      "naturalHeight": 215,
+      "naturalWidth": 460,
+      "src": "https://arcade.myc/api/arcade/artwork/steam-107410.svg?path=artwork/steam-107410.jpg"
+    },
+    "screenshots": {
+      "desktop": {
+        "bytes": 1594491,
+        "file": "arcade-library-desktop-1440.png",
+        "sha256": "011f9427246970712eb9c3084a232317ffe198383aa69b88572b10cc18aa9e9e"
+      },
+      "mobile": {
+        "bytes": 810784,
+        "file": "arcade-library-mobile-390.png",
+        "sha256": "6a14627a8eca3df844b3b21a49f671311cc12b6815a307bdefd435de625a67ee"
+      }
+    },
+    "steam_artwork_hydrated": true,
+    "store_connections": {
+      "epic": {
+        "action": "Sign in yourself in Heroic or the Epic client on the host. The viewer never handles Epic credentials.",
+        "detail": "Epic titles require sign-in in the host Epic or Heroic client before launch.",
+        "label": "Epic / Heroic",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "authorization-required"
+      },
+      "gog": {
+        "action": "Use the existing read-only installed-manifest inventory; no credentials are requested.",
+        "detail": "Installed offline GOG titles need no account in the viewer.",
+        "label": "GOG",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "offline-no-account"
+      },
+      "itch": {
+        "action": "Sign in yourself in the desktop itch app on the host, or run the bundled butler login command in your own terminal and finish the browser prompt. This viewer never asks for passwords, tokens, or credential files.",
+        "credential_marker_present": false,
+        "detail": "No itch.io account connection is present on this host.",
+        "label": "itch.io",
+        "local_library_present": false,
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "not-connected"
+      },
+      "standalone": {
+        "action": "Ready from the canonical catalog",
+        "detail": "Open-license and standalone titles need no store account.",
+        "label": "Standalone",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "ready"
+      },
+      "steam": {
+        "action": "Existing read-only Steam metadata import",
+        "detail": "Titles come from the canonical fpl/avery/library Records book; Steam itself owns client login and launches.",
+        "label": "Steam",
+        "login_performed": false,
+        "secrets_read": false,
+        "state": "records-connected"
+      }
+    },
+    "summary_after_hydration": {
+      "artwork_generated": 3,
+      "artwork_vfs": 39,
+      "games": 3,
+      "library_records": 39,
+      "ready_games": 3,
+      "sessions_running": 2
+    }
+  },
+  "p1": {
+    "audio": {
+      "channels": 2,
+      "codec": "opus",
+      "encoder": "existing loam-media OpusEncoder test tone",
+      "sample_rate": 48000,
+      "transport": "QUIC datagrams 20ms"
+    },
+    "input": {
+      "acl": {
+        "allow_credentials": false,
+        "allow_filesystem": false,
+        "allow_launch": false
+      },
+      "datagram": true,
+      "host_input_injected": false,
+      "profile": "scoped-gamepad-release",
+      "release_on_disconnect": true,
+      "scope": "test-pattern"
+    },
+    "metrics": {
+      "audio_datagrams_received": 192,
+      "audio_packets_decoded": 192,
+      "datagram_rtt_avg_ms": 2.263,
+      "datagram_rtt_max_ms": 7,
+      "decode_draw_latency_avg_ms": 6.236,
+      "decode_draw_latency_max_ms": 128.2,
+      "frames_decoded": 115,
+      "frames_dropped": 0,
+      "frames_received": 115,
+      "input_datagrams_sent": 34,
+      "keyframes_decoded": 4,
+      "sequence_gaps": 0,
+      "server_audio_packets_sent": 202,
+      "server_frames_sent": 121,
+      "server_host_input_injected": false,
+      "server_input_accepted": 37,
+      "server_input_rejected": 0,
+      "server_input_release_events": 2,
+      "server_input_released": true,
+      "server_keyframes_sent": 5,
+      "server_video_bytes_sent": 883126
+    },
+    "passed": true,
+    "proof": {
+      "bytes": 7947,
+      "file": "stream-browser-proof.json",
+      "sha256": "a3c2310e313f9326e6b8813de02d1376dcbd3d6e48a76f61ae85510e01932aba"
+    },
+    "qualification_notes": [
+      "Headless Chromium used Playwright route forwarding through Node HTTPS to the live mTLS arcade.myc route because Playwright clientCertificates installs a local SOCKS proxy incompatible with WebTransport.",
+      "Headless qualification passed --disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessChecks; a normal browser may prompt for local network permission for the LAN WebTransport endpoint.",
+      "The intentional invalid-token WebTransport probe produced the expected console error and server denied_attempts increment."
+    ],
+    "scope": "disposable moving test pattern only; no personal game launch/save access; no host input injection",
+    "screenshot": {
+      "bytes": 323790,
+      "file": "arcade-stream-live-1218.png",
+      "sha256": "fb7b6cc52bba1d7a6eff4dd4255e14108b9e0ae5c29380c0cea6b724cad80df3"
+    },
+    "session_acl": {
+      "denied_invalid_token": true,
+      "grant_ttl_ms": 120000,
+      "max_duration_ms": 60000,
+      "scope": "test-pattern",
+      "single_use": true
+    },
+    "transport": "HTTP/3 WebTransport via wtransport 0.7.2",
+    "video": {
+      "codec": "h264",
+      "decoder": "WebCodecs VideoDecoder",
+      "encoder": "ffmpeg testsrc2 + h264_nvenc NVENC baseline",
+      "fps": 30,
+      "framing": "AVCC access units with AUD-derived access-unit boundaries and JSON config carrying AVCC description",
+      "height": 360,
+      "width": 640
+    }
+  },
+  "private_route": {
+    "authorized_status": 200,
+    "client_certificate_subject": "CN=studio-operator-live",
+    "credentials_logged": false,
+    "host": "arcade.myc",
+    "name": "spore-arcade",
+    "require_client_cert": true,
+    "unauthenticated_body": "client certificate required",
+    "unauthenticated_status": 403,
+    "upstream": "http://100.80.85.86:8799"
+  },
+  "schema": "fpl.arcade-media.deployment.v1",
+  "service": {
+    "host": "agora-one",
+    "loam_sha256": "960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa",
+    "loamd_sha256": "4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec",
+    "process": "loamd serve",
+    "sunshine_pids_preserved": [
+      2771552,
+      3961743,
+      2771799
+    ],
+    "sunshine_restarted": false,
+    "web_listen": "100.80.85.86:8799",
+    "webtransport_direct_udp_reason": "Frontdoor remains a TCP/mTLS HTTP web front door; WebTransport uses a direct HTTP/3 UDP edge with serverCertificateHashes pinning and single-use session tokens.",
+    "webtransport_listen": "192.168.2.67:8798",
+    "webtransport_public_url": "https://192.168.2.67:8798/wt"
+  },
+  "signed_fab_ota": {
+    "channel": "arcade-media-1218",
+    "host": "pris isolated MYCELIUM_HOME; production ~/.mycelium untouched",
+    "installed_digest_matches": {
+      "loam": true,
+      "loamd": true
+    },
+    "key_material_logged": false,
+    "receipt": {
+      "bytes": 4612,
+      "file": "signed-ota-qualification.json",
+      "sha256": "2ff38710cb165ea38ae76f91fef26a4d0e7490be9686b07de76bc0494bec9407"
+    },
+    "schema": "fpl.signed-fab-ota-qualification/1",
+    "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+    "target": "x86_64-unknown-linux-gnu",
+    "version": "0.1.0-arcade-media.1218"
+  },
+  "signed_release_manifests": {
+    "loam": {
+      "manifest": {
+        "artifact_digest": "960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa",
+        "artifact_size": 69707784,
+        "channel": "arcade-media-1218",
+        "protocol_version": 1,
+        "signature": "31da5780ef39909846358df5de83a6fce2bdb036b916b4b078445ab92f2fbd08c1b9831cad015a0b840d1ad764ca2fe583c3438d53c003fd3024e2791eff8a0b",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-media.1218"
+      },
+      "verify": "verified 0.1.0-arcade-media.1218 channel=arcade-media-1218 target=x86_64-unknown-linux-gnu digest=960dadfd9271975165f35581ede142b8f82fa1d8cf35e7794f3999283e524faa"
+    },
+    "loamd": {
+      "manifest": {
+        "artifact_digest": "4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec",
+        "artifact_size": 54902472,
+        "channel": "arcade-media-1218",
+        "protocol_version": 1,
+        "signature": "f5630e6545f7b873d09997789cd6a1b6a7aa3867649072f0d5e019b12bc637fe4de47980cd135b2283864e964c4f974d9f550b9503df78164683c056bf103c07",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-media.1218"
+      },
+      "verify": "verified 0.1.0-arcade-media.1218 channel=arcade-media-1218 target=x86_64-unknown-linux-gnu digest=4e340844c5abbd9113b20ffc77f03ad41c85003ceda25c6c22ef7d60fb2b53ec"
+    }
+  },
+  "signed_spore": {
+    "archive": {
+      "bytes": 62976,
+      "file": "arcade-library.spore",
+      "sha256": "d15da8ba23e583d98ce7c4e77cc18ded9056d3fad13314085415ec040a3cebe0"
+    },
+    "generation": "b022e18fee05e8a071e04333fd51f26ffd18585baf0a399d6734ec8551807681",
+    "installed_live": {
+      "dev": false,
+      "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+      "signature_file": "signatures/581398A72C9F8330B9530EA05870364245897A4B.asc",
+      "trust": "signed"
+    },
+    "package_digest": "28c384de295b1e929bb7a497f0abcde6ddb4821ccd33d0f8a53c72e655296c00",
+    "package_id": "dev.fungos.arcade.library",
+    "previous_generation": "2710824bb3b9aa7681067e41711fa845422d78173652c54d3efe09121f012833",
+    "schema": "fpl.arcade-library.signed-spore.v1",
+    "signature": {
+      "file": "arcade-library.spore.asc",
+      "sha256": "d2316ee00bf8a7aeaebc630e12b59cebfaf4fd8b13aedb585b612a13464afa05",
+      "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B",
+      "signer_uid": "fungOS release <release@fungos.dev>"
+    },
+    "version": "0.1.0"
+  },
+  "stream_page_url": "https://arcade.myc/stream",
+  "url": "https://arcade.myc/"
+}
