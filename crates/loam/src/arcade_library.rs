@@ -579,6 +579,10 @@ fn build_games(catalog: Option<&Value>, sessions: &[Value]) -> (Vec<Value>, usiz
 /// Read managed Sunshine app manifests (`apps.json`) from every configured
 /// instance directory. Only app names, command-presence and instance labels
 /// are returned; launch commands and host paths stay on the host.
+pub(crate) fn read_managed_apps_for_lifecycle(session_root: Option<&Path>) -> Vec<Value> {
+    read_managed_apps(session_root)
+}
+
 fn read_managed_apps(session_root: Option<&Path>) -> Vec<Value> {
     let Some(root) = session_root else {
         return Vec::new();

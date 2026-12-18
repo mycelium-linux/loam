@@ -1,0 +1,51 @@
+{
+  "count": 6,
+  "files": [
+    {
+      "content_id": "blake3:5b1c322612704eac6d6c51df8aff7a0be21b9ee667998cac52d76cecb828b7c0",
+      "path": "SHA256SUMS",
+      "size": 453,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-lifecycle-1218/web/SHA256SUMS"
+    },
+    {
+      "content_id": "blake3:035a1720fbf107ae7499c9f1e24d8e2cf0a1ca7264d56a3db5ef8c1107765099",
+      "path": "duplicate-preflight-fixture.txt",
+      "size": 11,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-lifecycle-1218/web/duplicate-preflight-fixture.txt"
+    },
+    {
+      "content_id": "blake3:20d84d9007149b7f307fd9f512feec25b16c45f5f16c1284514cc82ecab8c7a7",
+      "path": "fixture-http-proof.json",
+      "size": 1039,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-lifecycle-1218/web/fixture-http-proof.json"
+    },
+    {
+      "content_id": "blake3:de041ea81a097b9651648756c00be205487b07eb93afbd4bdbfb3e6a00c95e2a",
+      "path": "fixture-ui-proof.json",
+      "size": 1076,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-lifecycle-1218/web/fixture-ui-proof.json"
+    },
+    {
+      "content_id": "blake3:269fb19f780d2062de041133415a3f5111ce056d30f55638eec47636bdc11e84",
+      "path": "lifecycle-failure-ui.png",
+      "size": 538570,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-lifecycle-1218/web/lifecycle-failure-ui.png"
+    },
+    {
+      "content_id": "blake3:c44cf25f64a9b94663c97498317cc175065b232414b82ad5aa542ca9e1c97683",
+      "path": "lifecycle-tests.log",
+      "size": 1068,
+      "version": 1,
+      "vfs_path": "artifacts/arcade-lifecycle-1218/web/lifecycle-tests.log"
+    }
+  ],
+  "prefix": "artifacts/arcade-lifecycle-1218/web",
+  "published_at": "2026-12-18",
+  "root": "Studio VFS",
+  "schema": "mycelium.vfs-publish-receipt.v1"
+}

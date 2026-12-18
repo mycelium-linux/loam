@@ -58,6 +58,7 @@ pub struct WebContext {
     pub session_root: Option<PathBuf>,
     pub soil_root: Option<PathBuf>,
     pub soil_lang: Option<PathBuf>,
+    pub arcade_lifecycle: Option<Arc<crate::arcade_lifecycle::ArcadeLifecycleHub>>,
     #[cfg(feature = "wt")]
     pub arcade_stream: Option<Arc<crate::arcade_stream::ArcadeStreamHub>>,
 }
@@ -429,6 +430,172 @@ fn handle(
             Err(error) => json_response(&mut stream, 404, &json!({"error": error}), origin),
         };
     }
+    if path == "/api/arcade/sessions" || path.starts_with("/api/arcade/session/") {
+        if !site.read_records || !site.read_vfs {
+            return respond(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"error":"this surface has no soil:records and soil:vfs grants"}"#,
+                origin,
+            );
+        }
+        let Some(hub) = context.arcade_lifecycle.as_ref() else {
+            return json_response(
+                &mut stream,
+                503,
+                &json!({"error": "arcade lifecycle runtime is not configured"}),
+                origin,
+            );
+        };
+        let library = arcade_library_build(site, context);
+        let (title_id, requested_session) = if path == "/api/arcade/session/play"
+            || path == "/api/arcade/session/detach"
+            || path == "/api/arcade/session/quit"
+        {
+            if request.method != "POST" {
+                return respond(
+                    &mut stream,
+                    405,
+                    "text/plain",
+                    b"method not allowed",
+                    origin,
+                );
+            }
+            let body = serde_json::from_slice::<Value>(&request.body).unwrap_or(Value::Null);
+            (
+                body.get("title_id")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+                body.get("session_id")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
+            )
+        } else {
+            (query_value(query, "title"), None)
+        };
+        match (request.method.as_str(), path) {
+            ("GET", "/api/arcade/sessions") | ("POST", "/api/arcade/session/reconcile") => {
+                return json_response(
+                    &mut stream,
+                    200,
+                    &hub.status(&library, title_id.as_deref()),
+                    origin,
+                );
+            }
+            ("POST", "/api/arcade/session/play") => {
+                let Some(title_id) = title_id.filter(|value| !value.is_empty()) else {
+                    return json_response(
+                        &mut stream,
+                        400,
+                        &json!({"ok": false, "error": "title_id is required"}),
+                        origin,
+                    );
+                };
+                return json_response(&mut stream, 200, &hub.play(&library, &title_id), origin);
+            }
+            ("POST", "/api/arcade/session/detach") => {
+                let Some(session_id) = requested_session else {
+                    return json_response(
+                        &mut stream,
+                        400,
+                        &json!({"ok": false, "error": "session_id is required"}),
+                        origin,
+                    );
+                };
+                return match hub.detach(&session_id) {
+                    Ok(value) => json_response(&mut stream, 200, &value, origin),
+                    Err(error) => json_response(
+                        &mut stream,
+                        404,
+                        &json!({"ok": false, "error": error}),
+                        origin,
+                    ),
+                };
+            }
+            ("POST", "/api/arcade/session/quit") => {
+                let Some(session_id) = requested_session else {
+                    return json_response(
+                        &mut stream,
+                        400,
+                        &json!({"ok": false, "error": "session_id is required"}),
+                        origin,
+                    );
+                };
+                return match hub.quit(&session_id) {
+                    Ok(value) => json_response(&mut stream, 200, &value, origin),
+                    Err(error) => json_response(
+                        &mut stream,
+                        404,
+                        &json!({"ok": false, "error": error}),
+                        origin,
+                    ),
+                };
+            }
+            _ => {
+                return json_response(
+                    &mut stream,
+                    404,
+                    &json!({"error": "unknown arcade session route"}),
+                    origin,
+                );
+            }
+        }
+    }
+    if request.method == "POST" && path.starts_with("/title/") {
+        let Ok(hub) = context
+            .arcade_lifecycle
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no arcade lifecycle hub"))
+        else {
+            return respond(
+                &mut stream,
+                503,
+                "text/plain; charset=utf-8",
+                b"arcade lifecycle runtime is not configured\n",
+                origin,
+            );
+        };
+        let mut parts = path.trim_start_matches("/title/").split('/');
+        let title_id = parts.next().unwrap_or_default();
+        let action = parts.next().unwrap_or_default();
+        if !crate::arcade_art::safe_id(title_id) || parts.next().is_some() {
+            return respond(
+                &mut stream,
+                404,
+                "text/plain; charset=utf-8",
+                b"not found",
+                origin,
+            );
+        }
+        let library = arcade_library_build(site, context);
+        let body_text = String::from_utf8_lossy(&request.body);
+        match action {
+            "play" => {
+                let _ = hub.play(&library, title_id);
+            }
+            "detach" => {
+                if let Some(session_id) = query_value(&body_text, "session_id") {
+                    let _ = hub.detach(&session_id);
+                }
+            }
+            "quit" => {
+                if let Some(session_id) = query_value(&body_text, "session_id") {
+                    let _ = hub.quit(&session_id);
+                }
+            }
+            _ => {
+                return respond(
+                    &mut stream,
+                    404,
+                    "text/plain; charset=utf-8",
+                    b"not found",
+                    origin,
+                );
+            }
+        }
+        return respond_redirect(&mut stream, &format!("/title/{title_id}"), origin);
+    }
     if path == "/api/arcade/stream/session" || path == "/api/arcade/stream/status" {
         if !site.read_records || !site.read_vfs {
             return respond(
@@ -508,19 +675,7 @@ fn handle(
     if (path == "/" || path == "/stream" || path.starts_with("/title/"))
         && let Some(template) = site.web.as_ref().and_then(|web| web.template.as_deref())
     {
-        let vfs_prefix = site
-            .web
-            .as_ref()
-            .map(|web| web.vfs_root.as_str())
-            .unwrap_or_default();
-        let mut library = crate::arcade_library::build(
-            &context.roots,
-            &crate::arcade_library::Sources {
-                records: context.records.clone(),
-                session_root: context.session_root.clone(),
-            },
-            vfs_prefix,
-        );
+        let mut library = arcade_library_build(site, context);
         if path == "/stream" {
             library["page"] = json!("stream");
         } else if let Some(selected) = path.strip_prefix("/title/") {
@@ -532,17 +687,38 @@ fn handle(
                 ""
             });
         }
+        if let Some(hub) = context.arcade_lifecycle.as_ref() {
+            library["arcade_lifecycle"] = hub.projection(&library);
+        }
+        let refresh_url = if path.starts_with("/title/") {
+            library
+                .get("selected_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .and_then(|id| {
+                    let status = library
+                        .pointer(&format!("/arcade_lifecycle/by_title/{id}/status"))
+                        .and_then(Value::as_str)?;
+                    matches!(
+                        status,
+                        "starting" | "waiting-for-frame" | "stopping" | "cleanup-pending"
+                    )
+                    .then(|| format!("/title/{id}"))
+                })
+        } else {
+            None
+        };
         return match render_template(site, template, context, &library) {
-            Ok(html) => respond(
+            Ok(html) => respond_html(
                 &mut stream,
                 200,
-                "text/html; charset=utf-8",
                 if request.method == "HEAD" {
                     b""
                 } else {
                     html.as_bytes()
                 },
                 origin,
+                refresh_url.as_deref(),
             ),
             Err(error) => {
                 eprintln!("loamd: web template {}: {error}", site.name);
@@ -1700,6 +1876,62 @@ fn cors(origin: Option<&str>) -> String {
     }
 }
 
+fn arcade_library_build(site: &StaticSurface, context: &WebContext) -> Value {
+    let vfs_prefix = site
+        .web
+        .as_ref()
+        .map(|web| web.vfs_root.as_str())
+        .unwrap_or_default();
+    crate::arcade_library::build(
+        &context.roots,
+        &crate::arcade_library::Sources {
+            records: context.records.clone(),
+            session_root: context.session_root.clone(),
+        },
+        vfs_prefix,
+    )
+}
+
+fn respond_redirect(stream: &mut TcpStream, location: &str, origin: Option<&str>) -> Result<()> {
+    let head = format!(
+        "HTTP/1.1 303 See Other\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\nCache-Control: no-cache\r\n{}X-Content-Type-Options: nosniff\r\n\r\n",
+        cors(origin)
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn respond_html(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &[u8],
+    origin: Option<&str>,
+    refresh_url: Option<&str>,
+) -> Result<()> {
+    let reason = match status {
+        200 => "OK",
+        303 => "See Other",
+        404 => "Not Found",
+        500 => "Internal Server Error",
+        _ => "Error",
+    };
+    let refresh = refresh_url
+        .map(|url| format!("Refresh: 2; url={url}\r\n"))
+        .unwrap_or_default();
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-cache\r\n{refresh}{}X-Content-Type-Options: nosniff\r\n\r\n",
+        body.len(),
+        cors(origin)
+    );
+    stream.write_all(head.as_bytes())?;
+    if !body.is_empty() {
+        stream.write_all(body)?;
+    }
+    stream.flush()?;
+    Ok(())
+}
+
 fn respond(
     stream: &mut TcpStream,
     status: u16,
@@ -2036,6 +2268,7 @@ mod tests {
             session_root: None,
             soil_root: Some(soil_root),
             soil_lang: Some(lang),
+            arcade_lifecycle: None,
             #[cfg(feature = "wt")]
             arcade_stream: None,
         };

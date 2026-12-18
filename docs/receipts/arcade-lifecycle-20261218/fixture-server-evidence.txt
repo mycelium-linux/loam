@@ -1,0 +1,12 @@
+--- loamd.out
+--- launch logs
+== state/sessions/arc-98be8bff7c8f0c31298e4e69/fixture-launch.log
+{"pid": 4096176, "pgid": 4096176, "title_id": "black-screen-fixture", "at": 1797592589.35394}
+== state/sessions/arc-27c65f7c4d1145d0d1d6229f/fixture-launch.log
+{"pid": 4095947, "pgid": 4095947, "title_id": "ready-fixture", "at": 1797592588.994931}
+== state/sessions/arc-623bb91be897088615507db9/fixture-launch.log
+{"pid": 4095916, "pgid": 4095916, "title_id": "ready-fixture", "at": 1797592588.7361226}
+--- stop called
+3
+--- processes
+4094604       1 loamd           ./loamd serve --root ./spores --root ./sunshine --session-root ./session-root --soil-root /home/ajmwagar/work/arcade-library-1217/soil --soil-lang /home/ajmwagar/work/arcade-library-1217/bin/soil-lang --no-publish-leases --web-listen 100.80.85.86:8796 --socket ./fixture.sock --log-dir ./logs --arcade-lifecycle-runtime ./arcade-lifecycle-fixture.py --arcade-lifecycle-state ./state/sessions.json --arcade-first-frame-timeout-ms 700 --arcade-reconnect-grace-ms 600 --arcade-quit-grace-ms 260 --arcade-lifecycle-display :94
