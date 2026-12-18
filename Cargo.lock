@@ -2190,7 +2190,7 @@ dependencies = [
  "pem",
  "quick-xml 0.42.0",
  "quinn",
- "rcgen",
+ "rcgen 0.13.2",
  "rusqlite",
  "serde",
  "serde_json",
