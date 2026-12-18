@@ -1,7 +1,7 @@
 {
   "artifacts": {
-    "loam_sha256": "7120b5f8b65e9431ce5e0cfb76d606de755dd76bb7f6c25e30aff3f2503e27c9",
-    "loamd_sha256": "01a967f0a806ce543d84fca8acf194e31f5ac523c4609239ae964f7f4a095401",
+    "loam_sha256": "e45456da09293c7ef3410c712bb1a22f6a5d087a845253d39a9685095faf9db9",
+    "loamd_sha256": "5b1f2379ee4dae2159fffb661d14567a629442ee53f15c382055db5550cbfb97",
     "runtime_script_sha256": "7f2a9b72ae67a36123d3e6f880784b4deb2dbb1b951f573dc67b706ff2d70942"
   },
   "boundaries": {
@@ -16,7 +16,7 @@
   "browser_proof": {
     "captures": {
       "desktop": {
-        "bytes": 3734971,
+        "bytes": 3732822,
         "cards": 46,
         "file": "arcade-immersive-desktop-1440.png",
         "focus": {
@@ -38,7 +38,7 @@
           "topbarHeight": 48.9,
           "viewportWidth": 1440
         },
-        "sha256": "a829d269eb7de61a20a258450319de79195d0620cbb00538b1d7ed46ae5f70a1"
+        "sha256": "acfc43de7f5d9e6c3eb022bdfb97fdae9f1a78537c132b5cdf1b7bd75868c04a"
       },
       "emptyPage": {
         "bytes": 113726,
@@ -101,7 +101,7 @@
           "topbarHeight": 48.9,
           "viewportWidth": 1440
         },
-        "sha256": "923bf86df16178dd17b5a518416d993835169302080f9b00a87983e268707cb8"
+        "sha256": "fee87dd3380930b88011ba67819c4f0d34116ab3f1d26ac0aa7022f53cff8f6f"
       },
       "tv": {
         "bytes": 5632015,
@@ -311,14 +311,15 @@
     },
     "passed": true
   },
-  "code_commit": "6f458ae",
+  "code_commit": "fba1a0c",
   "counts": {
     "all": 46,
     "installed": 46,
     "owned-uninstalled": 0,
     "ready": 4
   },
-  "date": "2026-12-18T17:39:08.322845+00:00",
+  "date": "2026-12-18T17:51:47.460656+00:00",
+  "formatting_followup_note": "Final head fba1a0c is rustfmt-only over 6f458ae; signed r2 binaries rebuilt from final head and deployed.",
   "live": {
     "bindings_http": 200,
     "catalog_titles": 46,
@@ -326,7 +327,7 @@
     "founder_sunshine_pid_preserved": 2771552,
     "hp_recovery_worker_processes_not_signalled": true,
     "library_http": 200,
-    "loamd_pid": 2047056,
+    "loamd_pid": 2161910,
     "managed_apps": 16,
     "only_loamd_restarted": true,
     "pairings_frontdoor_streaming_preserved": true,
@@ -336,12 +337,12 @@
   "pr": "https://github.com/mycelium-linux/loam/pull/300",
   "schema": "fpl.arcade.immersive.receipt.v1",
   "signed_ota": {
-    "channel": "arcade-immersive-1218",
+    "channel": "arcade-immersive-1218-r2",
     "installed_digest_matches": {
       "loam": true,
       "loamd": true
     },
-    "version": "0.1.0-arcade-immersive.1218"
+    "version": "0.1.0-arcade-immersive.1218-r2"
   },
   "signed_spore": {
     "archive": {

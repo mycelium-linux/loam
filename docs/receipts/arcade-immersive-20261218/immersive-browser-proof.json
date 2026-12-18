@@ -1,6 +1,6 @@
 {
   "schema": "fpl.arcade.immersive.browser-proof.v1",
-  "date": "2026-12-18T17:38:02.796Z",
+  "date": "2026-12-18T17:51:32.261Z",
   "url": "https://arcade.myc/",
   "browser": "/Users/ajmwagar/.hermes/tools/chromium-1248/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
   "playwright": "/Users/ajmwagar/.hermes/hermes-agent/node_modules/.pnpm/playwright@1.64.0/node_modules/playwright/index.mjs",
@@ -206,8 +206,8 @@
         "className": "arcade-tile",
         "outline": "solid 4px"
       },
-      "sha256": "a829d269eb7de61a20a258450319de79195d0620cbb00538b1d7ed46ae5f70a1",
-      "bytes": 3734971
+      "sha256": "acfc43de7f5d9e6c3eb022bdfb97fdae9f1a78537c132b5cdf1b7bd75868c04a",
+      "bytes": 3732822
     },
     "mobile": {
       "file": "arcade-immersive-mobile-390.png",
@@ -768,7 +768,7 @@
       },
       "bindingsScript": true,
       "focus": null,
-      "sha256": "923bf86df16178dd17b5a518416d993835169302080f9b00a87983e268707cb8",
+      "sha256": "fee87dd3380930b88011ba67819c4f0d34116ab3f1d26ac0aa7022f53cff8f6f",
       "bytes": 293572
     },
     "emptyPage": {

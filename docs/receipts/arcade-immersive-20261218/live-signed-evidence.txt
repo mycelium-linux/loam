@@ -7,17 +7,6 @@
   "dev": false
 }
 trust signed
-total 4
--rw-r--r-- 1 ajmwagar ajmwagar 265 Dec 18 09:37 581398A72C9F8330B9530EA05870364245897A4B.asc
-gpg: Good signature from "fungOS release <release@fungos.dev>" [unknown]
-gpg: Signature notation: manu=2,2.5+1.12,0,3
-gpg: WARNING: This key is not certified with a trusted signature!
-gpg:          There is no indication that the signature belongs to the owner.
-Primary key fingerprint: 5813 98A7 2C9F 8330 B953  0EA0 5870 3642 4589 7A4B
-2047056 Fri Dec 18 09:31:40 2026 loamd
+2161910 Fri Dec 18 09:49:24 2026 loamd
 2771552 Mon Dec 14 16:49:29 2026 sunshine
 2771799 Mon Dec 14 16:49:31 2026 gst-launch-1.0
-2096374 bash -c cd /home/ajmwagar/work/arcade-immersive-1218 && bin/loam status --root /home/ajmwagar/work/arcade-library-1217/spores --json > status-current.json && cat status-current.json | python3 -c "import json,sys; d=json.load(sys.stdin); i=d[\"installs\"][0]; print(json.dumps({k:i.get(k) for k in [\"id\",\"version\",\"package_digest\",\"current\",\"previous\",\"dev\"]},indent=2)); r=i.get(\"registration\",{}); print(\"trust\",r.get(\"trust\"))" && ls -l /home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/6d73230a13f630170fe163f091dc90d6e9ffc9ef9f9f5f4c8af6969ff4c4a41b/signatures && gpg --verify /home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/6d73230a13f630170fe163f091dc90d6e9ffc9ef9f9f5f4c8af6969ff4c4a41b/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc /home/ajmwagar/work/arcade-immersive-1218/signed/arcade-library.spore 2>&1 | tail -5; ps -p 2771552,2771799,2047056 -o pid=,lstart=,comm= | cat; pgrep -af "UnityCrashHandler64|HouseParty.exe|launch-house-party" | head -8 || true
-3898082 bash -c  echo "=== group ids ==="; getent group render video | cat; getfacl -p /dev/dri/renderD128 /dev/dri/card1 2>/dev/null | head -40 echo "=== try render node permission with extra groups ==="; sudo -n setpriv --reuid=1000 --regid=1000 --groups=1000,$(getent group render | cut -d: -f3),$(getent group video | cut -d: -f3) -- sh -c "head -c 4 /dev/dri/renderD128 >/dev/null 2>&1 && echo render_ok || echo render_denied; ls -l /dev/dri/renderD128" echo "=== current arcade clients/log tail ==="; bash /home/ajmwagar/work/sunshine-managed-spore-1212/spores/sunshine-managed/scripts/sunshine-managed-adapter.sh status --instance arcade --json 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print({k:d.get(k) for k in [\"state\",\"pid\",\"active_clients\",\"active_codec\"]})"; tail -30 /home/ajmwagar/.local/state/mycelium/sunshine-managed-spore/arcade/sunshine.log echo "=== houseparty procs with ppid ==="; ps -eo pid,ppid,etime,args | grep -E "HouseParty.exe|wine /home|wineserver|Xwayland :0|sway -d" | grep -v grep 
-3921137 Z:\home\ajmwagar\Games\house-party\UnityCrashHandler64.exe --attach 32 140737466208256
-3982397 Z:\home\ajmwagar\Games\house-party\UnityCrashHandler64.exe --attach 32 140737466208256

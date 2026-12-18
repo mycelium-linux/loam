@@ -1,6 +1,6 @@
 # Arcade immersive Big Picture UI polish — 2026-12-18
 
-PR https://github.com/mycelium-linux/loam/pull/300 — merged after Ubuntu + macOS CI green. Production code commit `6f458ae`.
+PR https://github.com/mycelium-linux/loam/pull/300 — merged after Ubuntu + macOS CI green. Final head `fba1a0c` (rustfmt-only follow-up to code commit `6f458ae`; final signed r2 binaries rebuilt from final head).
 
 ## Delivered
 
@@ -28,10 +28,10 @@ PR https://github.com/mycelium-linux/loam/pull/300 — merged after Ubuntu + mac
 
 ## Signed delivery
 
-- Signed Fab OTA qualification channel `arcade-immersive-1218`, version `0.1.0-arcade-immersive.1218`; installed digests match:
-  - `loam` `7120b5f8b65e9431ce5e0cfb76d606de755dd76bb7f6c25e30aff3f2503e27c9`
-  - `loamd` `01a967f0a806ce543d84fca8acf194e31f5ac523c4609239ae964f7f4a095401`
+- Signed Fab OTA qualification channel `arcade-immersive-1218-r2`, version `0.1.0-arcade-immersive.1218-r2`; installed digests match final head:
+  - `loam` `e45456da09293c7ef3410c712bb1a22f6a5d087a845253d39a9685095faf9db9`
+  - `loamd` `5b1f2379ee4dae2159fffb661d14567a629442ee53f15c382055db5550cbfb97`
 - Signed Spore package digest `b239ef51f3df85657e0173723fc144a9bdb7f929a6d00e6dccde18dce4b601a3`, generation `6d73230a13f630170fe163f091dc90d6e9ffc9ef9f9f5f4c8af6969ff4c4a41b`, installed live with `dev:false`, `trust:"signed"`, GPG Good signature `581398A7…`.
-- Live `loamd` PID `2047056`; `/`, `/stream`, `/arcade-bindings.js` all 200; `/api/arcade/sessions` `0` sessions, `46` titles, `16` apps.
+- Live `loamd` PID `2161910`; `/`, `/stream`, `/arcade-bindings.js` all 200; `/api/arcade/sessions` `0` sessions, `46` titles, `16` apps.
 - Preserved founder Sunshine PID `2771552` and gst PID `2771799`; recovery-worker stale House Party crash handler/prefix processes untouched; no signals to Sunshine/frontdoor/recovery worker.
 - Coordination artifact: `COORDINATION.md` local + remote `/home/ajmwagar/artifacts/arcade-immersive-coordination-20261218/`.
