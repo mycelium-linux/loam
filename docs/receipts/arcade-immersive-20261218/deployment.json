@@ -1,0 +1,373 @@
+{
+  "artifacts": {
+    "loam_sha256": "7120b5f8b65e9431ce5e0cfb76d606de755dd76bb7f6c25e30aff3f2503e27c9",
+    "loamd_sha256": "01a967f0a806ce543d84fca8acf194e31f5ac523c4609239ae964f7f4a095401",
+    "runtime_script_sha256": "7f2a9b72ae67a36123d3e6f880784b4deb2dbb1b951f573dc67b706ff2d70942"
+  },
+  "boundaries": {
+    "actual_game_launched": false,
+    "duplicate_registry": false,
+    "host_paths_exposed": false,
+    "neo_or_paid_compute": false,
+    "personal_saves_access": false,
+    "streaming_interrupted": false
+  },
+  "branch": "feat/arcade-immersive-1218",
+  "browser_proof": {
+    "captures": {
+      "desktop": {
+        "bytes": 3734971,
+        "cards": 46,
+        "file": "arcade-immersive-desktop-1440.png",
+        "focus": {
+          "className": "arcade-tile",
+          "id": "arcade-title-space-game",
+          "outline": "solid 4px"
+        },
+        "image_count": 46,
+        "images_loaded": 46,
+        "layout": {
+          "gridColumns": 7,
+          "gridLeft": 19.4,
+          "gridRight": 1420.6,
+          "gridWidth": 1401.1,
+          "scrollWidth": 1440,
+          "shellPaddingLeft": "19.44px",
+          "shellPaddingRight": "19.44px",
+          "summaryHeight": 60,
+          "topbarHeight": 48.9,
+          "viewportWidth": 1440
+        },
+        "sha256": "a829d269eb7de61a20a258450319de79195d0620cbb00538b1d7ed46ae5f70a1"
+      },
+      "emptyPage": {
+        "bytes": 113726,
+        "cards": 0,
+        "file": "arcade-immersive-empty-desktop-1440.png",
+        "focus": null,
+        "image_count": 0,
+        "images_loaded": 0,
+        "layout": {
+          "gridColumns": 0,
+          "gridLeft": null,
+          "gridRight": null,
+          "gridWidth": null,
+          "scrollWidth": 1440,
+          "shellPaddingLeft": "19.44px",
+          "shellPaddingRight": "19.44px",
+          "summaryHeight": 60,
+          "topbarHeight": 48.9,
+          "viewportWidth": 1440
+        },
+        "sha256": "5868bfe33dde0180aca8d596cc2415c26cedf744c1fa021c23e8af294c9fa950"
+      },
+      "mobile": {
+        "bytes": 3288341,
+        "cards": 46,
+        "file": "arcade-immersive-mobile-390.png",
+        "focus": null,
+        "image_count": 46,
+        "images_loaded": 46,
+        "layout": {
+          "gridColumns": 2,
+          "gridLeft": 10,
+          "gridRight": 380,
+          "gridWidth": 370,
+          "scrollWidth": 390,
+          "shellPaddingLeft": "10px",
+          "shellPaddingRight": "10px",
+          "summaryHeight": 146.1,
+          "topbarHeight": 43.5,
+          "viewportWidth": 390
+        },
+        "sha256": "93540d535786000f980a67e554138c1aab27c4b4f6d49282959469679db22234"
+      },
+      "readyPage": {
+        "bytes": 293572,
+        "cards": 4,
+        "file": "arcade-immersive-ready-desktop-1440.png",
+        "focus": null,
+        "image_count": 4,
+        "images_loaded": 4,
+        "layout": {
+          "gridColumns": 7,
+          "gridLeft": 19.4,
+          "gridRight": 1420.6,
+          "gridWidth": 1401.1,
+          "scrollWidth": 1440,
+          "shellPaddingLeft": "19.44px",
+          "shellPaddingRight": "19.44px",
+          "summaryHeight": 60,
+          "topbarHeight": 48.9,
+          "viewportWidth": 1440
+        },
+        "sha256": "923bf86df16178dd17b5a518416d993835169302080f9b00a87983e268707cb8"
+      },
+      "tv": {
+        "bytes": 5632015,
+        "cards": 46,
+        "file": "arcade-immersive-tv-1920.png",
+        "focus": {
+          "className": "arcade-tile",
+          "id": "arcade-title-space-game",
+          "outline": "solid 4px"
+        },
+        "image_count": 46,
+        "images_loaded": 46,
+        "layout": {
+          "gridColumns": 7,
+          "gridLeft": 63.4,
+          "gridRight": 1856.6,
+          "gridWidth": 1793.3,
+          "scrollWidth": 1920,
+          "shellPaddingLeft": "63.36px",
+          "shellPaddingRight": "63.36px",
+          "summaryHeight": 78,
+          "topbarHeight": 65,
+          "viewportWidth": 1920
+        },
+        "sha256": "3458b6f4c0a00e48721696919b809f8a34fc4fb3544bfa1ebe0d7d01216cc0ee"
+      }
+    },
+    "checks": {
+      "alias_search_works_and_focus_restored": true,
+      "all_images_loaded": true,
+      "auth_status_200": true,
+      "bindings_script_loaded_library_only": true,
+      "combined_filter_search_detail_back_focus": true,
+      "controller_focus_visible_card": true,
+      "counts_match_canonical_api": true,
+      "desktop_all_46_unique_matches_api": true,
+      "edge_to_edge_grid_and_compact_chrome": true,
+      "escape_clears_search_and_restores_focus": true,
+      "installed_filter_works_and_focus_restored": true,
+      "mobile_all_46_unique": true,
+      "no_browser_errors": true,
+      "no_host_path_leak": true,
+      "no_match_empty_state_clear_actions": true,
+      "no_tables": true,
+      "official_cid_42_and_fallback_svg_4": true,
+      "owned_not_installed_empty_state_and_focus": true,
+      "ready_filter_works_and_focus_restored": true,
+      "responsive_columns_and_no_horizontal_overflow": true,
+      "slash_shortcut_focuses_search": true,
+      "title_search_works_and_focus_restored": true,
+      "tv_all_46_unique": true,
+      "tv_safe_overscan_gutter": true
+    },
+    "checks_passed": 24,
+    "checks_total": 24,
+    "errors": {
+      "console": [],
+      "failed": [],
+      "page": []
+    },
+    "interactions": {
+      "aliasState": {
+        "cards": 1,
+        "focused": "arcade-search",
+        "ids": [
+          "house-party"
+        ],
+        "url": "/?q=itch-house-party",
+        "value": "itch-house-party"
+      },
+      "backState": {
+        "activeFilter": "ready",
+        "cards": 1,
+        "focused": "arcade-title-house-party",
+        "ids": [
+          "house-party"
+        ],
+        "url": "/?filter=ready&q=house"
+      },
+      "combinedState": {
+        "cardHref": "/title/house-party?filter=ready&q=house",
+        "cards": 1,
+        "focused": "arcade-search",
+        "ids": [
+          "house-party"
+        ],
+        "url": "/?q=house&filter=ready"
+      },
+      "detailState": {
+        "backHref": "/?filter=ready&q=house",
+        "hasLifecycle": true,
+        "hasScript": false,
+        "returnHref": "/?filter=ready&q=house",
+        "url": "/title/house-party?filter=ready&q=house"
+      },
+      "escapeState": {
+        "cards": 46,
+        "focused": "arcade-search",
+        "url": "/",
+        "value": ""
+      },
+      "initial": {
+        "activeFilter": "all",
+        "cards": 46,
+        "filterCounts": {
+          "all": 46,
+          "installed": 46,
+          "owned-uninstalled": 0,
+          "ready": 4
+        }
+      },
+      "installedState": {
+        "activeFilter": "installed",
+        "cards": 46,
+        "focused": "arcade-filter-installed",
+        "ids": [
+          "2048",
+          "freedoom",
+          "house-party",
+          "minecraft-java-1.12.2",
+          "minecraft-java-1.8.9",
+          "minecraft-java-26.4",
+          "space-game",
+          "steam-1054490",
+          "steam-1062090",
+          "steam-107410",
+          "steam-1124260",
+          "steam-1144200",
+          "steam-1194110",
+          "steam-1328670",
+          "steam-1444480",
+          "steam-1462470",
+          "steam-1465360",
+          "steam-1575940",
+          "steam-1611600",
+          "steam-1794680",
+          "steam-1812820",
+          "steam-1843760",
+          "steam-220200",
+          "steam-223750",
+          "steam-228980",
+          "steam-233150",
+          "steam-233800",
+          "steam-244210",
+          "steam-244850",
+          "steam-252870",
+          "steam-261550",
+          "steam-281990",
+          "steam-284160",
+          "steam-3164500",
+          "steam-323190",
+          "steam-359320",
+          "steam-361420",
+          "steam-383120",
+          "steam-392160",
+          "steam-42910",
+          "steam-528230",
+          "steam-602960",
+          "steam-803050",
+          "steam-855860",
+          "steam-870200",
+          "steam-892970"
+        ],
+        "url": "/?filter=installed"
+      },
+      "noMatchState": {
+        "allHref": "/",
+        "cards": 0,
+        "clearHref": "/",
+        "empty": true,
+        "emptyText": "NO RESULTS\n\nNo titles match\n\nNo titles match \"no-such-title-xyz\". Try another title or alias, or show all titles.\n\nClear search\nShow all titles",
+        "focused": "arcade-search",
+        "url": "/?q=no-such-title-xyz"
+      },
+      "ownedEmptyState": {
+        "activeFilter": "owned-uninstalled",
+        "cards": 0,
+        "empty": true,
+        "emptyText": "NO RESULTS\n\nNo titles match\n\nNo titles in Owned / not installed right now. Show all titles to browse the full library.\n\nShow all titles",
+        "focused": "arcade-filter-owned-uninstalled",
+        "hasClear": true,
+        "url": "/?filter=owned-uninstalled"
+      },
+      "readyState": {
+        "activeFilter": "ready",
+        "cards": 4,
+        "focused": "arcade-filter-ready",
+        "ids": [
+          "2048",
+          "freedoom",
+          "house-party",
+          "space-game"
+        ],
+        "url": "/?filter=ready"
+      },
+      "searchState": {
+        "cards": 1,
+        "focused": "arcade-search",
+        "ids": [
+          "house-party"
+        ],
+        "resultCount": "Showing 1 of 46 titles",
+        "url": "/?q=house",
+        "value": "house"
+      },
+      "slashFocused": "arcade-search"
+    },
+    "passed": true
+  },
+  "code_commit": "6f458ae",
+  "counts": {
+    "all": 46,
+    "installed": 46,
+    "owned-uninstalled": 0,
+    "ready": 4
+  },
+  "date": "2026-12-18T17:39:08.322845+00:00",
+  "live": {
+    "bindings_http": 200,
+    "catalog_titles": 46,
+    "founder_gst_pid_preserved": 2771799,
+    "founder_sunshine_pid_preserved": 2771552,
+    "hp_recovery_worker_processes_not_signalled": true,
+    "library_http": 200,
+    "loamd_pid": 2047056,
+    "managed_apps": 16,
+    "only_loamd_restarted": true,
+    "pairings_frontdoor_streaming_preserved": true,
+    "sessions": 0,
+    "stream_http": 200
+  },
+  "pr": "https://github.com/mycelium-linux/loam/pull/300",
+  "schema": "fpl.arcade.immersive.receipt.v1",
+  "signed_ota": {
+    "channel": "arcade-immersive-1218",
+    "installed_digest_matches": {
+      "loam": true,
+      "loamd": true
+    },
+    "version": "0.1.0-arcade-immersive.1218"
+  },
+  "signed_spore": {
+    "archive": {
+      "bytes": 107520,
+      "file": "arcade-library.spore",
+      "sha256": "c4d42ed262b4af1ac82c0bd70bce1c2d3496403e1a83d0a7e6ee7bb422152e03"
+    },
+    "generation": "6d73230a13f630170fe163f091dc90d6e9ffc9ef9f9f5f4c8af6969ff4c4a41b",
+    "installed_live": {
+      "dev": false,
+      "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+      "signature_file": "signatures/581398A72C9F8330B9530EA05870364245897A4B.asc",
+      "trust": "signed"
+    },
+    "package_digest": "b239ef51f3df85657e0173723fc144a9bdb7f929a6d00e6dccde18dce4b601a3",
+    "package_id": "dev.fungos.arcade.library",
+    "previous_generation": "dd8166885c2abf6fb24c9dc9d2288f29b1d73d8afe48cbe69ce9c63742f1dbb0",
+    "schema": "fpl.arcade-immersive.signed-spore.v1",
+    "signature": {
+      "bytes": 265,
+      "file": "arcade-library.spore.asc",
+      "gpg": "Good signature",
+      "sha256": "c698dba945ab88eed1ab8bb4425b499f66aff9536154a6d72649175a9577d7ef",
+      "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B",
+      "signer_uid": "fungOS release <release@fungos.dev>"
+    },
+    "version": "0.1.0"
+  }
+}
