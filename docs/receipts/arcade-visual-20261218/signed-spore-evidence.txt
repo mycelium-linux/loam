@@ -1,0 +1,29 @@
+--- archive signature
+gpg:                using EDDSA key 581398A72C9F8330B9530EA05870364245897A4B
+gpg: Good signature from "fungOS release <release@fungos.dev>" [unknown]
+Primary key fingerprint: 5813 98A7 2C9F 8330 B953  0EA0 5870 3642 4589 7A4B
+--- installed state
+{
+  "id": "dev.fungos.arcade.library",
+  "version": "0.1.0",
+  "package_digest": "f658deadae3b55dcaaead21aff7b2da47b7615eeaa1eb372a5522ebcc8aee4c0",
+  "generation": "1135ed8be44e6d13602b233f866a5e982e642779409249cdfb50c8a40451eaf2",
+  "previous": "c395a8e1c7e38dfe430cdf7e5ccf9c4f1af7f2d14f2b187f9d0a1a6894c8ceaa",
+  "dev": false,
+  "trust": "signed"
+}
+--- installed signature file
+/home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/1135ed8be44e6d13602b233f866a5e982e642779409249cdfb50c8a40451eaf2/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+/home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/226cad9dda7701ee3035bc112bf570745ad7892566a75c164aaa86b0b3f3e820/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+/home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/b022e18fee05e8a071e04333fd51f26ffd18585baf0a399d6734ec8551807681/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+/home/ajmwagar/work/arcade-library-1217/spores/.loam/generations/arcade-library/c395a8e1c7e38dfe430cdf7e5ccf9c4f1af7f2d14f2b187f9d0a1a6894c8ceaa/signatures/581398A72C9F8330B9530EA05870364245897A4B.asc
+--- vfs artwork
+manifests=42
+cid_variants=576
+cid_variant_bytes=68674017
+--- preserved pids
+    PID COMMAND
+2771552 sunshine
+2771799 gst-launch-1.0
+3226629 loamd
+3961743 sunshine
