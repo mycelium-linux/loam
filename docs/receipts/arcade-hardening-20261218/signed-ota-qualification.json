@@ -1,0 +1,138 @@
+{
+  "channel": "arcade-hardening-1218-r2",
+  "date": "2026-12-18T13:08:49Z",
+  "host": "pris (isolated MYCELIUM_HOME; existing Bob builder, non-Agora)",
+  "installed": {
+    "loam": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loam/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loam/last-activation.json",
+          "sha256": "5c7094091d8b93a224b3683e49ccd0c59d88378115105dbf2bdb3372de44b9f1",
+          "size": 175
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loam/releases/0.1.0-arcade-hardening.1218-r2/loam",
+          "sha256": "55cf6621e6870415ad5987360d8c146a872b9e71d0e688c87a98d7ce929a2047",
+          "size": 69638928
+        }
+      ],
+      "source_sha256": "55cf6621e6870415ad5987360d8c146a872b9e71d0e688c87a98d7ce929a2047"
+    },
+    "loamd": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loamd/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loamd/last-activation.json",
+          "sha256": "8e0fbc1d3c311194ec2d8f06d57272922a5dacb51e08a0339164f69cf4aeef5c",
+          "size": 175
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loamd/releases/0.1.0-arcade-hardening.1218-r2/loamd",
+          "sha256": "8008f6be50dea32835978849de8664eb4b8a5c25bc08fe1799c3b92073c3df97",
+          "size": 55491912
+        }
+      ],
+      "source_sha256": "8008f6be50dea32835978849de8664eb4b8a5c25bc08fe1799c3b92073c3df97"
+    }
+  },
+  "installed_digest_matches": {
+    "loam": true,
+    "loamd": true
+  },
+  "isolated_home": "/tmp/arcade-ota-qual-lifecycle/home",
+  "key_material_logged": false,
+  "production_mycelium_home_touched": false,
+  "published": {
+    "loam": {
+      "publish": {
+        "artifact_digest": "55cf6621e6870415ad5987360d8c146a872b9e71d0e688c87a98d7ce929a2047",
+        "artifact_size": 69638928,
+        "channel": "arcade-hardening-1218-r2",
+        "name": "loam",
+        "protocol_version": 1,
+        "signature": "ea76b7259219896be348f24dba83a3d4060866e2ae9e45ac89671ed7882761d0a257941fd9f8ece88fa1af1481ba1fd5484548882efcf546566b0183342b2e0d",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-hardening.1218-r2"
+      },
+      "source_sha256": "55cf6621e6870415ad5987360d8c146a872b9e71d0e688c87a98d7ce929a2047"
+    },
+    "loamd": {
+      "publish": {
+        "artifact_digest": "8008f6be50dea32835978849de8664eb4b8a5c25bc08fe1799c3b92073c3df97",
+        "artifact_size": 55491912,
+        "channel": "arcade-hardening-1218-r2",
+        "name": "loamd",
+        "protocol_version": 1,
+        "signature": "9003ca0cb86c9d5e8ebd13ff6a553de22c116c028a5b732d807f5aee2c27d41e490393585592373d6492d125d71a91b8f206a26a3180a278246dfa297ec43706",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-hardening.1218-r2"
+      },
+      "source_sha256": "8008f6be50dea32835978849de8664eb4b8a5c25bc08fe1799c3b92073c3df97"
+    }
+  },
+  "schema": "fpl.signed-fab-ota-qualification/1",
+  "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+  "software_status": [
+    {
+      "channel": "arcade-hardening-1218-r2",
+      "desired_version": "0.1.0-arcade-hardening.1218-r2",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-hardening-1218-r2",
+      "desired_version": "0.1.0-arcade-hardening.1218-r2",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "software_status_after_activate": [
+    {
+      "channel": "arcade-hardening-1218-r2",
+      "desired_version": "0.1.0-arcade-hardening.1218-r2",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-hardening-1218-r2",
+      "desired_version": "0.1.0-arcade-hardening.1218-r2",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "target": "x86_64-unknown-linux-gnu",
+  "version": "0.1.0-arcade-hardening.1218-r2"
+}

@@ -1,0 +1,12 @@
+# Production runtime preflight / verify-clean evidence (agora-one, read-only /proc scan)
+# Command: /home/ajmwagar/work/arcade-hardening-1218/bin/canvas-session-lifecycle.py
+# Isolated disposable plan in /tmp; no signal sent to any House Party/worker/Sunshine process.
+clean_rc=3
+# Explanation: an existing recovery-worker stale prefix process UnityCrashHandler64.exe (PID 3982397)
+# was already running with WINEPREFIX=/home/ajmwagar/.local/share/canvas-arcade/prefixes/house-party.
+# Preflight correctly refuses a duplicate launch rather than signalling the unowned process.
+disposable_stale_pid=559080
+busy_check_rc=3
+verify_busy_rc=3
+after_kill_verify_rc=3   # still 3 because the pre-existing worker stale process remains untouched
+# The disposable non-game marker process (bash sleep fixture) was killed only by its own tracked PID.

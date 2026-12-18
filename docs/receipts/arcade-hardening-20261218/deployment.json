@@ -1,0 +1,71 @@
+{
+  "artifacts": {
+    "loam_sha256": "55cf6621e6870415ad5987360d8c146a872b9e71d0e688c87a98d7ce929a2047",
+    "loamd_sha256": "8008f6be50dea32835978849de8664eb4b8a5c25bc08fe1799c3b92073c3df97",
+    "runtime_script_sha256": "7f2a9b72ae67a36123d3e6f880784b4deb2dbb1b951f573dc67b706ff2d70942"
+  },
+  "boundaries": {
+    "actual_game_launched": false,
+    "duplicate_registry": false,
+    "host_paths_in_web": false,
+    "neo_or_paid_compute": false,
+    "personal_saves_access": false
+  },
+  "branch": "feat/arcade-hardening-1218",
+  "code_commit": "184a665",
+  "date": "2026-12-18T13:13:52.545914+00:00",
+  "final_head_note": "test-only macOS cfg gate added after initial commit; signed r2 binaries rebuilt from final head 184a665 and deployed",
+  "live": {
+    "catalog_titles": 46,
+    "founder_gst_pid_preserved": 2771799,
+    "founder_sunshine_pid_preserved": 2771552,
+    "frontdoor_sunshine_worker_not_signalled": true,
+    "loamd_pid": 589852,
+    "managed_apps": 16,
+    "only_loamd_restarted": true,
+    "runtime": {
+      "configured": true,
+      "first_frame_timeout_ms": 30000,
+      "quit_grace_ms": 8000,
+      "reconnect_grace_ms": 15000,
+      "render_watchdog_interval_ms": 2000,
+      "render_watchdog_misses": 3
+    },
+    "sessions": 0,
+    "state_file_mode": "0600",
+    "state_schema": "fungos.arcade.lifecycle.state.v2"
+  },
+  "pr": "https://github.com/mycelium-linux/loam/pull/299",
+  "schema": "fpl.arcade.hardening.receipt.v1",
+  "signed_ota": {
+    "channel": "arcade-hardening-1218-r2",
+    "installed_digest_matches": {
+      "loam": true,
+      "loamd": true
+    },
+    "key_material_logged": false,
+    "production_mycelium_home_touched": false,
+    "version": "0.1.0-arcade-hardening.1218-r2"
+  },
+  "tests": {
+    "ci_runs": {
+      "macos": "pass",
+      "ubuntu": "pass"
+    },
+    "cli_pass": "cargo clippy -p loam --lib --bins --features wt -- -D warnings",
+    "lifecycle_tests": 11,
+    "regression_fixtures": [
+      "black-screen timeout",
+      "black-screen with active synthetic audio timeout",
+      "post-ready render-loss watchdog (audio may continue)",
+      "idempotent concurrent/repeated Play single-flight",
+      "stale instance busy preflight (fixture + production /proc marker scan)",
+      "cmd wrapper plan extraction prefix/markers/managed env",
+      "durable state live recovery after daemon restart",
+      "corrupt state fail-closed + valid backup recovery",
+      "ignore-SIGTERM escalation and unaffected unrelated process",
+      "disconnect grace expiry vs reconnect same session",
+      "live catalog/app reconciliation and reservation release ordering"
+    ]
+  }
+}
