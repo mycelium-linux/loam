@@ -1,4 +1,4 @@
-// fungos:kelvin-control — host-mediated design operations over Kelvin.
+// fpl:kelvin — host-mediated design operations over Kelvin.
 //
 // Namespace follows the FPL provider pattern (fpl:kicad, fpl:twenty): the
 // package is the product-owned provider, the interface is the function.
@@ -8,7 +8,7 @@
 //
 // Original design capability: project open/search/execute/render and typed
 // ERC/DRC/autoroute/BOM helpers.
-package fungos:kelvin-control@0.1.0;
+package fpl:kelvin@0.1.0;
 
 interface types {
   enum error {
@@ -41,7 +41,7 @@ interface types {
   }
 }
 
-interface control {
+interface design {
   use types.{artifact, error, provider-state};
 
   enum check-kind {
@@ -190,9 +190,9 @@ interface control {
 }
 
 world plugin {
-  export control;
+  export design;
 }
 
 world guest {
-  import control;
+  import design;
 }

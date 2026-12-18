@@ -1,10 +1,10 @@
 schema = 1
 [spore]
-id = "fungos.kelvin-control"
+id = "fpl.kelvin"
 name = "kelvin"
 version = "0.1.0"
 license = "GPL-3.0-or-later"
-summary = "Kelvin design provider (fungos:kelvin-control/control)"
+summary = "Kelvin design provider (fpl:kelvin/design)"
 [engine]
 soil = ">=0.1"
 target = "wasm32-wasip2"

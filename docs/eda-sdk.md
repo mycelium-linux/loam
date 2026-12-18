@@ -4,89 +4,70 @@ Status: **contracts + native sidecars + live Kelvin/libngspice proof; PedalKerne
 Studio socket proof is protocol-fixture only on this host** (see
 `integrations/eda/RECEIPT.md` for exact commands and outcomes).
 
-## Grounding: what Elmers actually added (Studio, 2026-12-18)
+## Grounding: Elmers and FPL provider precedents (Studio, 2026-12-18)
 
-Inspected on Studio (`~/.ssh/fpl-bob-agent` → `averys-mac-studio`):
+Read-only inspection on Studio (`~/.ssh/fpl-bob-agent` → `averys-mac-studio`):
 
-- **Elmers repo control-Spore WITs** live on branch
-  `origin/agent/approval-authority-and-publish-gate`
-  (`/Users/ajmwagar/src/fpl/elmers`, commits `51bed4b` → `3cee7de` → `10d4f9e`):
-  - `spore/wit/world.wit` → package `fungos:elmers-control@0.1.0`, world
-    `elmers-control`; imports `soil:appdata/appdata@1.0.0`,
-    `soil:http/http@0.1.0`, `fungos:actions/actions@1.0.0`; exports
-    `run: func(args: list<string>) -> result<_, string>`.
-  - `spore/wit/deps/fungos-actions.wit` → `fungos:actions@1.0.0`.
-  - `spore/wit/deps/soil-appdata.wit` → `soil:appdata@1.0.0`.
-  - `spore/wit/deps/soil-http.wit` → `soil:http@0.1.0`.
-  - `spore/spore.toml` package id `dev.fungos.elmers`, grants
-    `soil:appdata`, `soil:http`, `fungos:actions`; no sidecar. The native
-    Elmers service owns runs/schedules/webhooks/credentials; effects route
-    through the action bus, not a connector socket.
-- **Elmers catalog/receipt docs**:
-  - `docs/WIT-MAP.md` — 2007 `.wit` files / 194 packages, tiered PLATFORM
-    (`soil:*`, `loam:*`, `mycelium:*`) / **FPL (`fpl:*`)** / external.
-  - `studio/web/capabilities.json` — generated from `loam plugin list --json` +
-    `wasm-tools component wit`, showing installed providers, namespaces,
-    interfaces, sidecars and function signatures.
-  - `studio/OPERATIONS.md` and workflow seeds name `fpl:panopticon/geo@0.1.0`,
-    `fpl:transmog/engineering@0.1.0`, expected `fpl:web/hosting@0.1.0`,
-    `twenty:crm/records@0.1.0`.
-- **FPL provider WITs on Studio** (sibling repos, not Elmers repo files):
-  - `/Users/ajmwagar/src/fpl/fpl-kicad/wit/kicad.wit` → `fpl:kicad@0.1.0`,
-    interface `fabricate`; adapter imports `loam:plugin/ipc@0.1.0`, sidecar
-    owns `kicad-cli`. Commit: “manufacturing outputs as a provider, not an EDA
-    we own”.
-  - `/Users/ajmwagar/src/fpl/fpl-twenty/wit/twenty.wit` →
-    `fpl:twenty@0.1.0`, interface `crm`; adapter imports only
-    `loam:plugin/ipc`; sidecar owns REST/API key.
-  - `/Users/ajmwagar/src/fpl/fpl-transmog/wit/transmog.wit` →
-    `fpl:transmog@0.1.0`, interface `engineering`; stateless CLI sidecar.
-  - `/Users/ajmwagar/src/fpl/fpl-resvg/wit/resvg.wit` (`fpl:resvg`, `raster`),
-    `fpl-orcaslicer/wit/slicer.wit` (`fpl:slicer`, `slice`),
-    `fpl-vision/wit/vision.wit` (`fpl:vision`, `segment`),
-    `fpl-vtracer/wit/trace.wit` (`fpl:vtracer`, `trace`),
-    `fpl-typeset/wit/typeset.wit` (`fpl:typeset`, `outline`),
-    `fpl-tiny-skia/wit/pixels.wit` (`fpl:tiny-skia`, `pixels`),
-    `src/bob/wit/bob.wit` + `adapter/wit/plugin.wit` (`fpl:bob`, `build`).
-  - Also present: `/Users/ajmwagar/src/fungOS/soil-dsp/wit/soil-dsp.wit` →
-    `soil:dsp@0.1.0` (FFT kernels), so `soil:dsp` was already taken.
+### FPL provider-supplier precedent (the shape these adapters follow)
 
-## Naming call (reconciled, not claiming acceptance)
+| Repo / WIT path | Package | Interface | Shape |
+|---|---|---|---|
+| `/Users/ajmwagar/src/fpl/fpl-kicad/wit/kicad.wit` | `fpl:kicad@0.1.0` | `fabricate` | wasm adapter imports `loam:plugin/ipc@0.1.0`; shell sidecar owns `kicad-cli`; commit says “manufacturing outputs as a provider, not an EDA we own” |
+| `/Users/ajmwagar/src/fpl/fpl-twenty/wit/twenty.wit` | `fpl:twenty@0.1.0` | `crm` | adapter imports only `loam:plugin/ipc`; sidecar owns REST/API key; extensible fields canonical JSON |
+| `/Users/ajmwagar/src/fpl/fpl-transmog/wit/transmog.wit` | `fpl:transmog@0.1.0` | `engineering` | stateless batch CLI behind sidecar |
+| `/Users/ajmwagar/src/fpl/fpl-resvg/wit/resvg.wit` | `fpl:resvg@0.1.0` | `raster` | function-only provider |
+| `/Users/ajmwagar/src/fpl/fpl-orcaslicer/wit/slicer.wit` | `fpl:slicer@0.1.0` | `slice` | sidecar owns installed slicer |
+| `/Users/ajmwagar/src/fpl/fpl-vision/wit/vision.wit` | `fpl:vision@0.1.0` | `segment` | sidecar owns model server |
+| `/Users/ajmwagar/src/fpl/fpl-vtracer/wit/trace.wit` | `fpl:vtracer@0.1.0` | `trace` | function-only provider |
+| `/Users/ajmwagar/src/fpl/fpl-typeset/wit/typeset.wit` | `fpl:typeset@0.1.0` | `outline` | function-only provider |
+| `/Users/ajmwagar/src/fpl/fpl-tiny-skia/wit/pixels.wit` | `fpl:tiny-skia@0.1.0` | `pixels` | function-only provider |
+| `/Users/ajmwagar/src/bob/wit/bob.wit` + `adapter/wit/plugin.wit` | `fpl:bob@0.1.0` / `fpl:bob-adapter` | `build` | adapter imports `loam:plugin/ipc`, exports `fpl:bob/build` |
+| `/Users/ajmwagar/src/fungOS/soil-dsp/wit/soil-dsp.wit` | `soil:dsp@0.1.0` | `dsp` (`windowed-fft`, `iq-windowed-fft`) | platform contract already taken; not ours |
 
-Two distinct Elmers precedents exist:
+### Elmers control-Spore precedent (different role)
 
-1. **Elmers control/native-service surface** uses `fungos:<service>-control@0.1.0`
-   (`fungos:elmers-control@0.1.0`) and routes effects through
-   `fungos:actions@1.0.0`; read/config uses existing `soil:*` capabilities. Its
-   shape is a Spore world exporting `run(args)`.
-2. **FPL Studio provider repos** use `fpl:<provider>@0.1.0` with function-named
-   typed interfaces behind `loam:plugin/ipc` + native sidecar (`fpl:kicad`,
-   `fpl:twenty`, `fpl:transmog`).
+`/Users/ajmwagar/src/fpl/elmers` adds these WITs on branch
+`origin/agent/approval-authority-and-publish-gate` (`51bed4b`, `3cee7de`,
+`10d4f9e`):
 
-Kelvin, PedalKernel and ngspice are product-owned **native services** needing
-local IPC (Kelvin MCP stdio/attach, PedalKernel CLI + Studio 9473 socket,
-libngspice shared library), not host HTTP/action-bus control Spores. Therefore
-the previous `fpl:*` names were withdrawn and the packages follow the Elmers
-`fungos:*` control/service namespace, while keeping typed interfaces (for the
-Soil SDK) instead of a single `run(args)` CLI shim:
+- `spore/wit/world.wit` → `fungos:elmers-control@0.1.0`, world `elmers-control`;
+  exports only `run(args: list<string>) -> result<_, string>` and imports
+  `soil:appdata@1.0.0`, `soil:http@0.1.0`, `fungos:actions@1.0.0`.
+- `spore/wit/deps/fungos-actions.wit` → `fungos:actions@1.0.0`.
+- `spore/wit/deps/soil-appdata.wit` → `soil:appdata@1.0.0`.
+- `spore/wit/deps/soil-http.wit` → `soil:http@0.1.0`.
 
-| Package | Interface(s) | Provider / adapter |
+That is a read/control Spore over the native Elmers service, using host HTTP
+and the action bus; it has no sidecar and no provider interface. Kelvin,
+PedalKernel and ngspice are provider sidecars wrapping local engines, so the
+`fpl:<provider>@0.1.0` + function-named interface + `loam:plugin/ipc` +
+native sidecar precedent is the correct one. Elmers also adds
+`docs/WIT-MAP.md` (tiers PLATFORM `soil:*`/`loam:*`/`mycelium:*` vs FPL
+`fpl:*`) and `studio/web/capabilities.json`, which catalog these provider
+interfaces.
+
+## Naming call
+
+Follow the FPL provider-supplier precedent, not the control-Spore pattern and
+not platform `soil:*`:
+
+| Package | Function-named interface(s) | Provider sidecar |
 |---|---|---|
-| `fungos:kelvin-control@0.1.0` | `control` | Kelvin MCP stdio (`open/search/execute/render` + typed `check/bom/autoroute`) |
-| `fungos:pedalkernel-control@0.1.0` | `compile`, `runtime` | PedalKernel CLI + Studio control socket `127.0.0.1:9473` |
-| `fungos:ngspice-service@0.1.0` | `simulate` | shared `libngspice` Loam sidecar service |
+| `fpl:kelvin@0.1.0` | `design` | Kelvin MCP stdio (`open/search/execute/render` + typed `check/bom/autoroute`) |
+| `fpl:pedalkernel@0.1.0` | `compile`, `runtime` | PedalKernel CLI + Studio control socket `127.0.0.1:9473` |
+| `fpl:ngspice@0.1.0` | `simulate` | shared `libngspice` Loam sidecar service |
 
-These are **proposed candidate contracts pending owner acceptance**, not
-declared accepted. They live under `integrations/eda/wit/`, not root
-`soil/wit/`. Mutating Kelvin operations are approval-gated in the sidecar today;
-routing them through `fungos:actions` like Elmers does is the next integration
-step once the host registers those actions.
+Each contract lives under `integrations/eda/wit/`, each adapter imports
+`loam:plugin/ipc@0.1.0` and exports its interface, and each native sidecar owns
+the tool/binary/socket/library and scoped paths/approval. These are proposed
+contracts pending owner acceptance; they are not in root `soil/wit/` and no
+`fungos:*` name is used.
 
 ## Loam IPC bridge
 
 ```text
-Spore imports fungos:kelvin-control/control@0.1.0
-  -> wasm adapter exports fungos:kelvin-control/control
+Spore imports fpl:kelvin/design@0.1.0
+  -> wasm adapter exports fpl:kelvin/design
   -> loam:plugin/ipc@0.1.0 (newline-delimited JSON)
   -> native sidecar
   -> Kelvin `mcp` stdio (or `--attach` configured by the host)

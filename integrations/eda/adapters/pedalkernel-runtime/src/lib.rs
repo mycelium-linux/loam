@@ -1,9 +1,9 @@
-//! fungos:pedalkernel-control/runtime adapter — typed WIT over the Studio control socket sidecar.
+//! fpl:pedalkernel/runtime adapter — typed WIT over the Studio control socket sidecar.
 
 wit_bindgen::generate!({ path: "wit", world: "plugin", generate_all });
 
-use crate::exports::fungos::pedalkernel_control::runtime::*;
-use crate::fungos::pedalkernel_control::types::{Error, PluginRole};
+use crate::exports::fpl::pedalkernel::runtime::*;
+use crate::fpl::pedalkernel::types::{Error, PluginRole};
 use loam::plugin::ipc;
 use serde_json::{Value, json};
 

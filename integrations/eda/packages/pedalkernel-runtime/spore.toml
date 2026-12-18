@@ -1,10 +1,10 @@
 schema = 1
 [spore]
-id = "fungos.pedalkernel-control-runtime"
+id = "fpl.pedalkernel-runtime"
 name = "pedalkernel-runtime"
 version = "0.1.0"
 license = "AGPL-3.0-or-later"
-summary = "PedalKernel Studio real-time host control (fungos:pedalkernel-control/runtime)"
+summary = "PedalKernel Studio real-time host control (fpl:pedalkernel/runtime)"
 [engine]
 soil = ">=0.1"
 target = "wasm32-wasip2"

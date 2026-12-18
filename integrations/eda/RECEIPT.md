@@ -3,51 +3,56 @@
 Worktree: `/home/ajmwagar/work/soil-eda-sdk-1218` (branch `feat/eda-sdk-1218`
 from `mycelium-linux/soil` `origin/main` `856ff76`).
 
-## 1. Elmers grounding (Studio, read-only over `~/.ssh/fpl-bob-agent`)
+## 1. Elmers grounding and FPL provider precedent (Studio, read-only over `~/.ssh/fpl-bob-agent`)
 
-Studio `/Users/ajmwagar/src/fpl/elmers` is at `f6d2203` on
-`feat/studio-sporting-target-overlays`. Elmers itself adds WITs on branch
-`origin/agent/approval-authority-and-publish-gate` (commits `51bed4b`,
-`3cee7de`, `10d4f9e`):
+Studio `/Users/ajmwagar/src/fpl/elmers` current branch is `f6d2203`
+(`feat/studio-sporting-target-overlays`), clean.
 
-| Path (branch) | Package | Shape |
+### FPL provider-supplier precedent (chosen shape)
+
+| Path | Package | Function-named interface | Shape |
+|---|---|---|---|
+| `fpl-kicad/wit/kicad.wit` | `fpl:kicad@0.1.0` | `fabricate` | wasm adapter imports `loam:plugin/ipc@0.1.0`; sidecar owns `kicad-cli` |
+| `fpl-twenty/wit/twenty.wit` | `fpl:twenty@0.1.0` | `crm` | adapter only imports IPC; sidecar owns REST/API key |
+| `fpl-transmog/wit/transmog.wit` | `fpl:transmog@0.1.0` | `engineering` | stateless batch CLI sidecar |
+| `fpl-resvg/wit/resvg.wit` | `fpl:resvg@0.1.0` | `raster` | function-only provider |
+| `fpl-orcaslicer/wit/slicer.wit` | `fpl:slicer@0.1.0` | `slice` | sidecar owns slicer engine |
+| `fpl-vision/wit/vision.wit` | `fpl:vision@0.1.0` | `segment` | sidecar owns model server |
+| `fpl-vtracer/wit/trace.wit` | `fpl:vtracer@0.1.0` | `trace` | function-only provider |
+| `fpl-typeset/wit/typeset.wit` | `fpl:typeset@0.1.0` | `outline` | function-only provider |
+| `fpl-tiny-skia/wit/pixels.wit` | `fpl:tiny-skia@0.1.0` | `pixels` | function-only provider |
+| `src/bob/wit/bob.wit` + `adapter/wit/plugin.wit` | `fpl:bob@0.1.0` | `build` | adapter imports `loam:plugin/ipc`, exports `fpl:bob/build` |
+
+Also found `soil:dsp@0.1.0` already in `fungOS/soil-dsp/wit/soil-dsp.wit`
+(FFT kernels), so that platform name is not available.
+
+### Elmers control-Spore WITs (different role, not copied)
+
+Branch `origin/agent/approval-authority-and-publish-gate` (`51bed4b`,
+`3cee7de`, `10d4f9e`) in `/Users/ajmwagar/src/fpl/elmers` adds:
+
+| Path | Package | Shape |
 |---|---|---|
-| `spore/wit/world.wit` | `fungos:elmers-control@0.1.0`, world `elmers-control` | imports `soil:appdata@1.0.0`, `soil:http@0.1.0`, `fungos:actions@1.0.0`; exports `run(args: list<string>) -> result<_, string>` |
-| `spore/wit/deps/fungos-actions.wit` | `fungos:actions@1.0.0` | action catalog + invoke, host owns grants/approval/idempotency |
-| `spore/wit/deps/soil-appdata.wit` | `soil:appdata@1.0.0` | private config store |
-| `spore/wit/deps/soil-http.wit` | `soil:http@0.1.0` | bounded GET with host credential handle |
-| `spore/spore.toml` | package id `dev.fungos.elmers` | grants `soil:appdata`, `soil:http`, `fungos:actions`; no sidecar |
+| `spore/wit/world.wit` | `fungos:elmers-control@0.1.0` | world `elmers-control`, exports `run(args: list<string>) -> result<_, string>`, imports `soil:appdata@1.0.0`, `soil:http@0.1.0`, `fungos:actions@1.0.0` |
+| `spore/wit/deps/fungos-actions.wit` | `fungos:actions@1.0.0` | action catalog/invoke |
+| `spore/wit/deps/soil-appdata.wit` | `soil:appdata@1.0.0` | private app store |
+| `spore/wit/deps/soil-http.wit` | `soil:http@0.1.0` | bounded host HTTP |
 
-Elmers also added `docs/WIT-MAP.md` (2007 `.wit` files / 194 packages, tiers
-PLATFORM `soil:*`/`loam:*`/`mycelium:*`, **FPL `fpl:*`**, external) and
-`studio/web/capabilities.json` (generated from `loam plugin list --json` +
-`wasm-tools component wit`), plus workflow/ledger references to
-`fpl:panopticon/geo@0.1.0`, `fpl:transmog/engineering@0.1.0`,
-`fpl:web/hosting@0.1.0`, `twenty:crm/records@0.1.0`.
+It also adds `docs/WIT-MAP.md` and `studio/web/capabilities.json`. That is a
+control Spore over a host HTTP/action-bus service, not a provider sidecar.
 
-Sibling Studio provider repos add typed WITs behind `loam:plugin/ipc`:
-`fpl-kicad/wit/kicad.wit` (`fpl:kicad@0.1.0`, `fabricate`),
-`fpl-twenty/wit/twenty.wit` (`fpl:twenty@0.1.0`, `crm`),
-`fpl-transmog/wit/transmog.wit` (`fpl:transmog@0.1.0`, `engineering`),
-`fpl-resvg`, `fpl-orcaslicer` (`fpl:slicer`), `fpl-vision`, `fpl-vtracer`,
-`fpl-typeset`, `fpl-tiny-skia`, and `src/bob` (`fpl:bob`, `build`). Also
-`fungOS/soil-dsp/wit/soil-dsp.wit` already owns `soil:dsp@0.1.0` (FFT).
-
-**Reconciliation applied:** withdrew `fpl:kelvin`/`fpl:pedalkernel`/`fpl:ngspice`
-(not accepted) and renamed to Elmers control/native-service namespace:
-`fungos:kelvin-control@0.1.0` (`control`),
-`fungos:pedalkernel-control@0.1.0` (`compile`, `runtime`),
-`fungos:ngspice-service@0.1.0` (`simulate`). Kept typed interfaces + native
-sidecars rather than Elmers' `run(args)` world shape because these adapters wrap
-local MCP/CLI/socket/libngspice IPC, not host HTTP/action-bus endpoints; effects
-remain approval-gated in the sidecar until wired through `fungos:actions` like
-Elmers. Contracts remain proposed pending owner acceptance.
+**Reconciliation applied:** previous `fungos:*` rename was wrong for these
+provider sidecars. Renamed back to the FPL provider convention:
+`fpl:kelvin@0.1.0` (`design`), `fpl:pedalkernel@0.1.0` (`compile`, `runtime`),
+`fpl:ngspice@0.1.0` (`simulate`). Adapter imports/exports, manifests, docs and
+receipt updated; all four adapters rebuilt. Contracts remain proposed pending
+owner acceptance.
 
 ## 2. Builds
 
 `bash integrations/eda/build.sh` with `EDA_BUILD_DIR=/home/ajmwagar/work/eda-target`
 built 4 native sidecars and 4 wasm32-wasip2 adapters. `wit-bindgen` parsed every
-the `fungos:*` WIT package and generated the adapters.
+the `fpl:*` WIT package and generated the adapters.
 
 Adapter artifacts:
 

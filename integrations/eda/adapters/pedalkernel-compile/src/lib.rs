@@ -1,9 +1,9 @@
-//! fungos:pedalkernel-control/compile adapter — typed WIT over the PedalKernel CLI sidecar.
+//! fpl:pedalkernel/compile adapter — typed WIT over the PedalKernel CLI sidecar.
 
 wit_bindgen::generate!({ path: "wit", world: "plugin", generate_all });
 
-use crate::exports::fungos::pedalkernel_control::compile::*;
-use crate::fungos::pedalkernel_control::types::{Error, ExportKind, SourceFormat};
+use crate::exports::fpl::pedalkernel::compile::*;
+use crate::fpl::pedalkernel::types::{Error, ExportKind, SourceFormat};
 use loam::plugin::ipc;
 use serde_json::{Value, json};
 

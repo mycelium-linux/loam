@@ -1,10 +1,10 @@
 schema = 1
 [spore]
-id = "fungos.ngspice-service"
+id = "fpl.ngspice"
 name = "ngspice"
 version = "0.1.0"
 license = "MIT OR Apache-2.0"
-summary = "Shared libngspice simulation provider (fungos:ngspice-service/simulate)"
+summary = "Shared libngspice simulation provider (fpl:ngspice/simulate)"
 [engine]
 soil = ">=0.1"
 target = "wasm32-wasip2"

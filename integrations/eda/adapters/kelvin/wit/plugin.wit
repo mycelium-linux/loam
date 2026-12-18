@@ -1,5 +1,5 @@
 package loam:eda-kelvin-adapter@0.1.0;
 world plugin {
-  export fungos:kelvin-control/control@0.1.0;
+  export fpl:kelvin/design@0.1.0;
   import loam:plugin/ipc@0.1.0;
 }
