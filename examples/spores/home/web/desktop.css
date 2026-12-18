@@ -1280,3 +1280,53 @@ html[data-command="open"] .command {
   .launcher-app .app-tile svg { width: 38px; height: 38px; }
   .launcher-app-name { max-width: 94px; font-size: 11px; }
 }
+
+
+/* Store window */
+.app-store { --app-bg: #d9a441; --app-bg-2: #7ad0a3; --app-ink: #10141c; }
+.store-app { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #0b0d12; color: #e9ecf3; font: 13.5px/1.45 ui-sans-serif, -apple-system, system-ui, sans-serif; }
+.store-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #222735; background: #11151d; flex-wrap: wrap; }
+.store-tabs { display: flex; gap: 4px; }
+.store-tab { border: 1px solid transparent; background: transparent; color: #98a1b3; border-radius: 8px; padding: 6px 11px; font: inherit; cursor: pointer; }
+.store-tab[aria-selected="true"] { color: #0b0d12; background: #8b9dff; font-weight: 650; }
+.store-source { margin-left: auto; color: #98a1b3; font-size: 12px; }
+.store-source[data-state="verified"] { color: #7ad0a3; }
+.store-source[data-state="offline"], .store-source[data-state="unverified"] { color: #f2c14e; }
+.store-refresh { border: 1px solid #2b3245; background: #171c27; color: #e9ecf3; border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
+.store-controls { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #1a1f2b; flex-wrap: wrap; }
+.store-search { flex: 1 1 220px; min-width: 160px; background: #141821; border: 1px solid #222735; color: #e9ecf3; border-radius: 8px; padding: 7px 10px; font: inherit; }
+.store-category { background: #141821; border: 1px solid #222735; color: #e9ecf3; border-radius: 8px; padding: 7px 8px; font: inherit; }
+.store-target { color: #98a1b3; font-size: 12px; margin-left: auto; }
+.store-message { margin: 10px 14px 0; padding: 9px 11px; border-radius: 10px; border: 1px solid #2b3245; background: #141821; color: #e9ecf3; }
+.store-message[data-kind="error"] { border-color: #6b3a3a; background: #251518; color: #ffb4ac; }
+.store-message[data-kind="warn"] { border-color: #6b5a2b; background: #211e14; color: #f2d18e; }
+.store-message[data-kind="ok"] { border-color: #2f5a45; background: #13251c; color: #a7e4c1; }
+.store-message ul { margin: 6px 0 4px; padding-left: 18px; }
+.store-message button { margin-top: 6px; border: 0; border-radius: 7px; padding: 6px 10px; background: #8b9dff; color: #0b0d12; font: inherit; font-weight: 650; cursor: pointer; }
+.store-list { padding: 12px 14px 20px; overflow: auto; display: grid; gap: 10px; align-content: start; }
+.store-empty { color: #98a1b3; padding: 28px 8px; text-align: center; }
+.store-row { border: 1px solid #222735; background: #141821; border-radius: 12px; padding: 12px 13px; display: grid; gap: 7px; }
+.store-row-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.store-mark { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: #232a3a; color: #8b9dff; font-weight: 750; flex: 0 0 34px; }
+.store-row-title { min-width: 160px; flex: 1 1 220px; }
+.store-row-title strong { display: block; font-size: 14.5px; }
+.store-row-title small { color: #98a1b3; font: 11.5px/1.4 ui-monospace, monospace; }
+.store-pills { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.store-pill { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; border-radius: 999px; padding: 2px 7px; background: #1d2432; color: #aab3c5; }
+.store-pill.good { background: #17281f; color: #7ad0a3; }
+.store-pill.warn { background: #2a2618; color: #f2c14e; }
+.store-pill.bad { background: #321a1d; color: #ff9d95; }
+.store-row p { margin: 0; color: #c6ccdb; }
+.store-meta { color: #98a1b3; font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; }
+.store-meta code { color: #cfd5e2; }
+.store-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 2px; }
+.store-actions button { border: 1px solid #2b3245; background: #171c27; color: #e9ecf3; border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; }
+.store-actions button.primary { border-color: #8b9dff; background: #8b9dff; color: #0b0d12; font-weight: 650; }
+.store-actions button:disabled { opacity: .45; cursor: default; }
+.store-caps { font-size: 11.5px; color: #98a1b3; }
+@media (max-width: 640px) {
+  .store-bar, .store-controls { padding: 8px 10px; }
+  .store-list { padding: 10px; }
+  .store-target { margin-left: 0; }
+  .window--store { inset: 48px 6px 70px !important; width: auto !important; height: auto !important; }
+}

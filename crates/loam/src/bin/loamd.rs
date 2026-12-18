@@ -143,6 +143,7 @@ fn parse_options(args: &[String]) -> Result<Options> {
     let mut mycelium_home = config.mycelium_home;
     let mut publish_leases = config.publish_leases.unwrap_or(true);
     let stream = config.stream.clone();
+    let mut store: soil::store::StoreOptions = config.store.clone().unwrap_or_default().into();
     let mut roots_from_cli = false;
 
     let mut i = 0;
@@ -247,6 +248,46 @@ fn parse_options(args: &[String]) -> Result<Options> {
                 ));
                 i += 2;
             }
+            "--store-index" => {
+                store.index = Some(PathBuf::from(
+                    args.get(i + 1).context("--store-index FILE")?,
+                ));
+                i += 2;
+            }
+            "--store-packages" => {
+                store.packages = Some(PathBuf::from(
+                    args.get(i + 1).context("--store-packages DIR")?,
+                ));
+                i += 2;
+            }
+            "--store-operator-key" => {
+                store.operator_key = Some(PathBuf::from(
+                    args.get(i + 1).context("--store-operator-key FILE")?,
+                ));
+                i += 2;
+            }
+            "--store-media" => {
+                store.media = Some(PathBuf::from(args.get(i + 1).context("--store-media DIR")?));
+                i += 2;
+            }
+            "--store-policy" => {
+                store.policy = Some(PathBuf::from(
+                    args.get(i + 1).context("--store-policy FILE")?,
+                ));
+                i += 2;
+            }
+            "--store-node" => {
+                store.node = Some(args.get(i + 1).context("--store-node ID")?.clone());
+                i += 2;
+            }
+            "--store-device-class" => {
+                store.device_class = Some(
+                    args.get(i + 1)
+                        .context("--store-device-class CLASS")?
+                        .clone(),
+                );
+                i += 2;
+            }
             "--no-publish-leases" => {
                 publish_leases = false;
                 i += 1;
@@ -303,6 +344,7 @@ fn parse_options(args: &[String]) -> Result<Options> {
         mycelium_home,
         publish_leases,
         stream,
+        store,
     })
 }
 

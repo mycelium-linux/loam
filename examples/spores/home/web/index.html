@@ -51,6 +51,9 @@
       <button class="desktop-icon" type="button" data-open="files" aria-label="Open Files">
         <span class="app-tile app-files" aria-hidden="true">F</span><span>Files</span>
       </button>
+      <button class="desktop-icon" type="button" data-open="store" aria-label="Open Store">
+        <span class="app-tile app-store" aria-hidden="true">S</span><span>Store</span>
+      </button>
     </div>
 
     <section class="window window--notes" data-window="notes" hidden>
@@ -111,6 +114,36 @@
         <p class="request-note"><a class="surface-action" href="https://notes.myc/">Open Notes</a> <a class="surface-action" href="https://contacts.myc/">Open People</a></p>
       </div>
     </section>
+    <section class="window window--store" data-window="store" hidden>
+      <header class="window-bar">
+        <div class="traffic">
+          <button class="close" type="button" data-close="store" aria-label="Close Store"><span aria-hidden="true">×</span></button>
+          <button class="minimize" type="button" data-minimize="store" aria-label="Minimize Store"><span aria-hidden="true">−</span></button>
+          <button class="zoom" type="button" data-zoom="store" aria-label="Zoom Store"><span aria-hidden="true">+</span></button>
+        </div>
+        <h2 class="window-title">Spore Store</h2>
+        <span class="window-bar-spacer" aria-hidden="true"></span>
+      </header>
+      <div class="store-app" id="store-app">
+        <div class="store-bar">
+          <div class="store-tabs" role="tablist" aria-label="Store views">
+            <button class="store-tab" type="button" role="tab" data-store-tab="installed" aria-selected="true">Installed</button>
+            <button class="store-tab" type="button" role="tab" data-store-tab="discover" aria-selected="false">Discover</button>
+            <button class="store-tab" type="button" role="tab" data-store-tab="updates" aria-selected="false">Updates</button>
+          </div>
+          <span class="store-source" id="store-source">Reading…</span>
+          <button class="store-refresh" type="button" data-store-refresh>Refresh</button>
+        </div>
+        <div class="store-controls">
+          <input id="store-search" class="store-search" type="search" placeholder="Search installed or signed catalog" autocomplete="off" spellcheck="false" aria-label="Search Spore Store">
+          <select id="store-category" class="store-category" aria-label="Category"><option value="">All categories</option></select>
+          <span class="store-target" id="store-target">This node</span>
+        </div>
+        <div class="store-message" id="store-message" role="status" hidden></div>
+        <div class="store-list" id="store-list" aria-live="polite"></div>
+      </div>
+      <span class="window-resize" data-resize="store" aria-hidden="true"></span>
+    </section>
   </main>
 
   <nav class="dock" aria-label="Applications">
@@ -118,6 +151,7 @@
     <button class="dock-button" type="button" data-open="notes" data-label="Notes" aria-label="Notes"><span class="app-tile app-notes" aria-hidden="true">N</span></button>
     <button class="dock-button" type="button" data-open="contacts" data-label="People" aria-label="People"><span class="app-tile app-people" aria-hidden="true">P</span></button>
     <div class="dock-divider" aria-hidden="true"></div>
+    <button class="dock-button" type="button" data-open="store" data-label="Store" aria-label="Store"><span class="app-tile app-store" aria-hidden="true">S</span></button>
     <button class="dock-button" type="button" data-open="desk" data-label="This Desk" aria-label="This Desk"><span class="app-tile app-desk" aria-hidden="true">D</span></button>
   </nav>
 
@@ -296,6 +330,7 @@
   </section>
 
   <script src="/desktop.js?v=9"></script>
+  <script src="/store.js?v=1"></script>
   <script src="https://agent.myc/embed.js" defer></script>
 </body>
 </html>

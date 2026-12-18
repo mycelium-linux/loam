@@ -123,6 +123,23 @@ grants `soil:spore` or `soil:spore.catalog`. The launcher Spore
 (`examples/spores/home`) declares that grant and reads the catalog instead of
 hard-coding a dock, so an install appears on the next page load.
 
+## Spore Store bridge
+
+When `--store-index`, `--store-packages` and `--store-operator-key` (or the
+`(store ...)` config block) are set, `loamd` exposes the signed Store and
+Loam lifecycle over the same listener, behind a surface's existing
+`soil:spore.catalog` grant:
+
+```text
+GET  /api/spore/store/inventory
+GET  /api/spore/store/catalog
+GET  /api/spore/store/updates
+POST /api/spore/store/install|update|rollback|uninstall|disable|enable|policy
+```
+
+See [spore-store.md](spore-store.md). The catalog is verified in the host; an
+unverified or offline source has no install action.
+
 ## Control
 
 The same binary is the local control client:

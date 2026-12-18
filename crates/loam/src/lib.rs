@@ -111,6 +111,7 @@ pub mod records_host;
 #[cfg(feature = "wasi")]
 mod service;
 pub mod spore;
+pub mod store;
 #[cfg(feature = "wasi")]
 pub mod stream;
 #[cfg(feature = "stream-iroh")]

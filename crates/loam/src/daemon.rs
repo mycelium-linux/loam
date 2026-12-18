@@ -241,6 +241,8 @@ pub struct Options {
     /// reported and skipped, not fatal: a host may be configured for a stream
     /// it was not compiled to serve.
     pub stream: Option<crate::config::StreamConfig>,
+    /// Signed Spore Store source and policy paths.
+    pub store: crate::store::StoreOptions,
 }
 
 impl Options {
@@ -262,6 +264,7 @@ impl Options {
             mycelium_home: None,
             publish_leases: true,
             stream: None,
+            store: crate::store::StoreOptions::default(),
         }
     }
 }
@@ -334,6 +337,7 @@ pub fn serve(options: Options) -> Result<()> {
         instances: Mutex::new(BTreeMap::new()),
         images: Mutex::new(BTreeMap::new()),
         windows: Mutex::new(BTreeMap::new()),
+        store: options.store,
         shutdown: AtomicBool::new(false),
     });
     let api: Arc<dyn SporeApi> = Arc::new(DaemonApi {
@@ -989,6 +993,7 @@ struct Daemon {
     instances: Mutex<BTreeMap<String, InstanceRecord>>,
     images: Mutex<BTreeMap<String, ImageRecord>>,
     windows: Mutex<BTreeMap<String, WindowRecord>>,
+    store: crate::store::StoreOptions,
     shutdown: AtomicBool,
 }
 
@@ -1027,6 +1032,91 @@ impl SporeApi for DaemonApi {
     fn stop(&self, id: &str) -> std::result::Result<Value, String> {
         self.daemon()?.spore_stop(id)
     }
+
+    fn store_inventory(&self, query: &str) -> std::result::Result<Value, crate::store::StoreError> {
+        let daemon = self
+            .daemon()
+            .map_err(|error| crate::store::StoreError::new("unsupported", error))?;
+        let running = running_ids(&daemon);
+        crate::store::inventory(&daemon.roots, &daemon.store, query, &running)
+    }
+
+    fn store_catalog(&self, query: &str) -> std::result::Result<Value, crate::store::StoreError> {
+        let daemon = self
+            .daemon()
+            .map_err(|error| crate::store::StoreError::new("unsupported", error))?;
+        crate::store::catalog(&daemon.roots, &daemon.store, query)
+    }
+
+    fn store_updates(&self, query: &str) -> std::result::Result<Value, crate::store::StoreError> {
+        let daemon = self
+            .daemon()
+            .map_err(|error| crate::store::StoreError::new("unsupported", error))?;
+        crate::store::updates(&daemon.roots, &daemon.store, query)
+    }
+
+    fn store_action(
+        &self,
+        action: &str,
+        body: &[u8],
+    ) -> std::result::Result<Value, crate::store::StoreError> {
+        let daemon = self
+            .daemon()
+            .map_err(|error| crate::store::StoreError::new("unsupported", error))?;
+        if action == "uninstall" {
+            let request: Value = if body.is_empty() {
+                json!({})
+            } else {
+                serde_json::from_slice(body).map_err(|error| {
+                    crate::store::StoreError::new(
+                        "invalid-request",
+                        format!("invalid JSON request: {error}"),
+                    )
+                })?
+            };
+            if let Some(id) = request["id"].as_str()
+                && running_ids(&daemon).contains(id)
+            {
+                return Err(crate::store::StoreError::new(
+                    "workload-running",
+                    format!("{id} is running; close it before uninstalling"),
+                )
+                .detail(json!({"id": id})));
+            }
+        }
+        let mut result = crate::store::action(&daemon.roots, &daemon.store, action, body)?;
+        if matches!(
+            action,
+            "install" | "update" | "rollback" | "uninstall" | "disable" | "enable"
+        ) {
+            daemon.reload().map_err(|failure| {
+                crate::store::StoreError::new(
+                    "reload-failed",
+                    format!("{action} applied, but daemon reload failed: {failure:#}"),
+                )
+            })?;
+        }
+        if action != "policy" {
+            let running = running_ids(&daemon);
+            let inventory = crate::store::inventory(&daemon.roots, &daemon.store, "", &running)?;
+            result["inventory"] = inventory;
+        }
+        Ok(result)
+    }
+}
+
+fn running_ids(daemon: &Daemon) -> BTreeSet<String> {
+    daemon
+        .spore_running()
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -2384,6 +2474,13 @@ impl Daemon {
         requested: &str,
         native: bool,
     ) -> std::result::Result<Value, String> {
+        if self
+            .roots
+            .iter()
+            .any(|root| crate::store::is_disabled(root, id))
+        {
+            return Err(format!("Spore {id:?} is disabled"));
+        }
         let (package, manifest) = self.find_spore(id)?;
         let surface_name = if requested.is_empty() {
             manifest.launch.default.clone()
@@ -2574,6 +2671,8 @@ impl Daemon {
             allow_unsigned_dev,
             provider_roots: provider_roots.into_iter().map(PathBuf::from).collect(),
             composition_cache: None,
+            package_public_key: None,
+            package_archive: None,
         }
     }
 

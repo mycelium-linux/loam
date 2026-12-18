@@ -351,6 +351,8 @@ fn install_cli(args: &[String]) -> Result<()> {
         allow_unsigned_dev,
         provider_roots,
         composition_cache,
+        package_public_key: None,
+        package_archive: None,
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     reload_daemon(&root).context("installed package, but loamd did not reload")?;
@@ -430,6 +432,8 @@ fn plan_cli(args: &[String]) -> Result<()> {
         allow_unsigned_dev: parsed.allow_unsigned_dev,
         provider_roots: parsed.provider_roots,
         composition_cache: parsed.composition_cache,
+        package_public_key: None,
+        package_archive: None,
     })?;
     println!("{}", serde_json::to_string_pretty(&plan)?);
     Ok(())
@@ -445,6 +449,8 @@ fn update_cli(args: &[String]) -> Result<()> {
         allow_unsigned_dev: parsed.allow_unsigned_dev,
         provider_roots: parsed.provider_roots,
         composition_cache: parsed.composition_cache,
+        package_public_key: None,
+        package_archive: None,
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     reload_daemon(&root).context("updated package, but loamd did not reload")?;

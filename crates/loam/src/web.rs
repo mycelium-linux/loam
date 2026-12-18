@@ -134,6 +134,41 @@ pub trait SporeApi: Send + Sync {
     fn launch(&self, id: &str, surface: &str, native: bool) -> std::result::Result<Value, String>;
     fn running(&self) -> std::result::Result<Value, String>;
     fn stop(&self, id: &str) -> std::result::Result<Value, String>;
+
+    fn store_inventory(
+        &self,
+        _query: &str,
+    ) -> std::result::Result<Value, crate::store::StoreError> {
+        Err(crate::store::StoreError::new(
+            "unsupported",
+            "this host does not expose the Spore Store API",
+        ))
+    }
+
+    fn store_catalog(&self, _query: &str) -> std::result::Result<Value, crate::store::StoreError> {
+        Err(crate::store::StoreError::new(
+            "unsupported",
+            "this host does not expose the Spore Store API",
+        ))
+    }
+
+    fn store_updates(&self, _query: &str) -> std::result::Result<Value, crate::store::StoreError> {
+        Err(crate::store::StoreError::new(
+            "unsupported",
+            "this host does not expose the Spore Store API",
+        ))
+    }
+
+    fn store_action(
+        &self,
+        _action: &str,
+        _body: &[u8],
+    ) -> std::result::Result<Value, crate::store::StoreError> {
+        Err(crate::store::StoreError::new(
+            "unsupported",
+            "this host does not expose the Spore Store API",
+        ))
+    }
 }
 
 /// Serve one or more static surfaces. The first surface is the fallback when
@@ -224,6 +259,9 @@ fn handle(
                 origin,
             );
         }
+        if path == "/api/spore/store" || path.starts_with("/api/spore/store/") {
+            return store_api(&request, path, query, api, origin, &mut stream);
+        }
         return spore_api(&request, path, api, origin, &mut stream);
     }
     if path == "/api/vfs" || path.starts_with("/api/vfs/") {
@@ -280,6 +318,42 @@ fn handle(
             )
         }
         Err(_) => respond(&mut stream, 404, "text/plain", b"not found", origin),
+    }
+}
+
+fn store_api(
+    request: &Request,
+    path: &str,
+    query: &str,
+    api: &Arc<dyn SporeApi>,
+    origin: Option<&str>,
+    stream: &mut TcpStream,
+) -> Result<()> {
+    let result = match (request.method.as_str(), path) {
+        ("GET", "/api/spore/store/inventory") => api.store_inventory(query),
+        ("GET", "/api/spore/store/catalog") => api.store_catalog(query),
+        ("GET", "/api/spore/store/updates") => api.store_updates(query),
+        ("POST", "/api/spore/store/install") => api.store_action("install", &request.body),
+        ("POST", "/api/spore/store/update") => api.store_action("update", &request.body),
+        ("POST", "/api/spore/store/rollback") => api.store_action("rollback", &request.body),
+        ("POST", "/api/spore/store/uninstall") => api.store_action("uninstall", &request.body),
+        ("POST", "/api/spore/store/disable") => api.store_action("disable", &request.body),
+        ("POST", "/api/spore/store/enable") => api.store_action("enable", &request.body),
+        ("POST", "/api/spore/store/policy") => api.store_action("policy", &request.body),
+        _ => {
+            return respond(stream, 404, "text/plain", b"unknown store route", origin);
+        }
+    };
+    match result {
+        Ok(value) => {
+            let body = serde_json::to_vec(&value)?;
+            respond(stream, 200, "application/json", &body, origin)
+        }
+        Err(error) => {
+            let status = error.http_status();
+            let body = serde_json::to_vec(&json!({"ok": false, "error": error}))?;
+            respond(stream, status, "application/json", &body, origin)
+        }
     }
 }
 
@@ -1050,7 +1124,7 @@ fn titlecase(value: &str) -> String {
 }
 
 #[cfg(feature = "vfs")]
-fn configured_desktops() -> Vec<serde_json::Value> {
+pub(crate) fn configured_desktops() -> Vec<serde_json::Value> {
     let workspace = workspace_root();
     let Ok(mut vfs) = Vfs::open_with_role(&workspace, NodeRole::Full) else {
         return vec![];
