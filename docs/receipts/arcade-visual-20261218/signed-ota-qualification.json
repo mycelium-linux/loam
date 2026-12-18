@@ -1,0 +1,138 @@
+{
+  "channel": "arcade-visual-1218",
+  "date": "2026-12-18T07:44:52Z",
+  "host": "pris (isolated MYCELIUM_HOME; existing Bob builder, non-Agora)",
+  "installed": {
+    "loam": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loam/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loam/last-activation.json",
+          "sha256": "fc62b91e7c639bd8bc85fda60d1d3e83126e90225321c4e03dd8271e77cd4222",
+          "size": 169
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loam/releases/0.1.0-arcade-visual.1218/loam",
+          "sha256": "13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8",
+          "size": 69786552
+        }
+      ],
+      "source_sha256": "13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8"
+    },
+    "loamd": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loamd/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loamd/last-activation.json",
+          "sha256": "82a5bb10b6aebff1b686f9122a489ed8c11d2b9c5b22dd902972b3438e680128",
+          "size": 169
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loamd/releases/0.1.0-arcade-visual.1218/loamd",
+          "sha256": "eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557",
+          "size": 55181864
+        }
+      ],
+      "source_sha256": "eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557"
+    }
+  },
+  "installed_digest_matches": {
+    "loam": true,
+    "loamd": true
+  },
+  "isolated_home": "/tmp/arcade-ota-qual-visual/home",
+  "key_material_logged": false,
+  "production_mycelium_home_touched": false,
+  "published": {
+    "loam": {
+      "publish": {
+        "artifact_digest": "13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8",
+        "artifact_size": 69786552,
+        "channel": "arcade-visual-1218",
+        "name": "loam",
+        "protocol_version": 1,
+        "signature": "724bc1383b11602e49c8f068eded9b22396510093cf6dd7ec68e34b81fe2dc1e83f38a25e2b2019cf7354bea1daa80f6dce24dfc835ce209a96ded66e8ed9900",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-visual.1218"
+      },
+      "source_sha256": "13663139ad89dd63d4fdb8763823dd70e997fbfc55f0c07ccab3b4a8e43c6fc8"
+    },
+    "loamd": {
+      "publish": {
+        "artifact_digest": "eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557",
+        "artifact_size": 55181864,
+        "channel": "arcade-visual-1218",
+        "name": "loamd",
+        "protocol_version": 1,
+        "signature": "981bcda755c55621f1bbac9d68ee9c877971a541087616294fcdb499e544ae1b1bf362b89169740f66b72c6b0645cbf1bede41d5423adfeaf43cff16dc30640d",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-visual.1218"
+      },
+      "source_sha256": "eaa78cf56f3bf838a53f1a51aa7bf62467e642f19d26321fb27e2807a4158557"
+    }
+  },
+  "schema": "fpl.signed-fab-ota-qualification/1",
+  "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+  "software_status": [
+    {
+      "channel": "arcade-visual-1218",
+      "desired_version": "0.1.0-arcade-visual.1218",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-visual-1218",
+      "desired_version": "0.1.0-arcade-visual.1218",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "software_status_after_activate": [
+    {
+      "channel": "arcade-visual-1218",
+      "desired_version": "0.1.0-arcade-visual.1218",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-visual-1218",
+      "desired_version": "0.1.0-arcade-visual.1218",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "target": "x86_64-unknown-linux-gnu",
+  "version": "0.1.0-arcade-visual.1218"
+}
