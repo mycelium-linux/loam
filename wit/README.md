@@ -33,6 +33,7 @@ Contracts a host or plugin may provide, but `loam` does not link by default:
 soil:process          wit/soil-process.wit
 soil:http             crates/loam/wit/http/soil-http.wit
 soil:streams          crates/loam/wit/stream/stream.wit
+soil:vpn              wit/soil-vpn.wit (live-image provider/acquisition IPC)
 ```
 
 `soil:http` and `soil:streams` already live beside their opt-in host

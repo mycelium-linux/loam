@@ -1,0 +1,7 @@
+package test:vpn-provider@0.1.0;
+
+world provider {
+  import soil:vpn/ipc@0.1.0;
+  export probe: func() -> u32;
+  export control: func(op: u32, arg: u64, arg2: u64) -> u64;
+}
