@@ -1,0 +1,25 @@
+{
+  "schema": "mycelium.acquisition.vpn-profiles.v1",
+  "provider": {
+    "id": "host-vpn-provider",
+    "command": "/usr/local/libexec/mycelium/acquisition-vpn-provider",
+    "qualification-script": "../scripts/qualify-vpn-netns.sh"
+  },
+  "profiles": [
+    {
+      "id": "corp-wg",
+      "backend": "wireguard",
+      "label": "Corporate WireGuard acquisition egress",
+      "network-namespace": "acq-vpn-corp-wg",
+      "tunnel-interface": "wg0",
+      "bind-address": "10.88.0.2",
+      "default-deny-egress": true,
+      "dns-policy": "tunnel-only",
+      "ipv6-policy": "denied",
+      "allowed-endpoints": [
+        { "transport": "udp", "address": "203.0.113.10", "port": 51820 }
+      ],
+      "credential": "geode://fungos/acquisition/vpn-corp-wg"
+    }
+  ]
+}

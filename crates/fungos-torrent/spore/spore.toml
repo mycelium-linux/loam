@@ -1,0 +1,92 @@
+schema = 1
+
+[spore]
+id = "dev.fungos.acquisition"
+name = "acquisition"
+version = "0.1.0"
+license = "Apache-2.0 OR MIT"
+summary = "Explicit torrent/magnet acquisition queue with bounded workers and verified VFS registration"
+description = "Accepts a magnet URI only through an explicit typed action with an explicit egress profile and durability class. Maintains a persistent queue, dedupes by infohash, bounds active workers, supports pause/resume/cancel, and registers only piece- and BLAKE3-verified bytes in the existing VFS."
+homepage = "https://github.com/mycelium-linux/soil"
+
+[docs]
+usage = ["acquisition", "acquisition --version"]
+man = "docs/man.md"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+
+[module]
+path = "module.wasm"
+
+[plugin]
+sidecar = "bin/acquisition-sidecar"
+
+[grants]
+"wasi:cli" = "Rust std diagnostics for the adapter entrypoint; no shell or host path access"
+"wasi:io" = "component-model stdio transport"
+
+[denied]
+"wasi:filesystem" = ["the sidecar uses the granted VFS root, never a guest host path"]
+"soil:http" = ["network egress is owned by the bounded acquisition host, not the wasm view"]
+"soil:records" = ["queue state is a dedicated durable host journal, not a second records book"]
+
+[launch]
+default = "native"
+surfaces = ["native"]
+
+[assets]
+provider = { path = "mcp/acquisition.provider.json", media_type = "application/json" }
+
+[[actions]]
+id = "acquisition.add"
+title = "Add magnet explicitly"
+input = "acquisition/magnet-add@1"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.status"
+title = "Read acquisition status"
+input = "acquisition/job-ref@1"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.list"
+title = "List acquisition queue"
+input = "acquisition/list@1"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.pause"
+title = "Pause acquisition"
+input = "acquisition/job-ref@1"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[[actions]]
+id = "acquisition.resume"
+title = "Resume acquisition"
+input = "acquisition/job-ref@1"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[[actions]]
+id = "acquisition.cancel"
+title = "Cancel acquisition"
+input = "acquisition/job-ref@1"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[presentation]
+badge = "Ac"
+color = "#4fb3a8"

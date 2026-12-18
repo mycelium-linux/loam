@@ -33,7 +33,8 @@ for world in \
     crates/loam/wit/plugin \
     crates/loam/fixtures/mcp-adapter/wit \
     wit/soil-command \
-    wit/soil-vpn.wit
+    wit/soil-vpn.wit \
+    wit/soil-acquisition.wit
 do
     wasm-tools component wit "$world" >/dev/null
     echo "wit ok: $world"
@@ -47,6 +48,7 @@ check_wit_package crates/loam/wit/vfs soil:vfs-cid@0.2.0
 check_wit_package crates/loam/wit/vfs soil:index@1.2.0
 check_wit_package wit/soil-records.wit soil:records@0.1.0
 check_wit_package wit/soil-vpn.wit soil:vpn@0.1.0
+check_wit_package wit/soil-acquisition.wit soil:acquisition@0.1.0
 check_wit_package wit/soil-inference.wit soil:inference@0.3.0
 check_wit_package crates/loam/wit/http soil:http@0.2.0
 check_wit_package crates/loam/wit/stream soil:streams@0.1.0

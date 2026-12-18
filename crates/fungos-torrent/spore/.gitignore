@@ -1,0 +1,5 @@
+bin/acquisition-sidecar
+module.wasm
+spore.lock
+*.spore
+guest/target/

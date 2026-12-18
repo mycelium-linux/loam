@@ -1,0 +1,43 @@
+{
+  "schema": "fpl.acquisition-ui.receipt@1",
+  "date": "2026-12-18T10:05:00Z",
+  "baseline": "105141e298692ca6a357f43f9e0f759a9b211975",
+  "branch": "feat/acquisition-mu-ui-1218",
+  "spore_digest": "1f17bf701e231b45e1fb1a9c4f10f9413744f523819688b84920d37461cb8014",
+  "tests": {
+    "loam_acquisition": "6 passed",
+    "loam_lib": "345 passed, 2 ignored",
+    "fungos_torrent": "35 passed",
+    "fungos_torrent_vfs": "38 passed"
+  },
+  "live": {
+    "mu_root_http": 200,
+    "mu_root_bytes": 18488,
+    "api_jobs_http": 200,
+    "vpn_missing_profile_rejected": true,
+    "unsafe_torrent_vfs_path_rejected": true,
+    "form_without_confirmation_rejected": true,
+    "synthetic_torrent_add_dedupe_status_list": true,
+    "paste_drop_no_auto_job": true
+  },
+  "vfs": {
+    "root": "/home/ajmwagar/artifacts/acquisition-ui-20261218/vfs",
+    "cas": "/home/ajmwagar/artifacts/acquisition-ui-20261218/cas",
+    "screenshot": {
+      "path": "receipts/acquisition-live-1440.png",
+      "cid": "blake3:f3483d7bd86eb2cd676ee684810cbfd624b1d059022aae877a1df7dfdd83717b",
+      "bytes": 283880
+    },
+    "html": {
+      "path": "receipts/acquisition-live-empty.html",
+      "cid": "blake3:24770b0b099eaaa450ec24d996241584d3002925ced289d061970fb2be65559d",
+      "bytes": 18488
+    }
+  },
+  "deferred": [
+    "external authenticated MCP live deployment/consent catalog release",
+    "production VPN/credentials/signed activation",
+    "live Marbles task mutation"
+  ],
+  "pr": "https://github.com/mycelium-linux/loam/pull/301"
+}
