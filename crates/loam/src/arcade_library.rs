@@ -1983,6 +1983,206 @@ pub fn safe_query_id_from_path(path: &str) -> Option<&str> {
     safe_id(id).then_some(id)
 }
 
+
+const LIBRARY_FILTERS: [(&str, &str); 4] = [
+    ("all", "All"),
+    ("installed", "Installed"),
+    ("ready", "Ready to Play"),
+    ("owned-uninstalled", "Owned / not installed"),
+];
+
+fn normalize_filter(raw: &str) -> &'static str {
+    LIBRARY_FILTERS
+        .iter()
+        .find(|(key, _)| *key == raw.trim().to_ascii_lowercase())
+        .map(|(key, _)| *key)
+        .unwrap_or("all")
+}
+
+fn filter_label(filter: &str) -> &'static str {
+    LIBRARY_FILTERS
+        .iter()
+        .find(|(key, _)| *key == filter)
+        .map(|(_, label)| *label)
+        .unwrap_or("All")
+}
+
+fn title_bool(title: &Value, key: &str) -> bool {
+    title.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn title_matches_filter(title: &Value, filter: &str) -> bool {
+    match filter {
+        "installed" => title_bool(title, "installed"),
+        "ready" => {
+            title_bool(title, "ready")
+                || title
+                    .pointer("/launch_readiness/ready")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        }
+        "owned-uninstalled" => title_bool(title, "owned") && !title_bool(title, "installed"),
+        _ => true,
+    }
+}
+
+fn title_matches_query(title: &Value, query: &str) -> bool {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|term| term.to_lowercase())
+        .filter(|term| !term.is_empty())
+        .collect();
+    if terms.is_empty() {
+        return true;
+    }
+    let mut haystack = title
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_lowercase();
+    for alias in title
+        .get("aliases")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        haystack.push('\n');
+        haystack.push_str(&alias.to_lowercase());
+    }
+    terms.iter().all(|term| haystack.contains(term))
+}
+
+fn percent_encode_component(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+fn filter_query_string(filter: &str, query: &str) -> String {
+    let filter = normalize_filter(filter);
+    let query = query.trim();
+    let mut parts = Vec::new();
+    if filter != "all" {
+        parts.push(format!("filter={}", percent_encode_component(filter)));
+    }
+    if !query.is_empty() {
+        parts.push(format!("q={}", percent_encode_component(query)));
+    }
+    parts.join("&")
+}
+
+fn filter_href(filter: &str, query: &str) -> String {
+    let params = filter_query_string(filter, query);
+    if params.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/?{params}")
+    }
+}
+
+pub(crate) fn return_to_library_url(query: &str, filter: &str) -> String {
+    filter_href(filter, query)
+}
+
+pub(crate) fn attach_library_view(library: &mut Value, query: &str, filter: &str) {
+    let filter = normalize_filter(filter);
+    let query = query.trim();
+    let titles = library
+        .get("titles")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let total_count = titles.len();
+    let mut counts = BTreeMap::new();
+    for (key, _) in LIBRARY_FILTERS {
+        counts.insert(
+            key,
+            titles
+                .iter()
+                .filter(|title| title_matches_filter(title, key))
+                .count(),
+        );
+    }
+    let mut visible = Vec::new();
+    for title in &titles {
+        if title_matches_filter(title, filter) && title_matches_query(title, query) {
+            let mut item = title.clone();
+            let id = title.get("id").and_then(Value::as_str).unwrap_or_default();
+            let params = filter_query_string(filter, query);
+            item["library_href"] = json!(if params.is_empty() {
+                format!("/title/{id}")
+            } else {
+                format!("/title/{id}?{params}")
+            });
+            visible.push(item);
+        }
+    }
+    let visible_count = visible.len();
+    let filters: Vec<Value> = LIBRARY_FILTERS
+        .iter()
+        .map(|(key, label)| {
+            json!({
+                "key": key,
+                "label": label,
+                "count": counts.get(key).copied().unwrap_or(0),
+                "active": *key == filter,
+                "href": filter_href(key, query),
+            })
+        })
+        .collect();
+    let active_label = filter_label(filter);
+    let empty_title = if total_count == 0 {
+        "No titles yet"
+    } else {
+        "No titles match"
+    };
+    let empty_message = if total_count == 0 {
+        "The merged Arcade catalog and canonical library records are empty.".to_owned()
+    } else if !query.is_empty() && filter != "all" {
+        format!("No {active_label} titles match \"{query}\". Try another title or alias, or show all titles.")
+    } else if !query.is_empty() {
+        format!("No titles match \"{query}\". Try another title or alias, or show all titles.")
+    } else {
+        format!("No titles in {active_label} right now. Show all titles to browse the full library.")
+    };
+    let result_summary = if query.is_empty() && filter == "all" && visible_count == total_count {
+        format!("{total_count} titles")
+    } else if visible_count == 1 {
+        format!("Showing 1 of {total_count} titles")
+    } else {
+        format!("Showing {visible_count} of {total_count} titles")
+    };
+    let search_clear_href = filter_href(filter, "");
+    let all_href = "/".to_owned();
+    library["view"] = json!({
+        "schema": "fungos.arcade.library_view.v1",
+        "filter": filter,
+        "filter_label": active_label,
+        "query": query,
+        "query_present": !query.is_empty(),
+        "total_count": total_count,
+        "visible_count": visible_count,
+        "counts": counts,
+        "filters": filters,
+        "titles": visible,
+        "result_summary": result_summary,
+        "section_title": if filter == "all" { "All titles".to_owned() } else { format!("{active_label} · {visible_count}") },
+        "clear_search_href": search_clear_href,
+        "all_href": all_href,
+        "empty_title": empty_title,
+        "empty_message": empty_message,
+        "no_matches": visible_count == 0,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2411,5 +2611,61 @@ entry = "ui/status.lua"
         assert!(svg.contains(">SG<"));
         assert!(artwork("../escape", Some("x"), None, "").is_err());
         assert!(artwork("space-game", Some("x"), Some("../secret"), "").is_err());
+    }
+
+    #[test]
+    fn library_view_filters_search_aliases_counts_and_empty_states() {
+        let mut library = json!({
+            "titles": [
+                {"id": "house-party", "title": "House Party", "installed": true, "owned": true, "ready": true, "aliases": ["itch-house-party", "game_manifest/house-party"]},
+                {"id": "steam-281990", "title": "Stellaris", "installed": true, "owned": true, "ready": false, "aliases": []},
+                {"id": "steam-233150", "title": "LUFTRAUSERS", "installed": false, "owned": true, "ready": false, "aliases": []},
+                {"id": "managed-app", "title": "Minecraft Java 1.8.9", "installed": true, "owned": false, "ready": false, "aliases": []}
+            ]
+        });
+        attach_library_view(&mut library, "", "all");
+        let view = &library["view"];
+        assert_eq!(view["total_count"], 4);
+        assert_eq!(view["visible_count"], 4);
+        assert_eq!(view["filters"][0]["count"], 4);
+        assert_eq!(view["filters"][1]["count"], 3);
+        assert_eq!(view["filters"][2]["count"], 1);
+        assert_eq!(view["filters"][3]["count"], 1);
+        assert_eq!(view["titles"].as_array().unwrap().len(), 4);
+        assert_eq!(view["titles"][0]["library_href"], "/title/house-party");
+        // Canonical full list and artwork payload are untouched.
+        assert_eq!(library["titles"].as_array().unwrap().len(), 4);
+
+        attach_library_view(&mut library, "itch-house-party", "all");
+        let view = &library["view"];
+        assert_eq!(view["visible_count"], 1);
+        assert_eq!(view["titles"][0]["id"], "house-party");
+        assert_eq!(view["titles"][0]["library_href"], "/title/house-party?q=itch-house-party");
+        assert_eq!(view["query_present"], true);
+        assert_eq!(view["clear_search_href"], "/");
+
+        attach_library_view(&mut library, "stellar", "ready");
+        assert_eq!(library["view"]["visible_count"], 0);
+        assert_eq!(library["view"]["no_matches"], true);
+        assert!(library["view"]["empty_message"].as_str().unwrap().contains("Ready to Play"));
+        assert_eq!(library["view"]["filters"][2]["href"], "/?filter=ready&q=stellar");
+        assert_eq!(library["view"]["filters"][2]["active"], true);
+
+        attach_library_view(&mut library, "", "owned-uninstalled");
+        assert_eq!(library["view"]["visible_count"], 1);
+        assert_eq!(library["view"]["titles"][0]["id"], "steam-233150");
+        assert_eq!(library["view"]["titles"][0]["library_href"], "/title/steam-233150?filter=owned-uninstalled");
+
+        attach_library_view(&mut library, "not a title", "installed");
+        assert_eq!(library["view"]["visible_count"], 0);
+        assert!(library["view"]["empty_message"].as_str().unwrap().contains("not a title"));
+        assert_eq!(library["view"]["clear_search_href"], "/?filter=installed");
+        assert_eq!(library["view"]["all_href"], "/");
+        assert_eq!(return_to_library_url("house party", "installed"), "/?filter=installed&q=house%20party");
+        assert_eq!(return_to_library_url("", "all"), "/");
+        // Unknown filter is normalized safely to all.
+        attach_library_view(&mut library, "", "bogus");
+        assert_eq!(library["view"]["filter"], "all");
+        assert_eq!(library["view"]["visible_count"], 4);
     }
 }
