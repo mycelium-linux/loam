@@ -118,6 +118,8 @@ pub mod principal_host;
 #[cfg(feature = "records")]
 pub mod records_host;
 pub mod registration;
+#[cfg(all(unix, feature = "wasi"))]
+pub mod sealed_execution;
 #[cfg(feature = "wasi")]
 mod service;
 pub mod spore;
