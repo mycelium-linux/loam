@@ -59,6 +59,8 @@ def main():
         return 0
 
     if cmd == "start":
+        if "signal-exit" in title_id:
+            os.kill(os.getpid(), signal.SIGTERM)
         if "exec-fail" in title_id:
             receipt = {
                 "schema": "fungos.arcade.launch_receipt.v1",
