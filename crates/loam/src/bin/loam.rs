@@ -13,15 +13,18 @@ commands:
   run [OPTIONS] NAME [ARGS...]    run an installed wasm command
   spore run PATH [OPTIONS] [--] [ARGS...]
                                   run a Spore's custom run(args) export
-  install PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]...
+  install PATH [--root DIR] [--desktop ID] [--allow-unsigned-dev] [--provider-root DIR]...
                                   verify, compose, warm, and atomically install a package
   apply PATH [--root DIR] [...]   alias for install; explicit lifecycle apply
-  plan PATH [--root DIR] [--json] typed read-only install/update/reinstall plan
-  update PATH [--root DIR] [...]  update an already-installed package from PATH
+  plan PATH [--root DIR] [--desktop ID] [--json]
+                                  typed read-only install/update/reinstall plan
+  update PATH [--root DIR] [--desktop ID] [...]
+                                  update an already-installed package from PATH
   uninstall ID [--root DIR]       remove a managed install, preserving user data
   doctor [--root DIR] [ID] [--json] read-only install/lifecycle diagnosis
   repair [--root DIR] [ID] [--json] repair managed drift to known-good, preserving data
-  status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
+  status [--root DIR]... [--desktop ID] [--json]
+                                  show managed installs (default: command + Spore roots)
   operations [--root DIR]... [--json]
                                   list manifest-declared operations from active generations
   image plan PATH [--root DIR]... [--json]
@@ -306,6 +309,7 @@ fn spore_cli(args: &[String]) -> Result<()> {
 fn install_cli(args: &[String]) -> Result<()> {
     let mut path = None;
     let mut root = None;
+    let mut desktop = None;
     let mut allow_unsigned_dev = false;
     let mut provider_roots = Vec::new();
     let mut composition_cache = None;
@@ -316,6 +320,10 @@ fn install_cli(args: &[String]) -> Result<()> {
                 root = Some(std::path::PathBuf::from(
                     args.get(i + 1).context("--root DIR")?,
                 ));
+                i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
                 i += 2;
             }
             "--provider-root" => {
@@ -351,6 +359,7 @@ fn install_cli(args: &[String]) -> Result<()> {
         allow_unsigned_dev,
         provider_roots,
         composition_cache,
+        desktop,
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     reload_daemon(&root).context("installed package, but loamd did not reload")?;
@@ -360,6 +369,7 @@ fn install_cli(args: &[String]) -> Result<()> {
 struct LifecycleArgs {
     path: Option<std::path::PathBuf>,
     root: Option<std::path::PathBuf>,
+    desktop: Option<String>,
     allow_unsigned_dev: bool,
     provider_roots: Vec<std::path::PathBuf>,
     composition_cache: Option<std::path::PathBuf>,
@@ -370,6 +380,7 @@ fn parse_lifecycle_args(args: &[String]) -> Result<LifecycleArgs> {
     let mut parsed = LifecycleArgs {
         path: None,
         root: None,
+        desktop: None,
         allow_unsigned_dev: false,
         provider_roots: Vec::new(),
         composition_cache: None,
@@ -382,6 +393,10 @@ fn parse_lifecycle_args(args: &[String]) -> Result<LifecycleArgs> {
                 parsed.root = Some(std::path::PathBuf::from(
                     args.get(i + 1).context("--root DIR")?,
                 ));
+                i += 2;
+            }
+            "--desktop" => {
+                parsed.desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
                 i += 2;
             }
             "--provider-root" => {
@@ -430,6 +445,7 @@ fn plan_cli(args: &[String]) -> Result<()> {
         allow_unsigned_dev: parsed.allow_unsigned_dev,
         provider_roots: parsed.provider_roots,
         composition_cache: parsed.composition_cache,
+        desktop: parsed.desktop,
     })?;
     println!("{}", serde_json::to_string_pretty(&plan)?);
     Ok(())
@@ -445,6 +461,7 @@ fn update_cli(args: &[String]) -> Result<()> {
         allow_unsigned_dev: parsed.allow_unsigned_dev,
         provider_roots: parsed.provider_roots,
         composition_cache: parsed.composition_cache,
+        desktop: parsed.desktop,
     })?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     reload_daemon(&root).context("updated package, but loamd did not reload")?;
@@ -742,6 +759,7 @@ fn image_cli(args: &[String]) -> Result<()> {
 
 fn status_cli(args: &[String]) -> Result<()> {
     let mut roots = Vec::new();
+    let mut desktop = None;
     let mut json = false;
     let mut i = 0;
     while i < args.len() {
@@ -750,6 +768,10 @@ fn status_cli(args: &[String]) -> Result<()> {
                 roots.push(std::path::PathBuf::from(
                     args.get(i + 1).context("--root DIR")?,
                 ));
+                i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
                 i += 2;
             }
             "--json" => {
@@ -762,7 +784,10 @@ fn status_cli(args: &[String]) -> Result<()> {
     if roots.is_empty() {
         roots = default_roots();
     }
-    let report = soil::install::status_roots(&roots)?;
+    let report = match desktop.as_deref() {
+        Some(desktop) => soil::install::status_for_desktop(&roots, desktop)?,
+        None => soil::install::status_roots(&roots)?,
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
@@ -774,13 +799,14 @@ fn status_cli(args: &[String]) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<24} {:<12} {:<20} {:>5}  ROOT",
-        "ID", "VERSION", "PACKAGE", "WARM"
+        "{:<24} {:<12} {:<12} {:<20} {:>5}  ROOT",
+        "ID", "DESKTOP", "VERSION", "PACKAGE", "WARM"
     );
     for record in &report.installs {
         println!(
-            "{:<24} {:<12} {:<20} {:>5}  {}",
+            "{:<24} {:<12} {:<12} {:<20} {:>5}  {}",
             record.id,
+            record.desktop.as_deref().unwrap_or("-"),
             record.version,
             record.package,
             if record.warm { "yes" } else { "no" },

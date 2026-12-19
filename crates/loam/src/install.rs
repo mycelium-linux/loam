@@ -44,6 +44,9 @@ pub struct InstallOptions {
     pub allow_unsigned_dev: bool,
     pub provider_roots: Vec<PathBuf>,
     pub composition_cache: Option<PathBuf>,
+    /// Desktop that owns this install. `None` preserves an existing binding or
+    /// records an unscoped/device-local install.
+    pub desktop: Option<String>,
 }
 
 /// A read-only, typed package lifecycle plan.
@@ -56,6 +59,8 @@ pub struct InstallPlan {
     pub version: String,
     pub package_digest: String,
     pub action: String,
+    pub desktop: Option<String>,
+    pub current_desktop: Option<String>,
     pub current_version: Option<String>,
     pub current_digest: Option<String>,
     pub current_generation: Option<String>,
@@ -71,6 +76,8 @@ pub struct UninstallReport {
     pub id: String,
     pub root: PathBuf,
     pub package: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<String>,
     pub removed_link: bool,
     pub removed_generations: usize,
     pub user_data_preserved: bool,
@@ -146,6 +153,8 @@ pub struct InstallReport {
     pub composition_key: Option<String>,
     pub warm: bool,
     pub dev: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<String>,
     #[serde(default)]
     pub dependencies: Vec<DependencyPin>,
 }
@@ -158,6 +167,9 @@ pub struct InstallRecord {
     /// fills it in from the root it was read from.
     #[serde(default)]
     pub root: PathBuf,
+    /// Desktop that owns this install. `None` is a legacy/device-local install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<String>,
     pub version: String,
     pub package: String,
     pub package_digest: String,
@@ -424,6 +436,7 @@ pub fn update(options: InstallOptions) -> Result<InstallReport> {
 }
 
 fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<InstallReport> {
+    let requested_desktop = validate_desktop(options.desktop.as_deref())?;
     let inspected = inspect_source(&options)?;
     let _lock = acquire_root_lock(&options.root)?;
     cleanup_abandoned_staging(&options.root)?;
@@ -436,6 +449,8 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
             options.root.display()
         );
     }
+    let existing_before = state_before.installs.get(&inspected.id).cloned();
+    let desktop = desktop_binding(existing_before.as_ref(), &inspected.id, requested_desktop)?;
 
     let txn = fresh_txn(&options.root);
     let staging_root = options.root.join(LOAM_DIR).join("staging").join(&txn);
@@ -549,6 +564,7 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
     let record = InstallRecord {
         id: inspected.id.clone(),
         root: options.root.clone(),
+        desktop: desktop.clone(),
         version: inspected.version.clone(),
         package: inspected.package_dir.clone(),
         package_digest: inspected.package_digest.clone(),
@@ -632,6 +648,7 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         composition_key,
         warm,
         dev: record.dev,
+        desktop: record.desktop,
         dependencies,
     })
 }
@@ -1170,6 +1187,7 @@ fn compare_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
 
 /// Build a typed, read-only lifecycle plan from the source and current state.
 pub fn plan(options: &InstallOptions) -> Result<InstallPlan> {
+    let requested_desktop = validate_desktop(options.desktop.as_deref())?;
     let inspected = inspect_source(options)?;
     let providers = if options.provider_roots.is_empty() {
         PluginRegistry::scan_roots_dev(&default_provider_roots(), options.allow_unsigned_dev)?
@@ -1182,6 +1200,7 @@ pub fn plan(options: &InstallOptions) -> Result<InstallPlan> {
     };
     let state = load_state(&options.root)?;
     let existing = state.installs.get(&inspected.id);
+    let desktop = desktop_binding(existing, &inspected.id, requested_desktop)?;
     let action = match existing {
         None => "install",
         Some(record) if record.package_digest == inspected.package_digest => "reinstall",
@@ -1207,6 +1226,8 @@ pub fn plan(options: &InstallOptions) -> Result<InstallPlan> {
         version: inspected.version,
         package_digest: inspected.package_digest,
         action: action.to_string(),
+        desktop,
+        current_desktop: existing.and_then(|record| record.desktop.clone()),
         current_version: existing.map(|record| record.version.clone()),
         current_digest: existing.map(|record| record.package_digest.clone()),
         current_generation: existing.map(|record| record.current.clone()),
@@ -1282,6 +1303,7 @@ pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
         id: record.id,
         root: root.to_path_buf(),
         package: record.package,
+        desktop: record.desktop,
         removed_link,
         removed_generations,
         user_data_preserved: true,
@@ -1322,6 +1344,16 @@ pub fn status_roots(roots: &[PathBuf]) -> Result<StatusReport> {
         roots: roots.to_vec(),
         installs,
     })
+}
+
+/// Read only installs bound to one Desktop across the given roots.
+pub fn status_for_desktop(roots: &[PathBuf], desktop: &str) -> Result<StatusReport> {
+    let desktop = validate_desktop(Some(desktop))?.context("Desktop id is required")?;
+    let mut report = status_roots(roots)?;
+    report
+        .installs
+        .retain(|record| record.desktop.as_deref() == Some(desktop.as_str()));
+    Ok(report)
 }
 
 /// Switch an install back to its previous generation.
@@ -1406,6 +1438,7 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         composition_key: rolled_back.composition_key,
         warm: rolled_back.warm,
         dev: rolled_back.dev,
+        desktop: rolled_back.desktop,
         dependencies: rolled_back.dependencies,
     })
 }
@@ -1908,6 +1941,43 @@ fn fresh_txn(_root: &Path) -> String {
     format!("{}-{}", std::process::id(), now())
 }
 
+fn validate_desktop(desktop: Option<&str>) -> Result<Option<String>> {
+    let Some(desktop) = desktop else {
+        return Ok(None);
+    };
+    if desktop.is_empty()
+        || desktop.len() > 64
+        || desktop == "."
+        || desktop == ".."
+        || !desktop
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    {
+        bail!("invalid Desktop id {desktop:?}: use 1-64 letters, digits, '-' or '_'");
+    }
+    Ok(Some(desktop.to_owned()))
+}
+
+/// Resolve the Desktop binding for an install. An existing binding is
+/// preserved when the caller omits `--desktop`; a different Desktop is refused
+/// rather than silently re-homing the package.
+fn desktop_binding(
+    existing: Option<&InstallRecord>,
+    id: &str,
+    requested: Option<String>,
+) -> Result<Option<String>> {
+    match (
+        existing.and_then(|record| record.desktop.clone()),
+        requested,
+    ) {
+        (Some(bound), Some(requested)) if bound != requested => bail!(
+            "{id} is already bound to Desktop {bound}, not {requested}; rollback/uninstall it from that Desktop first"
+        ),
+        (Some(bound), _) => Ok(Some(bound)),
+        (None, requested) => Ok(requested),
+    }
+}
+
 fn safe_component(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() || name == "." || name == ".." {
@@ -1974,7 +2044,89 @@ mod tests {
             allow_unsigned_dev: dev,
             provider_roots: Vec::new(),
             composition_cache: None,
+            desktop: None,
         }
+    }
+
+    #[test]
+    fn desktop_scope_is_recorded_preserved_and_cannot_be_rehomed() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+
+        let mut opts = options(&package, root.path(), true);
+        opts.desktop = Some("fpl".into());
+        let first = install(opts).unwrap();
+        assert_eq!(first.desktop.as_deref(), Some("fpl"));
+
+        let status = status(root.path()).unwrap();
+        assert_eq!(status.installs[0].desktop.as_deref(), Some("fpl"));
+        assert_eq!(
+            status_for_desktop(&[root.path().to_path_buf()], "fpl")
+                .unwrap()
+                .installs
+                .len(),
+            1
+        );
+        assert!(
+            status_for_desktop(&[root.path().to_path_buf()], "acme")
+                .unwrap()
+                .installs
+                .is_empty()
+        );
+
+        // Omitting --desktop on update preserves the existing binding.
+        fs::write(
+            package.join("command.toml"),
+            "schema = 1\n[command]\nname = \"hello\"\nversion = \"0.2.0\"\nsummary = \"upgrade canary\"\nmodule = \"module.wasm\"\n",
+        )
+        .unwrap();
+        let second = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(second.desktop.as_deref(), Some("fpl"));
+        let rolled = rollback(root.path(), &first.id).unwrap();
+        assert_eq!(rolled.desktop.as_deref(), Some("fpl"));
+
+        // Another Desktop cannot silently take over the same id in one root.
+        let mut wrong = options(&package, root.path(), true);
+        wrong.desktop = Some("acme".into());
+        let error = install(wrong).unwrap_err().to_string();
+        assert!(error.contains("already bound to Desktop fpl"), "{error}");
+
+        let mut invalid = options(&package, root.path(), true);
+        invalid.desktop = Some("../fpl".into());
+        let error = install(invalid).unwrap_err().to_string();
+        assert!(error.contains("invalid Desktop id"), "{error}");
+
+        let mut planned = options(&package, root.path(), true);
+        planned.desktop = Some("fpl".into());
+        assert_eq!(plan(&planned).unwrap().desktop.as_deref(), Some("fpl"));
+    }
+
+    #[test]
+    fn a_legacy_unscoped_install_can_be_adopted_by_one_desktop() {
+        let source = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let package = command_package(source.path(), "hello", &component_bytes());
+        let first = install(options(&package, root.path(), true)).unwrap();
+        assert_eq!(first.desktop, None);
+        assert!(
+            status_for_desktop(&[root.path().to_path_buf()], "fpl")
+                .unwrap()
+                .installs
+                .is_empty()
+        );
+
+        let mut adopted = options(&package, root.path(), true);
+        adopted.desktop = Some("fpl".into());
+        let report = install(adopted).unwrap();
+        assert_eq!(report.desktop.as_deref(), Some("fpl"));
+        assert_eq!(
+            status_for_desktop(&[root.path().to_path_buf()], "fpl")
+                .unwrap()
+                .installs
+                .len(),
+            1
+        );
     }
 
     #[test]
