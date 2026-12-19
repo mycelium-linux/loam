@@ -19,6 +19,10 @@ name = "loam-mcp"
 path = "src/bin/loam-mcp.rs"
 
 [[bin]]
+name = "loam-provider-call"
+path = "src/bin/loam-provider-call.rs"
+required-features = ["wasi"]
+[[bin]]
 name = "loamd"
 path = "src/bin/loamd.rs"
 required-features = ["wasi"]
