@@ -1,0 +1,540 @@
+{
+  "schema": "fpl.arcade.freedoom-qualification.v1",
+  "date": "2026-12-19T02:47:33.747069+00:00",
+  "root_cause": {
+    "summary": "Loam lifecycle plan treated Sunshine detached[] as argv list; Freedoom app entry stored the whole command as a single string, so os.execvpe looked for a file whose name was the entire command string and exited 1 before first frame.",
+    "reproduced_exit_code": 1,
+    "reproduced_stderr": "FileNotFoundError: [Errno 2] No such file or directory: '/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so /usr/share/games/doom/freedoom1.wad'",
+    "engine": "/usr/bin/retroarch (0755) + /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so (0644, readable)",
+    "iwad": "/usr/share/games/doom/freedoom1.wad (0644, readable, 28795080 bytes, Doom IWAD 3163 lumps)",
+    "display": ":94 Xorg root-owned frame buffer socket world-writable; ajmwagar xdpyinfo/xwininfo/ffmpeg probe accessible; during qualification :94 occupied by recovery-worker House Party window, so Freedoom qualified on isolated :95 Xvfb+Openbox and live configured with display-busy refusal on :94",
+    "permissions": "No permission blocker; all Freedoom paths exist/readable/executable appropriately. Original launch stderr was discarded to /dev/null by old spawn."
+  },
+  "fixes": [
+    "normalize single-string detached[] Sunshine commands via shell_words (or /bin/sh -c for metacharacters); runtime bridge defensively shlex-splits legacy single-string plans",
+    "captured runtime stdout/stderr and launch-receipt.json per session; durable 0600 receipt under state/receipts; redacted stderr excerpt in public projection; exec-failed -> actionable launch-exec-failed",
+    "readiness semantics: HOST LIFECYCLE CONFIGURED != GAME READY; game_ready requires owned process + verified first non-black frame; separate UI badges",
+    "probe now scales the FULL display (fixed 160x90 top-left crop bug); retroarch plans require an owned visible X window via xdotool pid search",
+    "display-busy preflight (rc 4) refuses overlap when another visible game window occupies shared display; verified on live :94 with active House Party worker window, no RetroArch launched/no signal sent",
+    "cleanup removes private session dir recursively after preserving durable receipt"
+  ],
+  "qualification": {
+    "first_launch": {
+      "actions": {
+        "detach": "/title/freedoom/detach",
+        "play": "/title/freedoom/play",
+        "quit": "/title/freedoom/quit",
+        "return_to_library": "/"
+      },
+      "adapter": "retroarch",
+      "catalog": {
+        "catalog_digest": "sha256:46a35f636744438cdc8af79dc51bc2cd8d3c8ca9f38f1af1de7bb433da38fcd5",
+        "reconciled_at_ms": 1797648013268,
+        "sunshine_app_name": "RetroArch Freedoom (open source)",
+        "sunshine_app_present": true,
+        "title_present": true
+      },
+      "cleanup_attempts": 0,
+      "cleanup_verified": false,
+      "client_attached": true,
+      "created_at_ms": 1797648012516,
+      "detached_at_ms": null,
+      "ended_at_ms": null,
+      "events": [
+        {
+          "at_ms": 1797648012516,
+          "detail": "idempotent Play created one managed session",
+          "kind": "session-created",
+          "seq": 0
+        },
+        {
+          "at_ms": 1797648012516,
+          "detail": "GPU reservation acquired for managed session",
+          "kind": "reservation-acquired",
+          "seq": 1
+        },
+        {
+          "at_ms": 1797648012516,
+          "detail": "owned process group launched; waiting for first frame or timeout",
+          "kind": "session-launched",
+          "seq": 2
+        },
+        {
+          "at_ms": 1797648013256,
+          "detail": "probe observed first non-black frame",
+          "kind": "first-frame-ready",
+          "seq": 3
+        }
+      ],
+      "failure": null,
+      "first_frame_seen": true,
+      "first_frame_timeout_ms": 30000,
+      "game_ready": true,
+      "last_frame_ok_ms": 1797648012997,
+      "last_heartbeat_ms": 1797648012516,
+      "launch_count": 1,
+      "launch_receipt": null,
+      "phase": "ready",
+      "process_exit_code": null,
+      "process_owned": true,
+      "provider": "upstream",
+      "ready_at_ms": 1797648012997,
+      "reconnect_count": 0,
+      "reconnect_deadline_ms": null,
+      "reconnect_grace_ms": 15000,
+      "render_watchdog_interval_ms": 2000,
+      "render_watchdog_miss_count": 0,
+      "render_watchdog_misses": 3,
+      "reservation": {
+        "acquired_at_ms": 1797648012516,
+        "held": true,
+        "kind": "gpu.lease",
+        "release_hook_ok": null,
+        "release_reason": null,
+        "released_at_ms": null,
+        "token": "res-cbd4e126eedd1ae7"
+      },
+      "schema": "fungos.arcade.managed_session.v1",
+      "session_id": "arc-9912000dc3c260f2b6d37723",
+      "started_at_ms": 1797648012516,
+      "status": "ready",
+      "store": "standalone",
+      "title": "Freedoom: Phase 1",
+      "title_id": "freedoom"
+    },
+    "first_quit": {
+      "action": "quit-cleaned",
+      "failure": null,
+      "ok": true,
+      "schema": "fungos.arcade.lifecycle.v1",
+      "session": {
+        "actions": {
+          "detach": "/title/freedoom/detach",
+          "play": "/title/freedoom/play",
+          "quit": "/title/freedoom/quit",
+          "return_to_library": "/"
+        },
+        "adapter": "retroarch",
+        "catalog": {
+          "catalog_digest": "sha256:46a35f636744438cdc8af79dc51bc2cd8d3c8ca9f38f1af1de7bb433da38fcd5",
+          "reconciled_at_ms": 1797648106402,
+          "sunshine_app_name": "RetroArch Freedoom (open source)",
+          "sunshine_app_present": true,
+          "title_present": true
+        },
+        "cleanup_attempts": 1,
+        "cleanup_verified": true,
+        "client_attached": false,
+        "created_at_ms": 1797648012516,
+        "detached_at_ms": null,
+        "ended_at_ms": 1797648129406,
+        "events": [
+          {
+            "at_ms": 1797648012516,
+            "detail": "idempotent Play created one managed session",
+            "kind": "session-created",
+            "seq": 0
+          },
+          {
+            "at_ms": 1797648012516,
+            "detail": "GPU reservation acquired for managed session",
+            "kind": "reservation-acquired",
+            "seq": 1
+          },
+          {
+            "at_ms": 1797648012516,
+            "detail": "owned process group launched; waiting for first frame or timeout",
+            "kind": "session-launched",
+            "seq": 2
+          },
+          {
+            "at_ms": 1797648013256,
+            "detail": "probe observed first non-black frame",
+            "kind": "first-frame-ready",
+            "seq": 3
+          },
+          {
+            "at_ms": 1797648129345,
+            "detail": "explicit Quit requested; scoped cleanup started",
+            "kind": "quit-requested",
+            "seq": 4
+          },
+          {
+            "at_ms": 1797648129345,
+            "detail": "scoped cleanup requested (quit-requested)",
+            "kind": "cleanup-started",
+            "seq": 5
+          },
+          {
+            "at_ms": 1797648129345,
+            "detail": "SIGTERM sent only to the owned title process group",
+            "kind": "scoped-sigterm",
+            "seq": 6
+          },
+          {
+            "at_ms": 1797648129397,
+            "detail": "runtime stop hook called only for this owned title/prefix",
+            "kind": "scoped-runtime-stop",
+            "seq": 7
+          },
+          {
+            "at_ms": 1797648129616,
+            "detail": "owned process, process group and scoped prefix cleanup verified exited",
+            "kind": "cleanup-verified",
+            "seq": 8
+          },
+          {
+            "at_ms": 1797648129616,
+            "detail": "reservation released only after verified session end (quit-requested)",
+            "kind": "reservation-released",
+            "seq": 9
+          }
+        ],
+        "failure": null,
+        "first_frame_seen": true,
+        "first_frame_timeout_ms": 30000,
+        "game_ready": false,
+        "last_frame_ok_ms": 1797648128219,
+        "last_heartbeat_ms": 1797648012516,
+        "launch_count": 1,
+        "launch_receipt": {
+          "display": ":95",
+          "error_code": null,
+          "error_detail": null,
+          "exit_code": 0,
+          "schema": "fungos.arcade.launch_receipt.v1",
+          "status": "executing",
+          "stderr_excerpt": "Xlib:  extension \"XFree86-VidModeExtension\" missing on display \":95\".\nALSA lib seq_hw.c:540:(snd_seq_hw_open) [error.sequencer] open <host-path> failed: No such file or directory\n",
+          "stderr_present": true
+        },
+        "phase": "stopped",
+        "process_exit_code": 0,
+        "process_owned": true,
+        "provider": "upstream",
+        "ready_at_ms": 1797648012997,
+        "reconnect_count": 0,
+        "reconnect_deadline_ms": null,
+        "reconnect_grace_ms": 15000,
+        "render_watchdog_interval_ms": 2000,
+        "render_watchdog_miss_count": 0,
+        "render_watchdog_misses": 3,
+        "reservation": {
+          "acquired_at_ms": 1797648012516,
+          "held": false,
+          "kind": "gpu.lease",
+          "release_hook_ok": null,
+          "release_reason": "quit-requested",
+          "released_at_ms": 1797648129616,
+          "token": "res-cbd4e126eedd1ae7"
+        },
+        "schema": "fungos.arcade.managed_session.v1",
+        "session_id": "arc-9912000dc3c260f2b6d37723",
+        "started_at_ms": 1797648012516,
+        "status": "stopped",
+        "store": "standalone",
+        "title": "Freedoom: Phase 1",
+        "title_id": "freedoom"
+      }
+    },
+    "relaunch": {
+      "actions": {
+        "detach": "/title/freedoom/detach",
+        "play": "/title/freedoom/play",
+        "quit": "/title/freedoom/quit",
+        "return_to_library": "/"
+      },
+      "adapter": "retroarch",
+      "catalog": {
+        "catalog_digest": "sha256:46a35f636744438cdc8af79dc51bc2cd8d3c8ca9f38f1af1de7bb433da38fcd5",
+        "reconciled_at_ms": 1797648142674,
+        "sunshine_app_name": "RetroArch Freedoom (open source)",
+        "sunshine_app_present": true,
+        "title_present": true
+      },
+      "cleanup_attempts": 0,
+      "cleanup_verified": false,
+      "client_attached": true,
+      "created_at_ms": 1797648141878,
+      "detached_at_ms": null,
+      "ended_at_ms": null,
+      "events": [
+        {
+          "at_ms": 1797648141878,
+          "detail": "idempotent Play created one managed session",
+          "kind": "session-created",
+          "seq": 0
+        },
+        {
+          "at_ms": 1797648141878,
+          "detail": "GPU reservation acquired for managed session",
+          "kind": "reservation-acquired",
+          "seq": 1
+        },
+        {
+          "at_ms": 1797648141878,
+          "detail": "owned process group launched; waiting for first frame or timeout",
+          "kind": "session-launched",
+          "seq": 2
+        },
+        {
+          "at_ms": 1797648142662,
+          "detail": "probe observed first non-black frame",
+          "kind": "first-frame-ready",
+          "seq": 3
+        }
+      ],
+      "failure": null,
+      "first_frame_seen": true,
+      "first_frame_timeout_ms": 30000,
+      "game_ready": true,
+      "last_frame_ok_ms": 1797648142376,
+      "last_heartbeat_ms": 1797648141878,
+      "launch_count": 1,
+      "launch_receipt": null,
+      "phase": "ready",
+      "process_exit_code": null,
+      "process_owned": true,
+      "provider": "upstream",
+      "ready_at_ms": 1797648142376,
+      "reconnect_count": 0,
+      "reconnect_deadline_ms": null,
+      "reconnect_grace_ms": 15000,
+      "render_watchdog_interval_ms": 2000,
+      "render_watchdog_miss_count": 0,
+      "render_watchdog_misses": 3,
+      "reservation": {
+        "acquired_at_ms": 1797648141878,
+        "held": true,
+        "kind": "gpu.lease",
+        "release_hook_ok": null,
+        "release_reason": null,
+        "released_at_ms": null,
+        "token": "res-14fe376ff8b9f8dd"
+      },
+      "schema": "fungos.arcade.managed_session.v1",
+      "session_id": "arc-2e49095f1e2cbe9f27dceffa",
+      "started_at_ms": 1797648141878,
+      "status": "ready",
+      "store": "standalone",
+      "title": "Freedoom: Phase 1",
+      "title_id": "freedoom"
+    },
+    "relaunch_quit": {
+      "action": "quit-cleaned",
+      "failure": null,
+      "ok": true,
+      "schema": "fungos.arcade.lifecycle.v1",
+      "session": {
+        "actions": {
+          "detach": "/title/freedoom/detach",
+          "play": "/title/freedoom/play",
+          "quit": "/title/freedoom/quit",
+          "return_to_library": "/"
+        },
+        "adapter": "retroarch",
+        "catalog": {
+          "catalog_digest": "sha256:46a35f636744438cdc8af79dc51bc2cd8d3c8ca9f38f1af1de7bb433da38fcd5",
+          "reconciled_at_ms": 1797648153051,
+          "sunshine_app_name": "RetroArch Freedoom (open source)",
+          "sunshine_app_present": true,
+          "title_present": true
+        },
+        "cleanup_attempts": 1,
+        "cleanup_verified": true,
+        "client_attached": false,
+        "created_at_ms": 1797648141878,
+        "detached_at_ms": null,
+        "ended_at_ms": 1797648153406,
+        "events": [
+          {
+            "at_ms": 1797648141878,
+            "detail": "idempotent Play created one managed session",
+            "kind": "session-created",
+            "seq": 0
+          },
+          {
+            "at_ms": 1797648141878,
+            "detail": "GPU reservation acquired for managed session",
+            "kind": "reservation-acquired",
+            "seq": 1
+          },
+          {
+            "at_ms": 1797648141878,
+            "detail": "owned process group launched; waiting for first frame or timeout",
+            "kind": "session-launched",
+            "seq": 2
+          },
+          {
+            "at_ms": 1797648142662,
+            "detail": "probe observed first non-black frame",
+            "kind": "first-frame-ready",
+            "seq": 3
+          },
+          {
+            "at_ms": 1797648153344,
+            "detail": "explicit Quit requested; scoped cleanup started",
+            "kind": "quit-requested",
+            "seq": 4
+          },
+          {
+            "at_ms": 1797648153344,
+            "detail": "scoped cleanup requested (quit-requested)",
+            "kind": "cleanup-started",
+            "seq": 5
+          },
+          {
+            "at_ms": 1797648153344,
+            "detail": "SIGTERM sent only to the owned title process group",
+            "kind": "scoped-sigterm",
+            "seq": 6
+          },
+          {
+            "at_ms": 1797648153397,
+            "detail": "runtime stop hook called only for this owned title/prefix",
+            "kind": "scoped-runtime-stop",
+            "seq": 7
+          },
+          {
+            "at_ms": 1797648153636,
+            "detail": "owned process, process group and scoped prefix cleanup verified exited",
+            "kind": "cleanup-verified",
+            "seq": 8
+          },
+          {
+            "at_ms": 1797648153636,
+            "detail": "reservation released only after verified session end (quit-requested)",
+            "kind": "reservation-released",
+            "seq": 9
+          }
+        ],
+        "failure": null,
+        "first_frame_seen": true,
+        "first_frame_timeout_ms": 30000,
+        "game_ready": false,
+        "last_frame_ok_ms": 1797648152787,
+        "last_heartbeat_ms": 1797648141878,
+        "launch_count": 1,
+        "launch_receipt": {
+          "display": ":95",
+          "error_code": null,
+          "error_detail": null,
+          "exit_code": 0,
+          "schema": "fungos.arcade.launch_receipt.v1",
+          "status": "executing",
+          "stderr_excerpt": "Xlib:  extension \"XFree86-VidModeExtension\" missing on display \":95\".\nALSA lib seq_hw.c:540:(snd_seq_hw_open) [error.sequencer] open <host-path> failed: No such file or directory\n",
+          "stderr_present": true
+        },
+        "phase": "stopped",
+        "process_exit_code": 0,
+        "process_owned": true,
+        "provider": "upstream",
+        "ready_at_ms": 1797648142376,
+        "reconnect_count": 0,
+        "reconnect_deadline_ms": null,
+        "reconnect_grace_ms": 15000,
+        "render_watchdog_interval_ms": 2000,
+        "render_watchdog_miss_count": 0,
+        "render_watchdog_misses": 3,
+        "reservation": {
+          "acquired_at_ms": 1797648141878,
+          "held": false,
+          "kind": "gpu.lease",
+          "release_hook_ok": null,
+          "release_reason": "quit-requested",
+          "released_at_ms": 1797648153636,
+          "token": "res-14fe376ff8b9f8dd"
+        },
+        "schema": "fungos.arcade.managed_session.v1",
+        "session_id": "arc-2e49095f1e2cbe9f27dceffa",
+        "started_at_ms": 1797648141878,
+        "status": "stopped",
+        "store": "standalone",
+        "title": "Freedoom: Phase 1",
+        "title_id": "freedoom"
+      }
+    },
+    "display_busy_refusal": {
+      "action": "display-busy",
+      "failure": {
+        "action": "Quit the active title or wait for its window to close, then Retry Play. No other process was signalled.",
+        "cleanup_required": false,
+        "code": "display-busy",
+        "message": "The shared Arcade display is already occupied by another visible title window; refusing to overlap Freedoom: Phase 1.",
+        "reservation_held": false,
+        "retryable": true
+      },
+      "ok": false,
+      "schema": "fungos.arcade.lifecycle.v1",
+      "session": null
+    },
+    "input_evidence": {
+      "title_to_menu": "Return key opened Freedoom main menu (screenshot freedoom-input-menu.png)",
+      "menu_to_gameplay": "Return started New Game first-person gameplay frame (screenshot freedoom-gameplay-start.png)",
+      "gameplay_input": "Space and Up/Left/Control key input changed rendered frame hashes (freedoom-input-space.png, freedoom-input-after-action.png)",
+      "session_stayed_ready": true,
+      "relaunch_pid_changed": true
+    },
+    "frames": {
+      "title_sha256": "ae7a444e14cc89c39a0a024e25441c1c410844d153e0acc3e23bb36e4bf3f7c2",
+      "menu_sha256": "958e90d6327a4d4ac70079982d4b8280617e24a4dd38757e914c9f78fd7feee6",
+      "gameplay_start_sha256": "e1728f0ebc50ff0c9ce3d096cc61be54d1c0dddefc481b1c41aa71a16ec93665",
+      "input_after_action_sha256": "4d1d83b8a69648a921687272babeaf5d900c577216b517c60bdad3c422708ec4"
+    },
+    "saves": {
+      "content_sha256_before_after_identical": true,
+      "changed_files": [],
+      "mtime_only": "Freedoom prboom.cfg mtime updated on clean exit; SHA256 identical 84a5073b90af0fa5d214a140be5bc0831635aea085908a47a9bc234594561b14"
+    },
+    "relaunch_ready_ms": 1797648142376,
+    "first_launch_started_ms": 1797648012516,
+    "relaunch_started_ms": 1797648141878,
+    "first_ready_ms": 1797648012997
+  },
+  "audit": {
+    "path": "audit-readiness.json",
+    "counts": {
+      "titles": 46,
+      "installed": 46,
+      "owned": 40,
+      "ready_capability": 4,
+      "tested_playable": 1,
+      "ready_capability_untested": 3,
+      "installed_not_ready": 42,
+      "categories": {
+        "ready_capability_untested": 3,
+        "tested_playable": 1,
+        "installed_not_ready_record_only": 39,
+        "installed_not_ready_other": 3
+      }
+    },
+    "blockers": [
+      {
+        "category": "installed_not_ready_record_only",
+        "count": 39,
+        "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      },
+      {
+        "category": "installed_not_ready_other",
+        "count": 3,
+        "blocker": "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+      },
+      {
+        "category": "ready_capability_untested",
+        "count": 2,
+        "blocker": "not launched this release per no-other-games constraint; host files present and readable"
+      },
+      {
+        "category": "ready_capability_untested",
+        "count": 1,
+        "blocker": "not launched this turn; recovery-worker known UI text/story blockers and active worker display contention; isolated display required"
+      }
+    ]
+  },
+  "safety": {
+    "other_games_launched": false,
+    "active_streams_restarted": false,
+    "sunshine_frontdoor_unchanged": true,
+    "no_neo_or_paid_compute": true,
+    "hp_recovery_preserved": true
+  }
+}

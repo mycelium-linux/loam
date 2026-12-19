@@ -297,6 +297,20 @@ loamd ... \
 
 Runtime plans and process identifiers are host-private. Host authority covers:
 
+- **Readiness semantics:** `runtime.configured` / `host_lifecycle_configured`
+  only means the host lifecycle bridge exists. `GAME READY` / `game_ready`
+  requires a successfully launched owned process and a verified first
+  non-black frame (`first_frame_seen`). A failed game never displays as
+  runtime-ready; the UI shows separate `GAME NOT READY` and `HOST LIFECYCLE
+  CONFIGURED` badges.
+- **Launch adapter/receipts:** Sunshine `detached[]` entries may be either
+  argv arrays or a single shell-word command string; Loam normalizes both
+  (including `cmd` wrappers) into an explicit argv. Runtime stdout/stderr and
+  `launch-receipt.json` are captured in the private session directory and a
+  durable `0600` receipt under `<state>/receipts/`; public failure projections
+  include the receipt status/error code and a host-path-redacted stderr
+  excerpt. Exec failure becomes actionable `launch-exec-failed`; a game
+  process exiting before first frame becomes `process-exited`.
 - **Idempotent Play:** one active session per title. Concurrent/repeated Play
   reuses the same owned process; a detached session within the reconnect grace
   reattaches (`Reconnect`, no second launch). Preflight `check` refuses a

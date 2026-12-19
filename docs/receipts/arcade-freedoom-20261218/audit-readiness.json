@@ -1,0 +1,938 @@
+{
+  "schema": "fpl.arcade.readiness-audit.v1",
+  "generated_at": "2026-12-19T02:47:33.743834+00:00",
+  "source": "canonical live /api/arcade/library + read-only host path permission checks (no games launched except open-license Freedoom qualification)",
+  "counts": {
+    "titles": 46,
+    "installed": 46,
+    "owned": 40,
+    "ready_capability": 4,
+    "tested_playable": 1,
+    "ready_capability_untested": 3,
+    "installed_not_ready": 42,
+    "categories": {
+      "ready_capability_untested": 3,
+      "tested_playable": 1,
+      "installed_not_ready_record_only": 39,
+      "installed_not_ready_other": 3
+    }
+  },
+  "tested": {
+    "freedoom": {
+      "title": "Freedoom: Phase 1",
+      "license": "BSD-3-Clause open source",
+      "store": "standalone/upstream",
+      "result": "verified first frame, menu/gameplay input frame change, clean quit, and relaunch through live arcade.myc",
+      "display_qualified": ":95 isolated Xvfb (with Openbox) because :94 was occupied by active recovery-worker House Party window; production live Loamd restored to :94 and display-busy guard verified on :94",
+      "first_session": "arc-9912000dc3c260f2b6d37723",
+      "first_ready_ms": 1797648013256,
+      "relaunch_session": "arc-2e49095f1e2cbe9f27dceffa",
+      "relaunch_ready_ms": 1797648143,
+      "screenshots": [
+        "freedoom-title-1.png",
+        "freedoom-input-menu.png",
+        "freedoom-gameplay-start.png",
+        "freedoom-gameplay-before-input.png",
+        "freedoom-input-after-action.png",
+        "freedoom-relaunch-title.png"
+      ],
+      "stderr_nonfatal": [
+        "Xlib: extension XFree86-VidModeExtension missing on display :95",
+        "ALSA seq: /dev/snd/seq missing"
+      ],
+      "exit_code": 0,
+      "cleanup_verified": true,
+      "reservation_released": true,
+      "saves_content_unchanged": true,
+      "note": "Freedoom PrBoom cfg mtime updated on clean exit; content SHA256 unchanged; no savegame files changed/created."
+    }
+  },
+  "host_readiness_checks": {
+    "freedoom": [
+      {
+        "path": "/usr/bin/retroarch",
+        "exists": true,
+        "readable": true,
+        "executable": true,
+        "size": 23970600,
+        "mode": "0o755"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so",
+        "exists": true,
+        "readable": true,
+        "executable": false,
+        "size": 4241392,
+        "mode": "0o644"
+      },
+      {
+        "path": "/usr/share/games/doom/freedoom1.wad",
+        "exists": true,
+        "readable": true,
+        "executable": false,
+        "size": 28795080,
+        "mode": "0o644"
+      }
+    ],
+    "2048": [
+      {
+        "path": "/usr/bin/retroarch",
+        "exists": true,
+        "readable": true,
+        "executable": true,
+        "size": 23970600,
+        "mode": "0o755"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so",
+        "exists": true,
+        "readable": true,
+        "executable": false,
+        "size": 90896,
+        "mode": "0o644"
+      }
+    ],
+    "space-game": [
+      {
+        "path": "/home/ajmwagar/.local/bin/canvas-cemu",
+        "exists": true,
+        "readable": true,
+        "executable": true,
+        "size": 1919,
+        "mode": "0o755"
+      },
+      {
+        "path": "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf",
+        "exists": true,
+        "readable": true,
+        "executable": true,
+        "size": 2637660,
+        "mode": "0o755"
+      }
+    ],
+    "house-party": [
+      {
+        "path": "/home/ajmwagar/.local/share/canvas-arcade/launch-profiles/launch-house-party.sh",
+        "exists": true,
+        "readable": true,
+        "executable": true,
+        "size": 5212,
+        "mode": "0o755"
+      },
+      {
+        "path": "/usr/lib/x86_64-linux-gnu/wine/wineserver",
+        "exists": true,
+        "readable": true,
+        "executable": true,
+        "size": 704784,
+        "mode": "0o755"
+      },
+      {
+        "path": "/home/ajmwagar/Games/house-party/HouseParty.exe",
+        "exists": true,
+        "readable": true,
+        "executable": false,
+        "size": 666624,
+        "mode": "0o664"
+      }
+    ]
+  },
+  "blockers_summary": [
+    {
+      "category": "installed_not_ready_record_only",
+      "count": 39,
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "category": "installed_not_ready_other",
+      "count": 3,
+      "blocker": "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+    },
+    {
+      "category": "ready_capability_untested",
+      "count": 2,
+      "blocker": "not launched this release per no-other-games constraint; host files present and readable"
+    },
+    {
+      "category": "ready_capability_untested",
+      "count": 1,
+      "blocker": "not launched this turn; recovery-worker known UI text/story blockers and active worker display contention; isolated display required"
+    }
+  ],
+  "titles": [
+    {
+      "id": "space-game",
+      "title": "Space Game",
+      "store": "standalone",
+      "provider": "upstream",
+      "owned": false,
+      "installed": true,
+      "ready": true,
+      "card_status": "READY",
+      "status_label": "Ready to play",
+      "readiness_state": "ready",
+      "readiness_reasons": [],
+      "category": "ready_capability_untested",
+      "blocker": "not launched this release per no-other-games constraint; host files present and readable"
+    },
+    {
+      "id": "freedoom",
+      "title": "Freedoom: Phase 1",
+      "store": "standalone",
+      "provider": "upstream",
+      "owned": false,
+      "installed": true,
+      "ready": true,
+      "card_status": "READY",
+      "status_label": "Ready to play",
+      "readiness_state": "ready",
+      "readiness_reasons": [],
+      "category": "tested_playable",
+      "blocker": null
+    },
+    {
+      "id": "2048",
+      "title": "2048",
+      "store": "standalone",
+      "provider": "upstream",
+      "owned": false,
+      "installed": true,
+      "ready": true,
+      "card_status": "READY",
+      "status_label": "Ready to play",
+      "readiness_state": "ready",
+      "readiness_reasons": [],
+      "category": "ready_capability_untested",
+      "blocker": "not launched this release per no-other-games constraint; host files present and readable"
+    },
+    {
+      "id": "house-party",
+      "title": "House Party",
+      "store": "itch",
+      "provider": "itch",
+      "owned": true,
+      "installed": true,
+      "ready": true,
+      "card_status": "READY",
+      "status_label": "Ready to play \u00b7 itch",
+      "readiness_state": "ready",
+      "readiness_reasons": [],
+      "category": "ready_capability_untested",
+      "blocker": "not launched this turn; recovery-worker known UI text/story blockers and active worker display contention; isolated display required"
+    },
+    {
+      "id": "steam-107410",
+      "title": "Arma 3",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-233800",
+      "title": "Arma 3 Tools",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-244210",
+      "title": "Assetto Corsa",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-361420",
+      "title": "ASTRONEER",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-602960",
+      "title": "Barotrauma",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-284160",
+      "title": "BeamNG.drive",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1812820",
+      "title": "Bitburner",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-223750",
+      "title": "DCS World Steam Edition",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-359320",
+      "title": "Elite Dangerous",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-383120",
+      "title": "Empyrion - Galactic Survival",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-323190",
+      "title": "Frostpunk",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-870200",
+      "title": "Juno: New Origins",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-220200",
+      "title": "Kerbal Space Program",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-233150",
+      "title": "LUFTRAUSERS",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-42910",
+      "title": "Magicka",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1328670",
+      "title": "Mass Effect\u2122 Legendary Edition",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-261550",
+      "title": "Mount & Blade II: Bannerlord",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-803050",
+      "title": "Per Aspera",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-252870",
+      "title": "PULSAR: Lost Colony",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1144200",
+      "title": "Ready or Not",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1843760",
+      "title": "Rogue Tower",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-3164500",
+      "title": "Schedule I",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1575940",
+      "title": "Sins of a Solar Empire II",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1465360",
+      "title": "SnowRunner",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1124260",
+      "title": "Snowtopia",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-244850",
+      "title": "Space Engineers",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-228980",
+      "title": "Steamworks Common Redistributables",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-281990",
+      "title": "Stellaris",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1194110",
+      "title": "Substance Painter 2020",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-855860",
+      "title": "Superfighters Deluxe",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-528230",
+      "title": "SYNTHETIK",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1062090",
+      "title": "Timberborn",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1444480",
+      "title": "Turing Complete",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-892970",
+      "title": "Valheim",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1794680",
+      "title": "Vampire Survivors",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1462470",
+      "title": "Vectorio",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1611600",
+      "title": "WARNO",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-1054490",
+      "title": "Wingspan",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "steam-392160",
+      "title": "X4: Foundations",
+      "store": "steam",
+      "provider": "steam",
+      "owned": true,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed on host \u00b7 owned",
+      "readiness_state": "record-only",
+      "readiness_reasons": [
+        "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+      ],
+      "category": "installed_not_ready_record_only",
+      "blocker": "Steam titles launch through the existing host Steam session; no per-title adapter is mapped in the Arcade catalog"
+    },
+    {
+      "id": "minecraft-java-1.12.2",
+      "title": "Minecraft Java 1.12.2",
+      "store": "prism",
+      "provider": "managed-sunshine",
+      "owned": false,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed \u00b7 managed Sunshine",
+      "readiness_state": "managed-app",
+      "readiness_reasons": [
+        "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+      ],
+      "category": "installed_not_ready_other",
+      "blocker": "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+    },
+    {
+      "id": "minecraft-java-1.8.9",
+      "title": "Minecraft Java 1.8.9",
+      "store": "prism",
+      "provider": "managed-sunshine",
+      "owned": false,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed \u00b7 managed Sunshine",
+      "readiness_state": "managed-app",
+      "readiness_reasons": [
+        "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+      ],
+      "category": "installed_not_ready_other",
+      "blocker": "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+    },
+    {
+      "id": "minecraft-java-26.4",
+      "title": "Minecraft Java 26.4",
+      "store": "prism",
+      "provider": "managed-sunshine",
+      "owned": false,
+      "installed": true,
+      "ready": false,
+      "card_status": "INSTALLED",
+      "status_label": "Installed \u00b7 managed Sunshine",
+      "readiness_state": "managed-app",
+      "readiness_reasons": [
+        "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+      ],
+      "category": "installed_not_ready_other",
+      "blocker": "managed Sunshine app is installed; no canonical game_id is mapped in the running session contract"
+    }
+  ]
+}
