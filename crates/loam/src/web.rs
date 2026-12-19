@@ -2353,6 +2353,7 @@ mod tests {
             read_records: true,
             read_vfs: true,
             spore_catalog: false,
+            image_bridge: false,
         };
         let context = WebContext {
             roots: vec![temp.path().to_path_buf()],
