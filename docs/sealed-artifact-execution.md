@@ -1,8 +1,9 @@
 # Sealed artifact execution — bounded native Loam slice
 
-Status: bounded native Rust slice implemented with fixture-only tests. The
-authenticated production Mycelium daemon transport and Soil Records CAS
-integration are specified below and are **not** claimed implemented.
+Status: bounded native Rust execution slice plus authenticated Mycelium daemon
+transport adapter implemented with fixture/socket tests. LiveImage wiring and
+Soil Records CAS integration remain specified below and are **not** claimed
+implemented.
 
 ## Contract consumed
 
@@ -25,11 +26,26 @@ authenticated Mycelium daemon adapter may implement it and return an identity;
 this slice provides only a fixture authority in tests. There is no caller
 trust-root parameter, no Python, no SQLite, and no new grant.
 
-The authenticated daemon transport is a remaining integration dependency: the
-production adapter must authenticate the Mycelium daemon channel before
-returning a receipt (using the existing native peer/principal boundary or a
-root-owned inherited descriptor). Until that adapter is wired and tested, this
-module is not exposed through `loam`/`loamd` CLI, WIT, or live-image commands.
+`MyceliumDaemonAuthority` is the crate-private authenticated daemon transport
+adapter. It talks to the existing owner-only Mycelium daemon Unix socket with
+one newline-delimited `runtime_artifact_admit` request carrying only a signed
+release manifest selector and the nonzero activation epoch. It has no
+trust-root, key, path, or environment-override parameter for trust policy.
+Before trusting any response it:
+
+- rejects missing, symlinked, non-socket, non-owner, or group/other-accessible
+  socket paths, connects, and checks the connected peer uid equals the current
+  effective uid (the same owner-only local IPC authority used by Loam/Mycelium);
+- bounds request/response IO with timeouts and a 72 KiB response cap;
+- rejects malformed envelopes, mixed ok/error fields, missing identity, forged
+  or unknown identity fields, nonzero-epoch violations, identity/release
+  mismatch (version/channel/target/digest/size/signer), and stale epochs;
+- passes the parsed identity into `open_sealed_artifact`, which checks Loam's
+  expected activation epoch again before opening artifact bytes with no-follow
+  descriptors.
+
+The adapter is not yet exposed through `loam`/`loamd` CLI, WIT, or live-image
+commands; `LiveImage` replacement/start wiring remains the next bounded slice.
 
 ## Sealed open and same-bytes execution
 
@@ -48,9 +64,12 @@ module is not exposed through `loam`/`loamd` CLI, WIT, or live-image commands.
 
 A rename or symlink replacement after descriptor open cannot redirect the
 read or compilation to different bytes. A swapped path opened afresh is
-refused by the digest check. The fixture tests cover schema/tamper rejection,
-empty/mismatched epoch, symlink rejection, path swap after open, tampered bytes
-and size, and authority failure propagation.
+refused by the digest check. The tests cover the exact PR #118 contract,
+schema/tamper rejection, empty/mismatched epoch, symlink rejection, path swap
+after open, tampered bytes and size, authority failure propagation, an actual
+authenticated Unix-socket adapter exchange, missing/forged/malformed identities,
+stale epochs, socket mode/symlink/missing-endpoint rejection, and peer-uid
+mismatch handling.
 
 ## Remaining integration: LiveImage + Soil Records CAS
 

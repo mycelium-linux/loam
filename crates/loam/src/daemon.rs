@@ -1062,7 +1062,7 @@ fn handle_client(stream: UnixStream, daemon: &Arc<Daemon>) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn peer_uid(stream: &UnixStream) -> Result<u32> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> Result<u32> {
     use std::{mem::size_of, os::fd::AsRawFd};
 
     let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
@@ -1083,7 +1083,7 @@ fn peer_uid(stream: &UnixStream) -> Result<u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn peer_uid(stream: &UnixStream) -> Result<u32> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> Result<u32> {
     use std::os::fd::AsRawFd;
 
     let mut uid: libc::uid_t = 0;
@@ -1096,7 +1096,7 @@ fn peer_uid(stream: &UnixStream) -> Result<u32> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn peer_uid(_stream: &UnixStream) -> Result<u32> {
+pub(crate) fn peer_uid(_stream: &UnixStream) -> Result<u32> {
     bail!("peer credential checks are not implemented on this Unix")
 }
 
