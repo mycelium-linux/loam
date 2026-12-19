@@ -47,6 +47,8 @@ pub struct StaticSurface {
     pub read_vfs: bool,
     /// This surface may read the installed-Spore catalog and launch surfaces.
     pub spore_catalog: bool,
+    /// This surface may call the local live-image eval/status bridge.
+    pub image_bridge: bool,
 }
 
 /// Host-owned inputs shared by the web listener. The Spore manifest names the
@@ -92,6 +94,7 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<StaticSurface>> {
             let read_records = manifest.grants.contains_key("soil:records");
             let read_vfs = manifest.grants.contains_key("soil:vfs");
             let spore_catalog = has_spore_catalog(&manifest.grants);
+            let image_bridge = manifest.grants.contains_key("loam:image");
             if let Some(surface) = static_surface(
                 &package,
                 manifest.spore.id,
@@ -104,6 +107,7 @@ pub fn discover(roots: &[PathBuf]) -> Result<Vec<StaticSurface>> {
                 read_records,
                 read_vfs,
                 spore_catalog,
+                image_bridge,
             ) {
                 found.push(surface);
             }
@@ -126,6 +130,7 @@ fn static_surface(
     read_records: bool,
     read_vfs: bool,
     spore_catalog: bool,
+    image_bridge: bool,
 ) -> Option<StaticSurface> {
     let surface = surfaces
         .iter()
@@ -154,6 +159,7 @@ fn static_surface(
         read_records,
         read_vfs,
         spore_catalog,
+        image_bridge,
     })
 }
 
@@ -162,11 +168,29 @@ fn static_surface(
 /// The launcher is HTML/CSS/JS, so it cannot call `soil:spore/catalog` itself.
 /// This is the same catalog and launch policy over JSON: one host
 /// implementation, two transports.
+#[derive(Debug, Deserialize)]
+struct ImageEvalRequest {
+    id: String,
+    source: String,
+    #[serde(default)]
+    actor: Option<String>,
+    #[serde(default)]
+    expect: Option<u64>,
+}
+
 pub trait SporeApi: Send + Sync {
     fn entries(&self) -> std::result::Result<Value, String>;
     fn launch(&self, id: &str, surface: &str, native: bool) -> std::result::Result<Value, String>;
     fn running(&self) -> std::result::Result<Value, String>;
     fn stop(&self, id: &str) -> std::result::Result<Value, String>;
+    fn image_eval(
+        &self,
+        id: &str,
+        source: &str,
+        actor: Option<&str>,
+        expect: Option<u64>,
+    ) -> std::result::Result<Value, String>;
+    fn image_status(&self, id: &str) -> std::result::Result<Value, String>;
 }
 
 /// Serve one or more static surfaces. The first surface is the fallback when
@@ -250,6 +274,64 @@ fn handle(
         .target
         .split_once('?')
         .unwrap_or((&request.target, ""));
+    if path == "/api/image/eval" || path == "/api/image/status" {
+        if !site.image_bridge {
+            return respond(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"error":"this surface has no loam:image grant"}"#,
+                origin,
+            );
+        }
+        match (request.method.as_str(), path) {
+            ("POST", "/api/image/eval") => {
+                let parsed = serde_json::from_slice::<ImageEvalRequest>(&request.body);
+                let response = match parsed {
+                    Ok(input) => match api.image_eval(
+                        &input.id,
+                        &input.source,
+                        input.actor.as_deref(),
+                        input.expect,
+                    ) {
+                        Ok(data) => json!({ "ok": true, "data": data }),
+                        Err(message) => json!({ "ok": false, "error": message }),
+                    },
+                    Err(error) => {
+                        json!({ "ok": false, "error": format!("invalid image eval request: {error}") })
+                    }
+                };
+                let status = if response["ok"] == true { 200 } else { 400 };
+                return json_response(&mut stream, status, &response, origin);
+            }
+            ("GET", "/api/image/status") => {
+                let id = query_value(query, "id").unwrap_or_default();
+                if id.is_empty() {
+                    return json_response(
+                        &mut stream,
+                        400,
+                        &json!({"ok": false, "error": "image status needs ?id="}),
+                        origin,
+                    );
+                }
+                let response = match api.image_status(&id) {
+                    Ok(data) => json!({"ok": true, "data": data}),
+                    Err(message) => json!({"ok": false, "error": message}),
+                };
+                let status = if response["ok"] == true { 200 } else { 400 };
+                return json_response(&mut stream, status, &response, origin);
+            }
+            _ => {
+                return respond(
+                    &mut stream,
+                    405,
+                    "application/json",
+                    br#"{"error":"method not allowed"}"#,
+                    origin,
+                );
+            }
+        }
+    }
     if path == "/api/spore" || path.starts_with("/api/spore/") {
         if !site.spore_catalog {
             return respond(
@@ -2271,6 +2353,7 @@ mod tests {
             read_records: true,
             read_vfs: true,
             spore_catalog: false,
+            image_bridge: false,
         };
         let context = WebContext {
             roots: vec![temp.path().to_path_buf()],

@@ -63,6 +63,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut records_root = None;
     let mut vfs_root = None;
+    let mut workspace = None;
     let mut http_origins = Vec::new();
     let mut book = None;
     let mut collection = None;
@@ -119,6 +120,16 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
             }
             "--vfs-root" => {
                 vfs_root = Some(PathBuf::from(args.get(i + 1).context("--vfs-root DIR")?));
+                i += 2;
+            }
+            "--workspace" => {
+                let dir = PathBuf::from(args.get(i + 1).context("--workspace DIR")?);
+                let dir = std::fs::canonicalize(&dir)
+                    .with_context(|| format!("workspace {}", dir.display()))?;
+                if !dir.is_dir() {
+                    bail!("--workspace needs a directory: {}", dir.display());
+                }
+                workspace = Some(dir);
                 i += 2;
             }
             // `--http-allow` is the spelling the installed MCP connector
@@ -230,7 +241,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     }
     let Some(name) = args.get(i).cloned() else {
         bail!(
-            "usage: loam run [--root DIR]... [--env NAME=VALUE]... [--env-from NAME]... [--stream] [--list] NAME [ARGS...]\n       loam run [--root DIR]... shims [--dir DIR] [--prune]\n       loam run [--root DIR]... warm"
+            "usage: loam run [--root DIR]... [--workspace DIR] [--env NAME=VALUE]... [--env-from NAME]... [--stream] [--list] NAME [ARGS...]\n       loam run [--root DIR]... shims [--dir DIR] [--prune]\n       loam run [--root DIR]... warm"
         );
     };
     let entry = registry.get(&name).context("unknown command")?.clone();
@@ -280,6 +291,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
         // way a variable reaches one.
         env,
         cwd: None,
+        workspace,
     };
     let output = if stream {
         runner.run_stream_with_limits(&entry, &request, super::RunLimits::from_entry(&entry))?

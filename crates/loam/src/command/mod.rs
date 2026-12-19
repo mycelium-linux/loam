@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use wasmtime::component::Resource;
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{
-    WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
+    FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView,
     cli::{InputFile, OutputFile},
     p2::{
         bindings::sync::Command,
@@ -780,6 +780,8 @@ pub struct RunRequest {
     pub stdin: Vec<u8>,
     pub env: Vec<(String, String)>,
     pub cwd: Option<String>,
+    /// Explicit workspace directory granted read/write at guest `.`.
+    pub workspace: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -1015,6 +1017,12 @@ impl CommandRunner {
         wasi.envs(&request.env);
         if let Some(cwd) = &request.cwd {
             wasi.env("PWD", cwd);
+        }
+        if let Some(workspace) = &request.workspace {
+            // Least authority: only the explicitly named workspace is preopened,
+            // read/write, at the guest's working directory root.
+            wasi.preopened_dir(workspace, ".", FsPerms::ReadWrite)?;
+            wasi.env("PWD", ".");
         }
         if stream {
             wasi.stdin(InputFile::new(stream_fd(0)?));

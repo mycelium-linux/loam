@@ -166,6 +166,23 @@ claimed by two providers is refused as ambiguous.
 
 ## Control surface
 
+`loam run --workspace DIR NAME [ARGS...]` grants exactly `DIR` read/write at
+guest `.` for that invocation (least authority; no implicit home or `/tmp`
+preopen). `tend run` uses this for the workspace and source image runtime.
+
+A static web surface whose `spore.soil` grants `loam:image` may call the local
+image bridge on the same loopback listener:
+
+```text
+POST /api/image/eval    {"id":"preview","source":"(tend-preview/status)"}
+GET  /api/image/status?id=preview
+```
+
+Surfaces without the `loam:image` grant receive `403`, and the bridge does not
+add WIT imports or widen the image's grants. `tend run` uses it only for the
+local editable preview shell and `tend repl` attaches through the same
+`loamd image eval` control path.
+
 ```sh
 loamd image start ./marbles-live-image --id live --context live --socket SOCK
 loamd image status live --socket SOCK

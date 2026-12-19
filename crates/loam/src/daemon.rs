@@ -1158,6 +1158,38 @@ impl SporeApi for DaemonApi {
     fn stop(&self, id: &str) -> std::result::Result<Value, String> {
         self.daemon()?.spore_stop(id)
     }
+
+    fn image_eval(
+        &self,
+        id: &str,
+        source: &str,
+        actor: Option<&str>,
+        expect: Option<u64>,
+    ) -> std::result::Result<Value, String> {
+        let response = self.daemon()?.image_eval(id, source, actor, expect, None);
+        if response.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(response.get("data").cloned().unwrap_or(Value::Null))
+        } else {
+            Err(response
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("image eval failed")
+                .to_string())
+        }
+    }
+
+    fn image_status(&self, id: &str) -> std::result::Result<Value, String> {
+        let response = self.daemon()?.image_status(id);
+        if response.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(response.get("data").cloned().unwrap_or(Value::Null))
+        } else {
+            Err(response
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("image status failed")
+                .to_string())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1855,6 +1887,7 @@ impl Daemon {
             stdin: stdin.unwrap_or_default().into_bytes(),
             env: env.into_iter().collect(),
             cwd,
+            workspace: None,
         };
         let started_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
