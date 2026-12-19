@@ -99,5 +99,87 @@ man loamd
 `loam doctor` reports the runtime version and the capabilities linked into this
 build.
 
+## Tested Soil + Loam editable preview (Linux x86-64 glibc)
+
+Pinned test candidate: Loam `v0.1.0-soil-smyx.5`, Soil
+`a820066d8c386f4e105a439861c2182ef0f33838`, runtime component
+`01a9b8b143f685e8babe5258ac56e6a5adb1b794`. Apple Silicon and Linux ARM64 are
+unverified until the release workflow publishes and tests those assets.
+
+The installer at `https://soil-lang.org/install.sh` installs Loam plus the
+Soil sources and Tend tools into an isolated kit. `tend run` starts one source
+live image under `loamd`, and `tend repl` attaches to the same image. No
+account, network service, or credentials are required.
+
+```sh
+curl -fsSLo install.sh https://soil-lang.org/install.sh
+less install.sh
+sh install.sh
+KIT="$HOME/.local/share/soil-kit/01a9b8b143f685e8babe5258ac56e6a5adb1b794-v0.1.0-soil-smyx.5"
+export PATH="$KIT/bin:$PATH"
+loam doctor
+cd "$(mktemp -d)"
+tend init spore hello
+cd hello
+tend run --port 8799
+# open http://127.0.0.1:8799/?image=preview
+```
+
+Click `+`, edit the source definition to change the title, and press Apply
+source. Counter state and the preview URL stay unchanged; reload reads the
+same state and edited source back. In another terminal, attach to the same
+image:
+
+```sh
+printf '%s\n' '(tend-preview/status)' '(tend-preview/action "inc")' | tend repl
+```
+
+One repeatable smoke command (installed in KIT) runs the full flow without
+Python:
+
+```sh
+tend-smoke
+```
+
+### Explicit workspace grant
+
+`loam run --workspace DIR` preopens exactly `DIR` at guest `.` read/write for
+that command invocation. It does not preopen home, `/tmp`, or any parent, and
+the flag is explicit in the run request. Tend uses this grant for project
+scaffolding, preparation, and the source image runtime; no ambient host
+filesystem is linked.
+
+The preview shell is a static surface whose source manifest declares the
+`loam:image` grant. Only such a surface may call the local
+`/api/image/eval` and `/api/image/status` bridge. The preview image manifest
+(`.tend/image/spore.soil`) declares a native surface entry and the
+`loam:image` grant; it receives no Records, network, credentials, or Unibus
+authority.
+
+### Troubleshooting
+
+If the preview does not start, inspect `.tend/run/loamd.log` and
+`.tend/run/image.json`, and run `loamd image list --socket
+.tend/run/loamd.sock`. If the port is busy, pass another `--port`. A failed
+install leaves the printed directory for inspection; move only that versioned
+directory aside before retrying. To uninstall, remove the KIT PATH entry and
+move only that KIT directory to the trash. Ctrl-C or `tend-smoke` stops the
+isolated `loamd` it started.
+
+### Agent onboarding prompt
+
+Install released Soil + Loam from https://soil-lang.org/install.sh into an
+isolated HOME/prefix with no preexisting Soil in PATH. Add the printed KIT/bin
+to PATH and run `loam doctor`. From an empty directory run `tend init spore
+hello`, `cd hello`, start `tend run --port 8799`, and verify
+`http://127.0.0.1:8799/?image=preview`: readback state 0/title, click + to
+reach state 1, edit the source title and Apply while state stays 1 and URL
+stays unchanged, reload to verify readback, then pipe `(tend-preview/action
+"inc")` and `(tend-preview/status)` through `tend repl` and verify state 2 on
+the same image. Finish with `tend-smoke`. Use Soil for compiler/Tend/UI/REPL
+and native Loam capabilities only; do not add Python. Grant only the project
+workspace via `--workspace`; do not change production services or use external
+credentials.
+
 See [package-providers.md](package-providers.md) and the proposed
 [soil-packages WIT](soil-packages-proposal.md).
