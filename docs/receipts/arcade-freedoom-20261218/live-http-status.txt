@@ -1,0 +1,5 @@
+library=200
+stream=200
+detail=200
+anonymous=000
+anonymous=403

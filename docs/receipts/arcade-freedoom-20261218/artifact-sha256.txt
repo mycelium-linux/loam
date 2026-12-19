@@ -1,0 +1,2 @@
+c289380eac2252f263bd53a2e05a655662d207458bf9b8c8b20032f2a5c7c89d  /Users/ajmwagar/artifacts/arcade-freedoom-1218-r3/loam
+23f21ddd9b077acec8af1f386e85541da4792deb19fb19b762e32af8af9af068  /Users/ajmwagar/artifacts/arcade-freedoom-1218-r3/loamd

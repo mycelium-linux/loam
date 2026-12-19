@@ -1,0 +1,20 @@
+{
+  "app": "RetroArch Freedoom (open source)",
+  "argv": [
+    "/usr/bin/retroarch",
+    "-f",
+    "-L",
+    "/usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so",
+    "/usr/share/games/doom/freedoom1.wad"
+  ],
+  "cwd": "/home/ajmwagar/work/arcade-freedoom-1218",
+  "display": ":95",
+  "error": null,
+  "error_code": null,
+  "pid": 502489,
+  "schema": "fungos.arcade.launch_receipt.v1",
+  "session_id": "arc-2e49095f1e2cbe9f27dceffa",
+  "started_at_ms": 1797648141923,
+  "status": "executing",
+  "title_id": "freedoom"
+}

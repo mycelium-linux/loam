@@ -1,0 +1,10 @@
+spore-lock 1
+spore dev.fungos.arcade.library
+version 0.1.0
+file 558f8bf3ebf9bf8b70037302924f374beb2366ef9d81855f7b299420c2df99d7 1433 spore.toml
+file cc91472d587ebe007c81a8b697c53e8cadb92a777b72ef500a1af39aa5615ec9 3112 web/arcade-bindings.js
+file 607f4d7fc74755f49668d5e4efd15ee38ce908399391543eb5a66e0be8829379 71374 web/arcade_library.soil
+file 11884297ed2f0ad0d89d54a277c909f0c596dd76b8d80de77cf8a3111b3711c3 70 web/favicon.ico
+file b8936e4333da73ce13e027860988fd092f7782458a883dbe3a9a3699f82a6279 385 web/index.html
+file af577976e03191134197a5ccdbe575a12bdf6ccc8a7976dd872ee611ecb6757e 24852 web/stream-bindings.js
+digest ad2c63deb98534877129dca44399de6c1b9fa37fc0b12524cafde7a916f05e69

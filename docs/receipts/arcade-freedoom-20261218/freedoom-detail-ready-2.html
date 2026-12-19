@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freedoom: Phase 1 · Arcade Library · FPL</title>
+<style>
+body { margin: 0; }
+
+:root { --ui-bg:#0d1014; --ui-panel:#161b22; --ui-line:#28313d; --ui-text:#e6edf3; --ui-muted:#8b98a8; --ui-accent:#f5c542; --ui-info:#58a6ff; --ui-danger:#f85149; --ui-radius:14px; }
+.ui-stack { display:flex; flex-direction:column; gap:14px; }
+.ui-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.ui-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+.ui-card { background:linear-gradient(180deg,#1a2029,var(--ui-panel)); border:1px solid var(--ui-line); border-radius:var(--ui-radius); padding:20px; }
+.ui-card-head { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:14px; }
+.ui-card h2 { margin:0; font-size:20px; letter-spacing:-.02em; }
+.ui-card p { margin:5px 0; color:var(--ui-muted); }
+.ui-kicker { margin:0 0 6px; color:var(--ui-accent); font-size:11px; letter-spacing:.16em; text-transform:uppercase; }
+.ui-muted { color:var(--ui-muted); }
+.ui-badge { display:inline-block; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; background:#253041; color:var(--ui-text); }
+.ui-badge-good { background:#173b2b; color:#7ee2a8; }
+.ui-badge-warn { background:#3b2e17; color:#f5c542; }
+.ui-badge-bad { background:#3b1717; color:#ff8b8b; }
+.ui-button { appearance:none; border:1px solid var(--ui-line); border-radius:10px; background:#1d2530; color:var(--ui-text); padding:9px 13px; font:inherit; cursor:pointer; text-decoration:none; display:inline-block; }
+.ui-button-primary { background:var(--ui-accent); border-color:var(--ui-accent); color:#101216; font-weight:700; }
+.ui-button-danger { background:#3b1717; border-color:#6e2b2b; color:#ffb4b4; }
+.ui-form { display:flex; flex-direction:column; gap:14px; }
+.ui-field { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--ui-muted); }
+.ui-field input, .ui-field textarea, .ui-field select { border:1px solid var(--ui-line); border-radius:9px; background:#0f141b; color:var(--ui-text); padding:9px 11px; font:inherit; }
+.ui-field textarea { min-height:96px; resize:vertical; }
+.ui-table { width:100%; border-collapse:collapse; font-size:14px; }
+.ui-table th, .ui-table td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--ui-line); }
+.ui-table th { color:var(--ui-muted); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+.ui-kv { display:grid; grid-template-columns:minmax(100px,auto) 1fr; gap:8px 18px; margin:0; }
+.ui-kv dt { color:var(--ui-muted); }
+.ui-kv dd { margin:0; }
+.ui-stat { display:flex; flex-direction:column; gap:2px; }
+.ui-stat-value { font-size:28px; font-weight:700; letter-spacing:-.04em; }
+.ui-stat-label { color:var(--ui-muted); font-size:12px; text-transform:uppercase; letter-spacing:.1em; }
+.ui-progress { height:9px; border-radius:999px; background:#0f141b; border:1px solid var(--ui-line); overflow:hidden; }
+.ui-progress-fill { display:block; height:100%; background:var(--ui-accent); border-radius:999px; }
+.ui-cover { position:relative; width:100%; aspect-ratio:1; border-radius:12px; overflow:hidden; background:#0f141b; border:1px solid var(--ui-line); display:grid; place-items:center; }
+.ui-cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.ui-cover-fallback { font-size:42px; font-weight:800; color:#3b4657; letter-spacing:-.06em; }
+.ui-empty, .ui-error-state { padding:28px; border:1px dashed var(--ui-line); border-radius:12px; color:var(--ui-muted); text-align:center; }
+.ui-error-state { border-color:#6e2b2b; color:#ffb4b4; background:#1a1113; }
+.ui-skeleton { display:flex; flex-direction:column; gap:8px; }
+.ui-skeleton-line { height:11px; border-radius:6px; background:linear-gradient(90deg,#1c2430,#2a3544,#1c2430); background-size:200% 100%; animation:ui-shimmer 1.4s ease-in-out infinite; }
+.ui-skeleton-line:nth-child(2n) { width:78%; }
+.ui-sparkline { width:100%; height:34px; overflow:visible; }
+@keyframes ui-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+@media (prefers-reduced-motion:reduce) { .ui-skeleton-line { animation:none; } }
+
+:root { color-scheme:dark; --bg:#080a0c; --panel:#101418; --panel-2:#151b20; --line:#26303a; --text:#f4f0e7; --muted:#98a4ae; --accent:#e7b45c; --accent-2:#7bdbb6; --focus:#ffd27a; --owned:#8fb8ff; --good:#7bdbb6; --bad:#ff8d7a; }
+* { box-sizing:border-box; }
+html { background:var(--bg); overflow-x:hidden; }
+body { margin:0; background:radial-gradient(1000px 520px at 10% -16%, #1a2521 0%, transparent 58%), radial-gradient(900px 480px at 96% 0%, #181d25 0%, transparent 60%), var(--bg); color:var(--text); font:15px/1.45 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
+a { color:inherit; }
+.arcade-shell { --arcade-gutter:clamp(10px, 1.35vw, 22px); width:100%; max-width:none; margin:0; padding:0 var(--arcade-gutter) 54px; }
+.arcade-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.arcade-topbar { position:sticky; top:0; z-index:50; display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 calc(-1 * var(--arcade-gutter)); padding:8px var(--arcade-gutter); background:#080a0ce8; backdrop-filter:blur(18px); border-bottom:1px solid #ffffff14; color:var(--muted); font-size:11px; letter-spacing:.06em; text-transform:uppercase; }
+.arcade-brand { color:var(--text); text-decoration:none; font-weight:850; font-size:13px; letter-spacing:.12em; line-height:1; padding:8px 4px; white-space:nowrap; }
+.arcade-topbar-links { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; }
+.arcade-topbar-links a { color:var(--muted); text-decoration:none; border:1px solid transparent; border-radius:999px; padding:7px 11px; letter-spacing:.06em; background:transparent; font-weight:650; white-space:nowrap; }
+.arcade-topbar-links a:hover { color:var(--text); background:#ffffff0d; }
+.arcade-topbar-links a.is-current { color:var(--text); background:#ffffff12; border-color:#ffffff1c; }
+.arcade-brand:focus, .arcade-brand:focus-visible, .arcade-topbar-links a:focus, .arcade-topbar-links a:focus-visible, .arcade-filter:focus, .arcade-filter:focus-visible, .arcade-search input:focus, .arcade-search input:focus-visible, .arcade-search-submit:focus, .arcade-search-submit:focus-visible, .arcade-search-clear:focus, .arcade-search-clear:focus-visible, .arcade-empty-actions a:focus, .arcade-empty-actions a:focus-visible, .arcade-provenance-links a:focus, .arcade-provenance-links a:focus-visible, summary:focus, summary:focus-visible, .arcade-tile:focus, .arcade-tile:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
+.arcade-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:14px 0 8px; margin:0; }
+.arcade-shelf-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-right:auto; }
+.arcade-shelf-title h1 { margin:0; font:800 clamp(25px,2.7vw,38px)/1 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.05em; }
+.arcade-eyebrow { margin:0; color:var(--accent); font-size:10px; font-weight:750; letter-spacing:.16em; text-transform:uppercase; }
+.arcade-lede { max-width:760px; margin:14px 0 16px; color:#c8c3b6; font-size:16px; line-height:1.55; }
+.arcade-hero-badges { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.arcade-stats-strip { display:flex; flex-wrap:wrap; gap:6px; }
+.arcade-stat-pill { display:inline-flex; align-items:baseline; gap:6px; border:1px solid var(--line); border-radius:999px; background:#0c1115; padding:5px 10px; color:var(--muted); font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
+.arcade-stat-pill strong { color:var(--text); font-size:13px; letter-spacing:-.02em; }
+.arcade-browse-bar { display:flex; flex-wrap:wrap; align-items:center; gap:9px 14px; padding:10px 0 8px; margin:0 0 8px; border-top:1px solid #ffffff10; }
+.arcade-search { display:flex; align-items:center; gap:6px; flex:1 1 320px; max-width:620px; margin:0; }
+.arcade-search input[type='search'] { flex:1; min-width:0; min-height:40px; border-radius:10px; border:1px solid var(--line); background:#0b1014; color:var(--text); padding:8px 12px; font:inherit; font-size:14px; }
+.arcade-search input[type='search']::placeholder { color:#7f8c96; }
+.arcade-search-submit, .arcade-search-clear, .arcade-empty-actions a, .arcade-lifecycle-actions .ui-button, .arcade-return-library { display:inline-flex; align-items:center; justify-content:center; min-height:40px; padding:8px 13px; border-radius:10px; border:1px solid var(--line); background:#10161b; color:var(--text); text-decoration:none; font:inherit; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; }
+.arcade-search-submit { background:var(--accent); color:#1c1406; border-color:transparent; }
+.arcade-search-clear { color:var(--muted); }
+.arcade-result-count { color:var(--muted); font-size:12px; white-space:nowrap; }
+.arcade-filters { display:flex; flex-wrap:wrap; gap:6px; flex:1 1 100%; align-items:center; }
+.arcade-filter { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:#0c1115; color:#c8c3b6; text-decoration:none; font-size:12px; font-weight:700; white-space:nowrap; }
+.arcade-filter:hover { color:var(--text); border-color:#3c4a57; }
+.arcade-filter.is-active { background:var(--text); color:#081016; border-color:transparent; }
+.arcade-filter-count { font-size:10px; opacity:.72; font-variant-numeric:tabular-nums; }
+.arcade-filter.is-active .arcade-filter-count { opacity:.82; }
+.arcade-section-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 18px; margin:4px 0 9px; }
+.arcade-section-head h2 { margin:0; font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); font-weight:750; }
+.arcade-section-head p { margin:0; color:var(--muted); font-size:12px; max-width:760px; }
+.arcade-library-section { margin-top:0; }
+.arcade-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(168px, 1fr)); gap:clamp(10px, 1vw, 16px); align-items:start; }
+.arcade-tile { display:flex; flex-direction:column; gap:0; text-decoration:none; border-radius:12px; outline:none; transition:transform .15s ease; scroll-margin-top:74px; }
+.arcade-tile:hover, .arcade-tile:focus, .arcade-tile:focus-visible { transform:scale(1.025); z-index:3; }
+.arcade-tile:focus, .arcade-tile:focus-visible { outline:4px solid var(--focus); outline-offset:3px; }
+.arcade-tile-media { position:relative; aspect-ratio:2/3; overflow:hidden; border-radius:12px; border:1px solid #ffffff18; background:#0b0e12; box-shadow:0 12px 28px #00000042; }
+.arcade-tile-media img { width:100%; height:100%; object-fit:cover; display:block; transition:transform .35s ease; }
+.arcade-tile:hover .arcade-tile-media img { transform:scale(1.035); }
+.arcade-tile-status { position:absolute; top:8px; left:8px; right:auto; border-radius:999px; padding:4px 8px; font-size:9px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; line-height:1; backdrop-filter:blur(8px); background:#080b0ee6; color:var(--text); border:1px solid #ffffff26; }
+.arcade-tile-status.is-good { color:#082018; background:#7bdbb6f2; border-color:transparent; }
+.arcade-tile-status.is-owned { color:#0a1424; background:#8fb8fff2; border-color:transparent; }
+.arcade-tile-status.is-warn { color:#241a08; background:#e7b45cf2; border-color:transparent; }
+.arcade-tile-fallback { position:absolute; bottom:8px; left:8px; right:8px; width:max-content; max-width:calc(100% - 16px); border-radius:999px; padding:4px 8px; font-size:8px; font-weight:850; letter-spacing:.09em; text-transform:uppercase; line-height:1; background:#e7b45cf2; color:#1d1407; border:1px solid #ffffff33; box-shadow:0 4px 12px #00000055; }
+.arcade-tile-info { padding:6px 2px 0; display:flex; flex-direction:column; gap:2px; }
+.arcade-tile-info h2 { margin:0; font-size:13px; line-height:1.2; letter-spacing:-.015em; font-weight:700; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.arcade-tile-info p { margin:0; color:var(--muted); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.arcade-empty-state { border:1px solid var(--line); border-radius:18px; background:linear-gradient(180deg,#12181d,#0e1216); padding:26px 24px; margin:8px 0 0; display:flex; flex-direction:column; gap:9px; align-items:flex-start; }
+.arcade-empty-state h2 { margin:0; font-size:clamp(24px,3vw,38px); letter-spacing:-.04em; }
+.arcade-empty-state p { margin:0; color:var(--muted); max-width:720px; }
+.arcade-empty-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.arcade-empty-actions .ui-button-primary { background:var(--accent-2); color:#071b14; border-color:transparent; }
+.arcade-disclosure { margin-top:28px; border-top:1px solid var(--line); padding-top:14px; }
+.arcade-disclosure > summary { cursor:pointer; color:var(--accent); font-size:11px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; list-style:none; }
+.arcade-disclosure > summary::-webkit-details-marker { display:none; }
+.arcade-disclosure > summary::before { content:'+ '; }
+.arcade-disclosure[open] > summary::before { content:'− '; }
+.arcade-disclosure-body { margin-top:14px; display:flex; flex-direction:column; gap:18px; }
+.arcade-connection-grid { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; }
+.arcade-connection { background:var(--panel-2); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:7px; min-width:0; }
+.arcade-connection h3 { margin:0; font-size:17px; letter-spacing:-.02em; }
+.arcade-connection-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.arcade-connection p { margin:0; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.arcade-connection .arcade-connection-state { color:var(--text); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:10px; letter-spacing:.04em; text-transform:uppercase; }
+.arcade-connection .arcade-connection-action { color:#c8c3b6; }
+.arcade-connection-flags { display:flex; flex-wrap:wrap; gap:5px; margin-top:auto; padding-top:7px; }
+.ui-stack { display:flex; flex-direction:column; gap:18px; }
+.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:20px; overflow:hidden; }
+.ui-card-head { margin:0; padding:18px 20px 14px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#151b1f,#12161a); }
+.ui-card-head h2 { font-size:20px; letter-spacing:-.03em; }
+.ui-card-head p { max-width:760px; font-size:13px; color:var(--muted); }
+.ui-card-body { padding:18px 20px; }
+.ui-kv { margin:0; display:flex; flex-direction:column; gap:7px; }
+.ui-kv > div { display:grid; grid-template-columns:minmax(108px, 0.34fr) minmax(0, 1fr); gap:12px; border-top:1px solid #ffffff0c; padding-top:6px; font-size:12px; }
+.ui-kv dt { color:var(--muted); }
+.ui-kv dd { margin:0; text-align:left; min-width:0; overflow-wrap:anywhere; }
+.arcade-note { margin:0; color:var(--muted); font-size:12px; line-height:1.55; }
+.arcade-reasons { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:12px; }
+.arcade-session-list { display:flex; flex-wrap:wrap; gap:10px; }
+.arcade-session-pill { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border:1px solid var(--line); border-radius:999px; padding:8px 13px; background:#0f1418; font-size:12px; }
+.arcade-session-pill small { color:var(--muted); }
+.arcade-session-dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+.arcade-session-dot[data-state='running'] { background:var(--accent-2); box-shadow:0 0 0 4px #7bdbb622; }
+.arcade-stream-hero { max-width:880px; margin:18px 0 20px; }
+.arcade-stream-hero h1 { margin:0; font:800 clamp(42px,6vw,78px)/.94 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; }
+.arc-stream-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; }
+.arc-stream-stage { background:#050607; border:1px solid var(--line); border-radius:16px; overflow:hidden; display:grid; place-items:center; min-height:220px; }
+.arc-stream-canvas { width:100%; max-width:960px; aspect-ratio:16/9; display:block; background:#050607; cursor:crosshair; }
+.arc-stream-metrics { margin:14px 0 10px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 16px; font-size:12px; }
+.arc-stream-metrics div { display:flex; justify-content:space-between; gap:10px; border-top:1px solid #ffffff0c; padding-top:7px; }
+.arc-stream-metrics dt { color:var(--muted); }
+.arc-stream-metrics dd { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; text-align:right; }
+.arc-stream-detail { margin:0; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:#0b0f12; color:var(--muted); font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+.arcade-detail-shell { max-width:none; }
+.arcade-detail-hero { position:relative; min-height:380px; border-radius:20px; overflow:hidden; border:1px solid var(--line); background:#0c1014; margin:14px 0 18px; box-shadow:0 24px 60px #00000055; }
+.arcade-detail-hero > img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.78; }
+.arcade-detail-hero-shade { position:absolute; inset:0; background:linear-gradient(90deg, #07090bef 0%, #07090bcc 42%, #07090b33 78%, #07090b66 100%), linear-gradient(0deg, #07090be6 0%, transparent 48%); }
+.arcade-detail-hero-content { position:relative; z-index:1; display:flex; align-items:flex-end; gap:26px; padding:34px 30px; min-height:380px; }
+.arcade-detail-poster { width:170px; aspect-ratio:2/3; object-fit:cover; border-radius:12px; border:1px solid #ffffff33; box-shadow:0 20px 46px #00000088; flex:0 0 auto; }
+.arcade-detail-heading { display:flex; flex-direction:column; gap:9px; max-width:760px; }
+.arcade-detail-heading h1 { margin:0; font:800 clamp(38px,5.5vw,78px)/.92 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.06em; text-wrap:balance; }
+.arcade-detail-state { margin:0; color:#d8d3c5; font-size:13px; }
+.arcade-detail-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:18px; align-items:start; }
+.arcade-detail-panel { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:18px; display:flex; flex-direction:column; gap:13px; min-width:0; }
+.arcade-detail-status-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--muted); font-size:13px; }
+.arcade-facts { margin:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--line); }
+.arcade-fact { display:flex; flex-direction:column; gap:4px; padding:10px 12px; background:#11161a; min-width:0; }
+.arcade-fact dt { color:var(--muted); font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
+.arcade-fact dd { margin:0; font-size:12px; overflow-wrap:anywhere; }
+.arcade-shots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.arcade-shot { margin:0; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#0a0e11; aspect-ratio:16/9; }
+.arcade-shot img { width:100%; height:100%; object-fit:cover; display:block; }
+.arcade-provenance-media { display:flex; flex-direction:column; gap:10px; }
+.arcade-detail-capsule { width:100%; max-width:360px; aspect-ratio:460/215; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:#0a0e11; }
+.arcade-provenance-links { display:flex; flex-wrap:wrap; gap:9px; margin-top:2px; }
+.arcade-provenance-links a { font-size:12px; color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:8px 13px; letter-spacing:.04em; background:#0e1216; }
+.arcade-fallback-note { margin:0; padding:13px 16px; border:1px solid #e7b45c66; border-radius:14px; background:#2a211326; color:#f2d39d; font-size:13px; line-height:1.5; }
+.arcade-lifecycle-panel { border-color:#31404c; background:linear-gradient(180deg,#12181d,#111519); }
+.arcade-lifecycle-status { display:flex; flex-wrap:wrap; align-items:center; gap:9px; color:var(--muted); font-size:12px; }
+.arcade-lifecycle-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.arcade-lifecycle-actions form { margin:0; display:inline-flex; }
+.arcade-lifecycle-actions .ui-button-primary { background:var(--accent-2); color:#071b14; border-color:transparent; }
+.arcade-lifecycle-actions .ui-button-danger { border-color:#ff8d7a88; color:#ffb3a6; }
+.arcade-failure-box { border:1px solid #ff8d7a88; border-radius:14px; background:#2a1513; padding:14px 16px; display:flex; flex-direction:column; gap:6px; }
+.arcade-failure-box strong { color:#ffc1b6; font-size:13px; letter-spacing:.02em; }
+.arcade-failure-box p { margin:0; font-size:12px; line-height:1.5; color:#f3d9d3; }
+.arcade-failure-box .arcade-failure-action { color:#ffd27a; }
+.arcade-launch-receipt { margin-top:4px; border-top:1px solid #ffffff14; padding-top:8px; }
+.arcade-launch-receipt summary { cursor:pointer; color:var(--accent); font-size:11px; font-weight:750; letter-spacing:.04em; }
+.arcade-receipt-stderr { margin:8px 0 0; padding:10px 12px; border:1px solid #ffffff18; border-radius:10px; background:#0a0e11; color:#f0d8d2; font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+.arcade-lifecycle-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+@media (min-width: 1700px) {
+  .arcade-shell { --arcade-gutter:clamp(38px, 3.3vw, 76px); }
+  .arcade-topbar { padding-top:10px; padding-bottom:10px; }
+  .arcade-topbar-links a { min-height:44px; padding:10px 16px; font-size:12px; }
+  .arcade-brand { font-size:15px; }
+  .arcade-summary { padding-top:20px; padding-bottom:14px; gap:10px 22px; }
+  .arcade-shelf-title h1 { font-size:44px; }
+  .arcade-stat-pill { padding:7px 13px; font-size:11px; }
+  .arcade-search input[type='search'] { min-height:46px; font-size:16px; }
+  .arcade-search-submit, .arcade-search-clear { min-height:46px; padding:10px 16px; font-size:13px; }
+  .arcade-filter { min-height:44px; padding:10px 16px; font-size:14px; }
+  .arcade-grid { grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:clamp(14px,1.1vw,22px); }
+  .arcade-tile-media { border-radius:14px; }
+  .arcade-tile-info h2 { font-size:17px; }
+  .arcade-tile-info p { font-size:12px; }
+  .arcade-tile-status { font-size:10px; padding:5px 9px; }
+  .arcade-detail-hero-content { padding:44px 42px; }
+  .arcade-detail-panel { padding:22px; }
+}
+@media (max-width: 1040px) {
+  .arcade-connection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .arcade-detail-grid { grid-template-columns:1fr; }
+}
+@media (max-width: 700px) {
+  .arcade-shell { --arcade-gutter:10px; padding-bottom:44px; }
+  .arcade-topbar { padding-top:6px; padding-bottom:6px; gap:6px; }
+  .arcade-brand { font-size:12px; padding:8px 2px; }
+  .arcade-topbar-links a { padding:7px 8px; font-size:10px; }
+  .arcade-summary { gap:7px 10px; padding:10px 0 6px; }
+  .arcade-shelf-title { margin-right:0; flex:1 1 100%; }
+  .arcade-shelf-title h1 { font-size:26px; }
+  .arcade-hero-badges { flex:1 1 100%; }
+  .arcade-browse-bar { gap:8px; padding-top:8px; }
+  .arcade-search { flex:1 1 100%; max-width:none; }
+  .arcade-search input[type='search'] { min-height:42px; font-size:15px; }
+  .arcade-result-count { flex:1 1 auto; }
+  .arcade-filters { flex-wrap:nowrap; overflow-x:auto; padding:2px 0 4px; scrollbar-width:none; }
+  .arcade-filters::-webkit-scrollbar { display:none; }
+  .arcade-filter { flex:0 0 auto; min-height:38px; }
+  .arcade-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .arcade-tile-media { border-radius:10px; }
+  .arcade-tile-info h2 { font-size:12px; }
+  .arcade-tile-info p { font-size:9px; }
+  .arcade-connection-grid { grid-template-columns:1fr; }
+  .arcade-detail-hero-content { flex-direction:column; align-items:flex-start; padding:20px 16px; min-height:0; }
+  .arcade-detail-hero { min-height:0; margin-top:10px; }
+  .arcade-detail-poster { width:120px; }
+  .arcade-detail-heading h1 { font-size:38px; }
+  .arcade-shots { grid-template-columns:1fr; }
+  .arcade-facts { grid-template-columns:1fr; }
+  .arc-stream-metrics { grid-template-columns:1fr; }
+  .arcade-empty-state { padding:20px 16px; }
+}
+@media (max-width: 340px) {
+  .arcade-grid { grid-template-columns:1fr; }
+}
+
+</style>
+</head>
+<body>
+<div class="arcade-shell arcade-detail-shell" data-arcade-surface="arcade-detail" data-detail-id="freedoom" data-detail-status="ready"><header class="arcade-topbar"><a href="/" id="arcade-brand" class="arcade-brand">FPL Arcade</a><nav class="arcade-topbar-links" aria-label="Arcade navigation"><a href="/" id="arcade-back-library" rel="noreferrer">← Back to Library</a><a href="/stream" id="arcade-nav-stream" rel="noreferrer">Live stream →</a></nav></header><section class="arcade-detail-hero"><img src="/api/arcade/artwork/cid/0e66b22deb4d9c26bb5770b000f73517afb8d4d6605ef77d96c95a2db2a1e2f1.jpg" srcset="/api/arcade/artwork/cid/577053fe757dc57e7c52161b75d871820eebaff889e81b8314b1db156257a921.jpg 720w, /api/arcade/artwork/cid/0e66b22deb4d9c26bb5770b000f73517afb8d4d6605ef77d96c95a2db2a1e2f1.jpg 1440w" sizes="100vw" width="1440" height="640" alt="Freedoom: Phase 1 official hero artwork" loading="eager" decoding="async"><div class="arcade-detail-hero-shade"></div><div class="arcade-detail-hero-content"><img class="arcade-detail-poster" src="/api/arcade/artwork/cid/3a38bcf7f6a16f7508eb24e3f253e7d9c446d9dd74514253bfcc5492ae205e01.jpg" srcset="/api/arcade/artwork/cid/60e83f70deb6878c22b08b144c853af9a0084343fd9c1124c44725a6e2b73437.jpg 360w, /api/arcade/artwork/cid/3a38bcf7f6a16f7508eb24e3f253e7d9c446d9dd74514253bfcc5492ae205e01.jpg 600w" sizes="240px" width="600" height="900" alt="Freedoom: Phase 1 cover artwork" loading="eager" decoding="async"><div class="arcade-detail-heading"><p class="arcade-eyebrow">standalone · Retro</p><h1>Freedoom: Phase 1</h1><div class="arcade-hero-badges"><span class="ui-badge ui-badge-good">READY</span><span class="ui-badge">INSTALLED</span></div><p class="arcade-detail-state">Ready to play · READY · upstream</p></div></div></section><div class="ui-stack"><section class="arcade-detail-panel arcade-lifecycle-panel" data-lifecycle-title="freedoom" data-lifecycle-status="ready" data-lifecycle-session="arc-2e49095f1e2cbe9f27dceffa" data-game-ready="true" data-host-lifecycle-configured="true" data-reservation-held><div class="arcade-section-head"><h2>Managed session</h2><p>Host-owned idempotent Play with scoped process/prefix cleanup, first-frame timeout and reconnect-vs-quit separation. Reservation releases only after verified exit.</p></div><div class="arcade-lifecycle-status"><span class="ui-badge ui-badge-good">READY / PLAYING</span><span class="ui-badge ui-badge-good">GAME READY</span><span class="ui-badge">HOST LIFECYCLE CONFIGURED</span><span>Provider upstream · Freedoom: Phase 1</span></div><dl class="arcade-facts arcade-lifecycle-facts"><div class="arcade-fact"><dt>Session</dt><dd>arc-2e49095f1e2cbe9f27dceffa</dd></div><div class="arcade-fact"><dt>Status</dt><dd>ready</dd></div><div class="arcade-fact"><dt>Launch count</dt><dd>1</dd></div><div class="arcade-fact"><dt>Reconnect count</dt><dd>0</dd></div><div class="arcade-fact"><dt>First frame</dt><dd>seen</dd></div><div class="arcade-fact"><dt>Game ready</dt><dd>yes</dd></div><div class="arcade-fact"><dt>Exit code</dt><dd>—</dd></div><div class="arcade-fact"><dt>Launch receipt</dt><dd>—</dd></div><div class="arcade-fact"><dt>Cleanup verified</dt><dd>no</dd></div><div class="arcade-fact"><dt>Reservation</dt><dd>held · gpu.lease</dd></div><div class="arcade-fact"><dt>Reservation release</dt><dd>—</dd></div><div class="arcade-fact"><dt>Live catalog</dt><dd>reconciled</dd></div><div class="arcade-fact"><dt>Sunshine app</dt><dd>present</dd></div></dl><div class="arcade-lifecycle-actions"><form method="post" action="/title/freedoom/play"><button type="submit" id="arcade-lifecycle-play" class="ui-button ui-button-primary">Play (idempotent)</button></form><form method="post" action="/title/freedoom/detach"><input type="hidden" name="session_id" value="arc-2e49095f1e2cbe9f27dceffa"><button type="submit" id="arcade-lifecycle-detach" class="ui-button">Disconnect · keep for reconnect</button></form><form method="post" action="/title/freedoom/quit"><input type="hidden" name="session_id" value="arc-2e49095f1e2cbe9f27dceffa"><button type="submit" id="arcade-lifecycle-quit" class="ui-button ui-button-danger">Quit · clean up &amp; release</button></form><a href="/" id="arcade-return-library" class="ui-button arcade-return-library">← Return to Library</a></div></section><section class="arcade-detail-panel"><div class="arcade-section-head"><h2>Screenshots</h2><p>Official media cached in the canonical VFS by content id; responsive variants load on demand.</p></div><div class="arcade-shots"><figure class="arcade-shot"><img src="/api/arcade/artwork/cid/0d0bb0fe873da67b9981cebeb2a8ffe78feccb173612c206d7824b1618c4d2a9.jpg" srcset="/api/arcade/artwork/cid/76e55fe0f14ecd3b1a20f12bb864f4285c3385af54082a4a54f179d75ae5a68a.jpg 640w, /api/arcade/artwork/cid/0d0bb0fe873da67b9981cebeb2a8ffe78feccb173612c206d7824b1618c4d2a9.jpg 1440w" sizes="(min-width: 1100px) 48vw, 92vw" width="1440" height="810" alt="Official artwork screenshot" loading="lazy" decoding="async"></figure><figure class="arcade-shot"><img src="/api/arcade/artwork/cid/5519abcd8366a8ca7b58dc3138b85953dd4d7d8990dbc065e79fb7544c94d46a.jpg" srcset="/api/arcade/artwork/cid/aae0a14d8da291549b0cb961ae3729f651f03fbcf462f108b8ecf8117195de7e.jpg 640w, /api/arcade/artwork/cid/5519abcd8366a8ca7b58dc3138b85953dd4d7d8990dbc065e79fb7544c94d46a.jpg 1440w" sizes="(min-width: 1100px) 48vw, 92vw" width="1440" height="810" alt="Official artwork screenshot" loading="lazy" decoding="async"></figure><figure class="arcade-shot"><img src="/api/arcade/artwork/cid/acd629eda0b5ee29271c5c8146fa7e915a61bd157e081857b76ff9c1a025f345.jpg" srcset="/api/arcade/artwork/cid/161f69fd29a00c77bd19079b8995937fb1564e0c62293ef22d334c5344a3014e.jpg 640w, /api/arcade/artwork/cid/acd629eda0b5ee29271c5c8146fa7e915a61bd157e081857b76ff9c1a025f345.jpg 1440w" sizes="(min-width: 1100px) 48vw, 92vw" width="1440" height="810" alt="Official artwork screenshot" loading="lazy" decoding="async"></figure><figure class="arcade-shot"><img src="/api/arcade/artwork/cid/3a5197454858ac539b66806ba5c64a921bb63cb9b533c562b74774e544c8bd8f.jpg" srcset="/api/arcade/artwork/cid/976b9c0bff43222dfcbcb3cd845b48a51b58f3c3b33d87988770bd6b54908ba5.jpg 640w, /api/arcade/artwork/cid/3a5197454858ac539b66806ba5c64a921bb63cb9b533c562b74774e544c8bd8f.jpg 1440w" sizes="(min-width: 1100px) 48vw, 92vw" width="1440" height="810" alt="Official artwork screenshot" loading="lazy" decoding="async"></figure></div></section><div class="arcade-detail-grid"><article class="arcade-detail-panel"><div class="arcade-section-head"><h2>Play &amp; install readiness</h2><p>Read-only readiness from the host session contract; launching stays in the existing host session.</p></div><div class="arcade-detail-status-line"><span class="ui-badge ui-badge-good">READY</span><span>RetroArch Freedoom (open source)</span></div><dl class="arcade-facts"><div class="arcade-fact"><dt>Status</dt><dd>Ready to play</dd></div><div class="arcade-fact"><dt>Store</dt><dd>standalone</dd></div><div class="arcade-fact"><dt>Platform</dt><dd>Retro</dd></div><div class="arcade-fact"><dt>License</dt><dd>BSD-3-Clause</dd></div><div class="arcade-fact"><dt>Launch adapter</dt><dd>retroarch</dd></div><div class="arcade-fact"><dt>Controller</dt><dd>gamepad</dd></div><div class="arcade-fact"><dt>Readiness</dt><dd>ready</dd></div><div class="arcade-fact"><dt>GPU lease</dt><dd>nvenc-session · exclusive</dd></div><div class="arcade-fact"><dt>Authorization</dt><dd>open-license</dd></div><div class="arcade-fact"><dt>App ID</dt><dd>—</dd></div></dl><ul class="arcade-reasons"><li></li></ul></article><article class="arcade-detail-panel arcade-provenance-panel"><div class="arcade-section-head"><h2>Official artwork &amp; provenance</h2><p>Only verified store or upstream artwork is cached; a generated monogram is used only when no official source is available.</p></div><div class="arcade-provenance-media"><img class="arcade-detail-capsule" src="/api/arcade/artwork/cid/902edf86fac49ae703c852962fff3d3a843d1cf01633ddc7a79c733b724bde44.jpg" srcset="/api/arcade/artwork/cid/9b2b7ac26d0a233783ec2ce02fe8437af3a36a1a9721e149c110e8ae744725f8.jpg 460w, /api/arcade/artwork/cid/902edf86fac49ae703c852962fff3d3a843d1cf01633ddc7a79c733b724bde44.jpg 920w" sizes="320px" width="920" height="430" alt="Freedoom: Phase 1 official capsule artwork" loading="lazy" decoding="async"></div><dl class="ui-kv"><div class="ui-kv-row"><dt>Provider</dt><dd>upstream</dd></div><div class="ui-kv-row"><dt>Verified</dt><dd>true</dd></div><div class="ui-kv-row"><dt>Verification</dt><dd>Official freedoom.github.io Phase 1 screenshots page and COPYING BSD terms verified</dd></div><div class="ui-kv-row"><dt>Title match</dt><dd>exact</dd></div><div class="ui-kv-row"><dt>Official title</dt><dd>Freedoom: Phase 1</dd></div><div class="ui-kv-row"><dt>License / authorization</dt><dd>BSD-3-Clause (Freedoom contributors) · upstream-open-license</dd></div><div class="ui-kv-row"><dt>Portrait CID</dt><dd>blake3:3a38bcf7f6a16f7508eb24e3f253e7d9c446d9dd74514253bfcc5492ae205e01</dd></div><div class="ui-kv-row"><dt>Screenshots</dt><dd>4 official images cached</dd></div><div class="ui-kv-row"><dt>Fallback reason</dt><dd>—</dd></div></dl><div class="arcade-provenance-links"><a href="/api/arcade/artwork/freedoom/manifest.json?title=Freedoom%3A%20Phase%201">Open artwork manifest JSON</a><a href="https://freedoom.github.io/screenshots.html" target="_blank" rel="noreferrer">Official source page ↗</a></div></article></div></div></div>
+</body>
+</html>
+

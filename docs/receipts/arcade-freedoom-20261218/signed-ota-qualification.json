@@ -1,0 +1,138 @@
+{
+  "channel": "arcade-freedoom-1218-r3",
+  "date": "2026-12-19T02:38:22Z",
+  "host": "pris (isolated MYCELIUM_HOME; existing Bob builder, non-Agora)",
+  "installed": {
+    "loam": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loam/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loam/last-activation.json",
+          "sha256": "2cde5cd7aa670d542cdf7d5914129739481ac96fd72be8de99cbd8fb0a2a6160",
+          "size": 174
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loam/releases/0.1.0-arcade-freedoom.1218-r3/loam",
+          "sha256": "c289380eac2252f263bd53a2e05a655662d207458bf9b8c8b20032f2a5c7c89d",
+          "size": 69717624
+        }
+      ],
+      "source_sha256": "c289380eac2252f263bd53a2e05a655662d207458bf9b8c8b20032f2a5c7c89d"
+    },
+    "loamd": {
+      "files": [
+        {
+          "mode": "0o644",
+          "path": "software/loamd/.activation.lock",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        {
+          "mode": "0o644",
+          "path": "software/loamd/last-activation.json",
+          "sha256": "9e015eff851e443d4dbebce7dc068f0047bfbd41138b35332a670790816b1e60",
+          "size": 174
+        },
+        {
+          "mode": "0o755",
+          "path": "software/loamd/releases/0.1.0-arcade-freedoom.1218-r3/loamd",
+          "sha256": "23f21ddd9b077acec8af1f386e85541da4792deb19fb19b762e32af8af9af068",
+          "size": 55593256
+        }
+      ],
+      "source_sha256": "23f21ddd9b077acec8af1f386e85541da4792deb19fb19b762e32af8af9af068"
+    }
+  },
+  "installed_digest_matches": {
+    "loam": true,
+    "loamd": true
+  },
+  "isolated_home": "/tmp/arcade-ota-qual-lifecycle/home",
+  "key_material_logged": false,
+  "production_mycelium_home_touched": false,
+  "published": {
+    "loam": {
+      "publish": {
+        "artifact_digest": "c289380eac2252f263bd53a2e05a655662d207458bf9b8c8b20032f2a5c7c89d",
+        "artifact_size": 69717624,
+        "channel": "arcade-freedoom-1218-r3",
+        "name": "loam",
+        "protocol_version": 1,
+        "signature": "f05b25dbecec96c7358dd07c1317b55ce130212bf346c2500809c9774d83259420f90c7eeebae8b63e540f50ee446c911c0bc48683d59a708ea3ccb791cd0302",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-freedoom.1218-r3"
+      },
+      "source_sha256": "c289380eac2252f263bd53a2e05a655662d207458bf9b8c8b20032f2a5c7c89d"
+    },
+    "loamd": {
+      "publish": {
+        "artifact_digest": "23f21ddd9b077acec8af1f386e85541da4792deb19fb19b762e32af8af9af068",
+        "artifact_size": 55593256,
+        "channel": "arcade-freedoom-1218-r3",
+        "name": "loamd",
+        "protocol_version": 1,
+        "signature": "011bf8c3e6af07b3e98631f3866a1f2a56fcc5664d821ad5336a307e645ab50ccde68e360b1ded3c19ce8c77721dcd1fe1d29ae3c0bb028e94a160ebb06e9c0d",
+        "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+        "target": "x86_64-unknown-linux-gnu",
+        "version": "0.1.0-arcade-freedoom.1218-r3"
+      },
+      "source_sha256": "23f21ddd9b077acec8af1f386e85541da4792deb19fb19b762e32af8af9af068"
+    }
+  },
+  "schema": "fpl.signed-fab-ota-qualification/1",
+  "signer": "14f549457cc7e979037abc8cc7812d4cae92f9b3d104fde4f6e17b239ebeb0f8",
+  "software_status": [
+    {
+      "channel": "arcade-freedoom-1218-r3",
+      "desired_version": "0.1.0-arcade-freedoom.1218-r3",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-freedoom-1218-r3",
+      "desired_version": "0.1.0-arcade-freedoom.1218-r3",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "software_status_after_activate": [
+    {
+      "channel": "arcade-freedoom-1218-r3",
+      "desired_version": "0.1.0-arcade-freedoom.1218-r3",
+      "installed_version": null,
+      "package": "loam",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    },
+    {
+      "channel": "arcade-freedoom-1218-r3",
+      "desired_version": "0.1.0-arcade-freedoom.1218-r3",
+      "installed_version": null,
+      "package": "loamd",
+      "state": "updated",
+      "updates": {
+        "mode": "manual"
+      }
+    }
+  ],
+  "target": "x86_64-unknown-linux-gnu",
+  "version": "0.1.0-arcade-freedoom.1218-r3"
+}

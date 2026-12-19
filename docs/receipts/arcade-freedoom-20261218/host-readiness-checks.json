@@ -1,0 +1,90 @@
+{
+  "freedoom": [
+    {
+      "path": "/usr/bin/retroarch",
+      "exists": true,
+      "readable": true,
+      "executable": true,
+      "size": 23970600,
+      "mode": "0o755"
+    },
+    {
+      "path": "/usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so",
+      "exists": true,
+      "readable": true,
+      "executable": false,
+      "size": 4241392,
+      "mode": "0o644"
+    },
+    {
+      "path": "/usr/share/games/doom/freedoom1.wad",
+      "exists": true,
+      "readable": true,
+      "executable": false,
+      "size": 28795080,
+      "mode": "0o644"
+    }
+  ],
+  "2048": [
+    {
+      "path": "/usr/bin/retroarch",
+      "exists": true,
+      "readable": true,
+      "executable": true,
+      "size": 23970600,
+      "mode": "0o755"
+    },
+    {
+      "path": "/usr/lib/x86_64-linux-gnu/libretro/2048_libretro.so",
+      "exists": true,
+      "readable": true,
+      "executable": false,
+      "size": 90896,
+      "mode": "0o644"
+    }
+  ],
+  "space-game": [
+    {
+      "path": "/home/ajmwagar/.local/bin/canvas-cemu",
+      "exists": true,
+      "readable": true,
+      "executable": true,
+      "size": 1919,
+      "mode": "0o755"
+    },
+    {
+      "path": "/home/ajmwagar/.local/share/mycelium/emulators/cemu-homebrew/spacegame/space.elf",
+      "exists": true,
+      "readable": true,
+      "executable": true,
+      "size": 2637660,
+      "mode": "0o755"
+    }
+  ],
+  "house-party": [
+    {
+      "path": "/home/ajmwagar/.local/share/canvas-arcade/launch-profiles/launch-house-party.sh",
+      "exists": true,
+      "readable": true,
+      "executable": true,
+      "size": 5212,
+      "mode": "0o755"
+    },
+    {
+      "path": "/usr/lib/x86_64-linux-gnu/wine/wineserver",
+      "exists": true,
+      "readable": true,
+      "executable": true,
+      "size": 704784,
+      "mode": "0o755"
+    },
+    {
+      "path": "/home/ajmwagar/Games/house-party/HouseParty.exe",
+      "exists": true,
+      "readable": true,
+      "executable": false,
+      "size": 666624,
+      "mode": "0o664"
+    }
+  ]
+}
