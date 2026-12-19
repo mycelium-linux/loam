@@ -297,7 +297,9 @@ fn handle(
                         Ok(data) => json!({ "ok": true, "data": data }),
                         Err(message) => json!({ "ok": false, "error": message }),
                     },
-                    Err(error) => json!({ "ok": false, "error": format!("invalid image eval request: {error}") }),
+                    Err(error) => {
+                        json!({ "ok": false, "error": format!("invalid image eval request: {error}") })
+                    }
                 };
                 let status = if response["ok"] == true { 200 } else { 400 };
                 return json_response(&mut stream, status, &response, origin);
