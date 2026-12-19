@@ -458,6 +458,40 @@
                 #f
                 #t)))))
 
+(defun arcade/game-readiness-label (session)
+  (if (nil? session)
+      "GAME NOT STARTED"
+      (let ((status (arcade/str (arcade/get session :status)))
+            (failure (arcade/get session :failure)))
+        (cond
+          ((= status "failed")
+           (if (and (not (nil? failure))
+                    (= (arcade/str (arcade/get failure :code)) "render-lost"))
+               "GAME RENDER LOST"
+               "GAME NOT READY"))
+          ((= status "ready") "GAME READY")
+          ((= status "detached") "GAME READY · DETACHED")
+          ((= status "stopped") "GAME STOPPED")
+          ((= status "starting") "GAME NOT READY YET")
+          ((= status "waiting-for-frame") "GAME NOT READY YET")
+          ((= status "stopping") "GAME STOPPING")
+          ((= status "cleanup-pending") "GAME CLEANUP PENDING")
+          (else "GAME NOT READY")))))
+
+(defun arcade/game-readiness-tone (session)
+  (if (nil? session)
+      "neutral"
+      (let ((status (arcade/str (arcade/get session :status))))
+        (cond
+          ((= status "ready") "good")
+          ((= status "detached") "good")
+          ((= status "failed") "bad")
+          ((= status "cleanup-pending") "bad")
+          ((= status "waiting-for-frame") "warn")
+          ((= status "starting") "warn")
+          ((= status "stopping") "warn")
+          (else "neutral")))))
+
 (defun arcade/lifecycle-panel (data title)
   (let ((id (arcade/str (field title :id)))
         (name (arcade/str (field title :title))))
@@ -468,9 +502,11 @@
               (reservation (if (nil? session) nil (arcade/get session :reservation)))
               (catalog (if (nil? session) nil (arcade/get session :catalog)))
               (sid (if (nil? session) "" (arcade/str (arcade/get session :session_id))))
+              (receipt (if (nil? session) nil (arcade/get session :launch_receipt)))
+              (game-ready (if (nil? session) #f (arcade/get session :game_ready)))
               (active (arcade/lifecycle-active session))
               (runtime (if (nil? lc) nil (arcade/get lc :runtime)))
-              (runtime-ok (if (nil? runtime) #f (arcade/get runtime :configured)))
+              (runtime-ok (if (nil? runtime) #f (arcade/or (arcade/get runtime :host_lifecycle_configured) (arcade/get runtime :configured))))
               (play-label (if (nil? session)
                               "Play"
                               (if (= status "detached")
@@ -482,6 +518,8 @@
                               (attr :data-lifecycle-title id)
                               (attr :data-lifecycle-status status)
                               (attr :data-lifecycle-session sid)
+                              (attr :data-game-ready (if game-ready "true" "false"))
+                              (attr :data-host-lifecycle-configured (if runtime-ok "true" "false"))
                               (attr :data-reservation-held (if (nil? reservation) #f (arcade/get reservation :held))))
             (list
               (el "div" (list (attr :class "arcade-section-head"))
@@ -491,9 +529,10 @@
               (el "div" (list (attr :class "arcade-lifecycle-status"))
                 (list
                   (ui/badge (arcade/lifecycle-label status) (arcade/lifecycle-tone status))
+                  (ui/badge (arcade/game-readiness-label session) (arcade/game-readiness-tone session))
                   (if runtime-ok
-                      (ui/badge "LIFECYCLE RUNTIME READY" "good")
-                      (ui/badge "LIFECYCLE RUNTIME NOT CONFIGURED" "warn"))
+                      (ui/badge "HOST LIFECYCLE CONFIGURED" "neutral")
+                      (ui/badge "HOST LIFECYCLE NOT CONFIGURED" "warn"))
                   (el "span" nil (list (txt (str "Provider " (arcade/str (arcade/or (field title :provider) "unknown")) " · " name))))))
               (if (nil? failure)
                   nil
@@ -508,7 +547,22 @@
                       (el "p" (list (attr :class "arcade-note"))
                         (list (txt (if (arcade/get failure :reservation-held)
                                        "GPU reservation is still held until scoped cleanup verifies process exit."
-                                       "No reservation remains held; Retry Play starts a fresh session or Return to Library.")))))))
+                                       "No reservation remains held; Retry Play starts a fresh session or Return to Library."))))
+                      (if (nil? receipt)
+                          nil
+                          (el "details" (list (attr :class "arcade-launch-receipt")
+                                              (attr :data-launch-receipt-status (arcade/str (arcade/or (arcade/get receipt :status) "unknown")))
+                                              (attr :data-launch-receipt-error (arcade/str (arcade/or (arcade/get receipt :error_code) ""))))
+                            (list
+                              (el "summary" nil (list (txt "Launch receipt & stderr")))
+                              (el "p" (list (attr :class "arcade-note"))
+                                (list (txt (str "Receipt " (arcade/str (arcade/or (arcade/get receipt :status) "unknown"))
+                                                " · exit " (arcade/str (arcade/or (arcade/get receipt :exit_code) "—"))
+                                                " · error " (arcade/str (arcade/or (arcade/get receipt :error_code) "none"))))))
+                              (if (= (arcade/str (arcade/or (arcade/get receipt :stderr_excerpt) "")) "")
+                                  nil
+                                  (el "pre" (list (attr :class "arcade-receipt-stderr"))
+                                    (list (txt (arcade/str (arcade/get receipt :stderr_excerpt))))))))))))
               (if (nil? session)
                   (el "p" (list (attr :class "arcade-note"))
                     (list (txt "No session has been started for this title in this host state. Play is idempotent: repeated or concurrent clicks reuse one owned process.")))
@@ -519,6 +573,9 @@
                       (arcade/fact "Launch count" (arcade/str (arcade/get session :launch_count)))
                       (arcade/fact "Reconnect count" (arcade/str (arcade/get session :reconnect_count)))
                       (arcade/fact "First frame" (if (arcade/get session :first_frame_seen) "seen" "not seen"))
+                      (arcade/fact "Game ready" (if (arcade/get session :game_ready) "yes" "no"))
+                      (arcade/fact "Exit code" (if (nil? (arcade/get session :process_exit_code)) "—" (arcade/str (arcade/get session :process_exit_code))))
+                      (arcade/fact "Launch receipt" (if (nil? receipt) "—" (arcade/str (arcade/or (arcade/get receipt :status) "—"))))
                       (arcade/fact "Cleanup verified" (if (arcade/get session :cleanup_verified) "yes" "no"))
                       (arcade/fact "Reservation" (if (and (not (nil? reservation)) (arcade/get reservation :held))
                                                      (str "held · " (arcade/str (arcade/get reservation :kind)))
@@ -889,6 +946,9 @@ a { color:inherit; }
 .arcade-failure-box strong { color:#ffc1b6; font-size:13px; letter-spacing:.02em; }
 .arcade-failure-box p { margin:0; font-size:12px; line-height:1.5; color:#f3d9d3; }
 .arcade-failure-box .arcade-failure-action { color:#ffd27a; }
+.arcade-launch-receipt { margin-top:4px; border-top:1px solid #ffffff14; padding-top:8px; }
+.arcade-launch-receipt summary { cursor:pointer; color:var(--accent); font-size:11px; font-weight:750; letter-spacing:.04em; }
+.arcade-receipt-stderr { margin:8px 0 0; padding:10px 12px; border:1px solid #ffffff18; border-radius:10px; background:#0a0e11; color:#f0d8d2; font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
 .arcade-lifecycle-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media (min-width: 1700px) {
   .arcade-shell { --arcade-gutter:clamp(38px, 3.3vw, 76px); }

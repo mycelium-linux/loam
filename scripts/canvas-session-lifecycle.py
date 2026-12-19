@@ -8,15 +8,20 @@ reservation; this bridge only:
   probe  - verifies first non-black frame (and rejects fatal-error dialogs);
   stop   - scopes Wine cleanup to the plan's prefix via wineserver -k.
 
-Plans live in a 0600 host-private directory; this script never prints paths or
-command arguments.
+Plans live in a 0600 host-private directory. Launch stderr is captured only in
+host-private runtime logs/receipts; public projections receive redacted
+excerpts and never host paths or raw command arguments.
 """
+import errno
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
+import time
+import traceback
 from pathlib import Path
 
 
@@ -45,6 +50,47 @@ def proc_cwd(pid):
         return os.readlink(f"/proc/{pid}/cwd")
     except Exception:
         return ""
+
+
+def display_has_foreign_window(display):
+    if not display:
+        return False
+    try:
+        tree = subprocess.run(
+            ["xwininfo", "-display", str(display), "-root", "-tree"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=1.5,
+        )
+    except Exception:
+        return False
+    if tree.returncode != 0:
+        return False
+    for line in tree.stdout.splitlines():
+        if "sunshine" in line.lower():
+            continue
+        match = re.search(r"\s(\d+)x(\d+)\+-?\d+\+-?\d+\s", line)
+        if match and int(match.group(1)) >= 640 and int(match.group(2)) >= 360:
+            return True
+    return False
+
+
+def owned_window_visible(display, pid):
+    if not display or not pid:
+        return False
+    try:
+        result = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+            env={**os.environ, "DISPLAY": str(display)},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2.0,
+        )
+        return result.returncode == 0 and bool(result.stdout.strip())
+    except Exception:
+        return False
 
 
 def busy_for_plan(plan):
@@ -105,9 +151,33 @@ def busy_for_plan(plan):
     return False
 
 
+def display_geometry(display):
+    try:
+        result = subprocess.run(
+            ["xwininfo", "-display", str(display), "-root"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=1.5,
+        )
+    except Exception:
+        return None
+    if result.returncode != 0:
+        return None
+    width = re.search(r"Width:\s*(\d+)", result.stdout)
+    height = re.search(r"Height:\s*(\d+)", result.stdout)
+    if not width or not height:
+        return None
+    return int(width.group(1)), int(height.group(1))
+
+
 def probe_plan(plan):
     display = plan.get("display") or os.environ.get("DISPLAY")
     if not display:
+        return False
+    if plan.get("require_owned_window") and not owned_window_visible(
+        display, os.environ.get("LOAM_LIFECYCLE_OWNED_PID")
+    ):
         return False
     # Reject known fatal-error dialog windows; a Fatal error dialog plus a
     # game-sized window is a failed launch, not first-frame readiness.
@@ -125,18 +195,21 @@ def probe_plan(plan):
             return False
     except Exception:
         return False
-    # Capture one tiny grayscale frame with ffmpeg x11grab; black/blank frames
-    # are not readiness. This does not save or inspect personal data.
+    # Capture and scale the FULL display to a tiny grayscale frame; a
+    # 160x90 x11grab crop only sampled the top-left corner, which can be a
+    # letterbox bar or another window. Black/blank frames are not readiness.
+    geometry = display_geometry(display) or (1920, 1080)
     try:
         frame = subprocess.run(
             [
                 "ffmpeg", "-hide_banner", "-loglevel", "error",
-                "-f", "x11grab", "-video_size", "160x90", "-i", str(display),
+                "-f", "x11grab", "-video_size", f"{geometry[0]}x{geometry[1]}",
+                "-i", str(display), "-vf", "scale=160:90:flags=area",
                 "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-",
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=2.0,
+            timeout=3.0,
         )
     except Exception:
         return False
@@ -185,13 +258,33 @@ def stop_plan(plan):
     return 0
 
 
+def env_display():
+    return os.environ.get("DISPLAY")
+
+
+def write_receipt(path, data):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+
+
 def main():
     if len(sys.argv) < 3:
         return 2
     cmd, plan_path = sys.argv[1], sys.argv[2]
     plan = read_plan(plan_path)
     if cmd == "check":
-        return 3 if busy_for_plan(plan) else 0
+        if busy_for_plan(plan):
+            return 3
+        if plan.get("require_owned_window") and display_has_foreign_window(
+            plan.get("display") or os.environ.get("DISPLAY")
+        ):
+            return 4
+        return 0
     if cmd == "verify-clean":
         return 0 if not busy_for_plan(plan) else 3
     if cmd == "probe":
@@ -199,15 +292,57 @@ def main():
     if cmd == "stop":
         return stop_plan(plan)
     if cmd == "start":
-        command = plan.get("command") or []
-        if not isinstance(command, list) or not command:
+        raw_command = plan.get("command") or []
+        if not isinstance(raw_command, list) or not raw_command:
             return 2
+        command = [str(part) for part in raw_command]
+        if len(command) == 1 and any(ch.isspace() for ch in command[0]):
+            raw = command[0]
+            if any(ch in raw for ch in ';|&><`'):
+                command = ["/bin/sh", "-c", raw]
+            else:
+                command = shlex.split(raw)
+        if not command:
+            return 2
+        session_dir = Path(plan.get("session_dir") or plan_path.parent)
+        session_dir.mkdir(parents=True, exist_ok=True)
+        receipt_path = session_dir / "launch-receipt.json"
+        started_at_ms = int(time.time() * 1000)
+        receipt = {
+            "schema": "fungos.arcade.launch_receipt.v1",
+            "status": "executing",
+            "title_id": plan.get("title_id"),
+            "session_id": plan.get("session_id"),
+            "app": plan.get("app"),
+            "argv": command,
+            "cwd": os.getcwd(),
+            "display": plan.get("display") or env_display(),
+            "pid": os.getpid(),
+            "started_at_ms": started_at_ms,
+            "error_code": None,
+            "error": None,
+        }
+        write_receipt(receipt_path, receipt)
         env = os.environ.copy()
         if plan.get("display"):
             env["DISPLAY"] = str(plan["display"])
         for key, value in (plan.get("env") or {}).items():
             env[str(key)] = str(value)
-        os.execvpe(str(command[0]), [str(part) for part in command], env)
+        try:
+            os.execvpe(command[0], command, env)
+        except OSError as error:
+            code = errno.errorcode.get(error.errno, type(error).__name__)
+            receipt.update(
+                {
+                    "status": "exec-failed",
+                    "error_code": code,
+                    "error": f"{type(error).__name__}: {error}",
+                    "failed_at_ms": int(time.time() * 1000),
+                }
+            )
+            write_receipt(receipt_path, receipt)
+            traceback.print_exc()
+            return 127
     return 2
 
 

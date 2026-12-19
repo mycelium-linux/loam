@@ -1,0 +1,13 @@
+Exact reproduced failure of the pre-fix canonical bridge plan (old plan command array had single string):
+command: ["/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so /usr/share/games/doom/freedoom1.wad"]
+exit_code: 1
+stderr:
+Traceback (most recent call last):
+  File "/home/ajmwagar/work/arcade-immersive-1218/bin/canvas-session-lifecycle.py", line 215, in <module>
+    raise SystemExit(main())
+  File "/home/ajmwagar/work/arcade-immersive-1218/bin/canvas-session-lifecycle.py", line 210, in main
+    os.execvpe(str(command[0]), [str(part) for part in command], env)
+  File "<frozen os>", line 613, in execvpe
+  File "<frozen os>", line 627, in _execvpe
+FileNotFoundError: [Errno 2] No such file or directory: '/usr/bin/retroarch -f -L /usr/lib/x86_64-linux-gnu/libretro/prboom_libretro.so /usr/share/games/doom/freedoom1.wad'
+Root cause: Loam plan_app_command treated the Sunshine detached[] entry as argv tokens, but apps.json stores the entire command in one string; runtime execvpe tried the whole string as a filename. Engine/IWAD/display/permissions were present: /usr/bin/retroarch (0755), core (0644), /usr/share/games/doom/freedoom1.wad (0644, 28.8MB valid IWAD), DISPLAY :94 Xorg accessible by ajmwagar; actual launch stderr was discarded to /dev/null by the old lifecycle spawn.

@@ -1,0 +1,25 @@
+{
+  "archive": {
+    "bytes": 111616,
+    "file": "arcade-library.spore",
+    "sha256": "c12ace5d430a653f0469ea42f29d3c73f66462b57648c047bce2569db72ba2c9"
+  },
+  "generation": "2b7f24fb4add822ef3ecde67ceb5b7b4de00304371f8dd615ada2c606f7b2e4d",
+  "installed_live": {
+    "dev": false,
+    "root": "/home/ajmwagar/work/arcade-library-1217/spores",
+    "trust": "signed"
+  },
+  "package_digest": "ad2c63deb98534877129dca44399de6c1b9fa37fc0b12524cafde7a916f05e69",
+  "package_id": "dev.fungos.arcade.library",
+  "previous_generation": "6d73230a13f630170fe163f091dc90d6e9ffc9ef9f9f5f4c8af6969ff4c4a41b",
+  "schema": "fpl.arcade-freedoom.signed-spore.v1",
+  "signature": {
+    "bytes": 265,
+    "file": "arcade-library.spore.asc",
+    "gpg": "Good signature",
+    "sha256": "b2ee9c8ca99e4c133da7b591b3cab8b1bae95f59b28944616469e92d5a4ec9df",
+    "signer_fingerprint": "581398A72C9F8330B9530EA05870364245897A4B"
+  },
+  "version": "0.1.0"
+}
