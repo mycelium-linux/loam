@@ -330,6 +330,8 @@ struct ManagedSession {
     cleanup_attempts: u32,
     cleanup_verified: bool,
     process_exit_code: Option<i32>,
+    #[serde(default)]
+    launch_receipt: Option<Value>,
     failure: Option<FailureInfo>,
     reservation: ReservationInfo,
     catalog: CatalogState,
@@ -348,6 +350,8 @@ struct ManagedSession {
     cleanup_runtime_stop_called: bool,
     #[serde(default)]
     cleanup_last_stop_ms: Option<u64>,
+    #[serde(default)]
+    launch_receipt_path: Option<String>,
     next_event_seq: u64,
 }
 
@@ -441,6 +445,8 @@ impl ManagedSession {
             "cleanup_verified": self.cleanup_verified,
             "process_owned": self.owns_process(),
             "process_exit_code": self.process_exit_code,
+            "game_ready": self.first_frame_seen && matches!(self.status.as_str(), "ready" | "detached"),
+            "launch_receipt": self.launch_receipt,
             "failure": failure,
             "reservation": {
                 "held": self.reservation.held,
@@ -517,6 +523,7 @@ struct PlannedCommand {
     prefix: Option<String>,
     markers: Vec<String>,
     env: BTreeMap<String, String>,
+    requires_owned_window: bool,
 }
 
 impl std::fmt::Debug for ArcadeLifecycleHub {
@@ -530,6 +537,48 @@ impl std::fmt::Debug for ArcadeLifecycleHub {
             .field("reconnect_grace_ms", &self.config.reconnect_grace_ms)
             .finish()
     }
+}
+
+fn redact_host_paths(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        let boundary = index == 0
+            || chars[index - 1].is_whitespace()
+            || matches!(
+                chars[index - 1],
+                '\'' | '"' | '(' | '[' | '{' | ':' | '=' | ','
+            );
+        if ch == '/' && boundary {
+            let mut end = index;
+            while end < chars.len()
+                && !chars[end].is_whitespace()
+                && !matches!(chars[end], '\'' | '"' | ')' | ']' | '}' | ',' | ';')
+            {
+                end += 1;
+            }
+            if end > index + 1 {
+                out.push_str("<host-path>");
+                index = end;
+                continue;
+            }
+        }
+        out.push(ch);
+        index += 1;
+    }
+    out
+}
+
+fn read_tail_chars(path: &Path, limit: usize) -> String {
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let chars: Vec<char> = text.chars().collect();
+    let start = chars.len().saturating_sub(limit);
+    chars[start..].iter().collect()
 }
 
 fn parse_persisted_state(bytes: &[u8]) -> std::result::Result<PersistedState, String> {
@@ -947,6 +996,24 @@ impl ArcadeLifecycleHub {
         );
     }
 
+    fn normalize_detached_command(argv: Vec<String>) -> Vec<String> {
+        if argv.len() != 1 {
+            return argv;
+        }
+        let raw = argv[0].trim().to_owned();
+        if raw.is_empty() {
+            return argv;
+        }
+        if raw
+            .chars()
+            .any(|ch| matches!(ch, ';' | '|' | '&' | '>' | '<' | '`'))
+        {
+            return vec!["/bin/sh".to_owned(), "-c".to_owned(), raw];
+        }
+        let words = shell_words(&raw);
+        if words.is_empty() { argv } else { words }
+    }
+
     fn plan_app_command(&self, title: &Value) -> Option<PlannedCommand> {
         let root = self.config.session_root.as_ref()?;
         let entries = fs::read_dir(root).ok()?;
@@ -1014,6 +1081,7 @@ impl ArcadeLifecycleHub {
                 env.insert("LOAM_LIFECYCLE_MANAGED".into(), "1".into());
                 env.insert("CANVAS_SESSION_MANAGED".into(), "1".into());
                 let argv = if let Some(argv) = detached {
+                    let argv = Self::normalize_detached_command(argv);
                     if argv.len() >= 3 && argv.get(1).map(String::as_str) == Some("wine") {
                         prefix = Some(argv[2].clone());
                     }
@@ -1072,12 +1140,18 @@ impl ArcadeLifecycleHub {
                 // Stable de-duplication keeps busy matching deterministic.
                 let mut seen = HashSet::new();
                 markers.retain(|marker| !marker.is_empty() && seen.insert(marker.clone()));
+                let requires_owned_window = argv
+                    .first()
+                    .and_then(|value| Path::new(value).file_name())
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|name| name == "retroarch");
                 return Some(PlannedCommand {
                     app_name: name.to_owned(),
                     argv,
                     prefix,
                     markers,
                     env,
+                    requires_owned_window,
                 });
             }
         }
@@ -1115,6 +1189,7 @@ impl ArcadeLifecycleHub {
             "command": planned.argv,
             "markers": planned.markers,
             "env": planned.env,
+            "require_owned_window": planned.requires_owned_window,
             "display": self.config.display,
             "session_dir": session_dir,
             "cleanup_prefix": planned.prefix,
@@ -1159,7 +1234,12 @@ impl ArcadeLifecycleHub {
             return false;
         };
         self.runtime_command("probe", Path::new(plan))
-            .and_then(|mut command| command.status().ok())
+            .and_then(|mut command| {
+                if let Some(pid) = session.pid {
+                    command.env("LOAM_LIFECYCLE_OWNED_PID", pid.to_string());
+                }
+                command.status().ok()
+            })
             .is_some_and(|status| status.success())
     }
 
@@ -1200,6 +1280,92 @@ impl ArcadeLifecycleHub {
         );
         self.begin_cleanup(session, "render-lost");
         true
+    }
+
+    fn capture_launch_receipt(&self, session: &mut ManagedSession) {
+        let Some(session_dir) = session.session_dir.as_ref() else {
+            return;
+        };
+        let dir = Path::new(session_dir);
+        let raw_receipt = fs::read(dir.join("launch-receipt.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let stderr_raw = read_tail_chars(&dir.join("runtime.stderr.log"), 8192);
+        let stdout_raw = read_tail_chars(&dir.join("runtime.stdout.log"), 4096);
+        let status = raw_receipt
+            .as_ref()
+            .and_then(|value| value.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned();
+        let error_code = raw_receipt
+            .as_ref()
+            .and_then(|value| value.get("error_code"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let error_detail = raw_receipt
+            .as_ref()
+            .and_then(|value| value.get("error"))
+            .and_then(Value::as_str)
+            .map(redact_host_paths);
+        let display = raw_receipt
+            .as_ref()
+            .and_then(|value| value.get("display"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .or_else(|| self.config.display.clone());
+        let stderr_excerpt: String = redact_host_paths(&stderr_raw)
+            .chars()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .take(1200)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let safe = json!({
+            "schema": "fungos.arcade.launch_receipt.v1",
+            "status": status,
+            "error_code": error_code,
+            "error_detail": error_detail,
+            "exit_code": session.process_exit_code,
+            "display": display,
+            "stderr_present": !stderr_raw.is_empty(),
+            "stderr_excerpt": stderr_excerpt,
+        });
+        session.launch_receipt = Some(safe);
+        if let Some(parent) = self.config.state_file.parent() {
+            let receipts = parent.join("receipts");
+            if fs::create_dir_all(&receipts).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&receipts, fs::Permissions::from_mode(0o700));
+                }
+                let path = receipts.join(format!("{}.json", session.session_id));
+                let full = json!({
+                    "schema": "fungos.arcade.launch_receipt_file.v1",
+                    "session_id": session.session_id,
+                    "title_id": session.title_id,
+                    "captured_at_ms": now_ms(),
+                    "process_exit_code": session.process_exit_code,
+                    "launch_receipt": raw_receipt,
+                    "stderr_excerpt": stderr_raw,
+                    "stdout_excerpt": stdout_raw,
+                });
+                if let Ok(bytes) = serde_json::to_vec_pretty(&full)
+                    && fs::write(&path, bytes).is_ok()
+                {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+                    }
+                    session.launch_receipt_path = Some(path.to_string_lossy().into_owned());
+                }
+            }
+        }
     }
 
     fn tick(&self, inner: &mut Inner) {
@@ -1243,28 +1409,65 @@ impl ArcadeLifecycleHub {
             match session.status.as_str() {
                 "starting" | "waiting-for-frame" => {
                     if !session.process_running() {
-                        let failure = FailureInfo::new(
-                            "process-exited",
-                            &format!(
-                                "{} exited before producing a first frame (exit code {}).",
-                                session.title,
-                                session.process_exit_code.unwrap_or(-1)
-                            ),
-                            "Check the title runtime, then Retry Play or choose another title.",
-                        );
+                        self.capture_launch_receipt(session);
+                        let receipt_status = session
+                            .launch_receipt
+                            .as_ref()
+                            .and_then(|value| value.get("status"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                            .to_owned();
+                        let error_code = session
+                            .launch_receipt
+                            .as_ref()
+                            .and_then(|value| value.get("error_code"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                            .to_owned();
+                        let exec_failed = receipt_status == "exec-failed";
+                        let (code, message, action, event_kind, event_detail, cleanup_reason) =
+                            if exec_failed {
+                                (
+                                    "launch-exec-failed",
+                                    format!(
+                                        "{} did not start because the host launch adapter could not execute the configured command ({}).",
+                                        session.title, error_code
+                                    ),
+                                    "Inspect the host launch receipt and stderr, fix the canonical Sunshine app command or launch adapter, then Retry Play or Return to Library.".to_owned(),
+                                    "launch-exec-failed",
+                                    format!("launch adapter exec failed ({error_code}); see host launch receipt"),
+                                    "launch-exec-failed",
+                                )
+                            } else {
+                                (
+                                    "process-exited",
+                                    format!(
+                                        "{} exited before producing a first frame (exit code {}).",
+                                        session.title,
+                                        session.process_exit_code.unwrap_or(-1)
+                                    ),
+                                    "Inspect the host launch receipt/stderr and title runtime or display, then Retry Play or Return to Library.".to_owned(),
+                                    "process-exited-before-frame",
+                                    "owned process exited before first frame; see host launch receipt".to_owned(),
+                                    "process-exited",
+                                )
+                            };
+                        let failure = FailureInfo::new(code, &message, &action);
                         if session.failure.is_none() {
                             session.failure = Some(failure);
-                            session.event(
-                                "process-exited-before-frame",
-                                "owned process exited before first frame",
-                            );
+                            session.event(event_kind, &event_detail);
                         }
-                        self.begin_cleanup(session, "process-exited");
+                        self.begin_cleanup(session, cleanup_reason);
                         changed = true;
                     } else if let Some(plan) = session.plan_path.as_ref() {
                         let ready = self
                             .runtime_command("probe", Path::new(plan))
-                            .and_then(|mut command| command.status().ok())
+                            .and_then(|mut command| {
+                                if let Some(pid) = session.pid {
+                                    command.env("LOAM_LIFECYCLE_OWNED_PID", pid.to_string());
+                                }
+                                command.status().ok()
+                            })
                             .is_some_and(|status| status.success());
                         if ready {
                             session.first_frame_seen = true;
@@ -1546,12 +1749,15 @@ impl ArcadeLifecycleHub {
             } else {
                 session.status = "failed".into();
             }
+            if session.launch_receipt.is_none() {
+                self.capture_launch_receipt(session);
+            }
             self.release_reservation(session, &reason);
             if let Some(plan) = session.plan_path.clone() {
                 let _ = fs::remove_file(plan);
             }
             if let Some(dir) = session.session_dir.clone() {
-                let _ = fs::remove_dir(dir);
+                let _ = fs::remove_dir_all(dir);
             }
             changed = true;
         }
@@ -1702,6 +1908,8 @@ impl ArcadeLifecycleHub {
             "generated_at_ms": now_ms(),
             "runtime": {
                 "configured": self.runtime_configured(),
+                "host_lifecycle_configured": self.runtime_configured(),
+                "game_ready_means": "verified first non-black frame from an owned managed game process; host lifecycle configured is not game readiness",
                 "first_frame_timeout_ms": self.config.first_frame_timeout_ms,
                 "reconnect_grace_ms": self.config.reconnect_grace_ms,
                 "quit_grace_ms": self.config.quit_grace_ms,
@@ -1893,6 +2101,12 @@ impl ArcadeLifecycleHub {
                     format!("Another {} process or prefix is already active outside the managed lifecycle; refusing a duplicate launch.", title.get("title").and_then(Value::as_str).unwrap_or(title_id)),
                     "Close the existing title process/prefix (use Quit cleanup if it is managed) and Retry Play. The host will not signal an unowned process.".into(),
                 )
+            } else if status == 4 {
+                (
+                    "display-busy",
+                    format!("The shared Arcade display is already occupied by another visible title window; refusing to overlap {}.", title.get("title").and_then(Value::as_str).unwrap_or(title_id)),
+                    "Quit the active title or wait for its window to close, then Retry Play. No other process was signalled.".into(),
+                )
             } else {
                 (
                     "runtime-check-failed",
@@ -1962,6 +2176,7 @@ impl ArcadeLifecycleHub {
             cleanup_attempts: 0,
             cleanup_verified: false,
             process_exit_code: None,
+            launch_receipt: None,
             failure: None,
             reservation: ReservationInfo::default(),
             catalog: CatalogState {
@@ -1987,6 +2202,7 @@ impl ArcadeLifecycleHub {
             cleanup_kill_sent_at_ms: None,
             cleanup_runtime_stop_called: false,
             cleanup_last_stop_ms: None,
+            launch_receipt_path: None,
             next_event_seq: 0,
         };
         session.event(
@@ -1996,6 +2212,17 @@ impl ArcadeLifecycleHub {
         self.acquire_reservation(&mut session);
         // Spawn runtime process group. The runtime script execs the canonical
         // launch command; host owns PID/PGID/start identity.
+        let stdout_log = session_dir.join("runtime.stdout.log");
+        let stderr_log = session_dir.join("runtime.stderr.log");
+        let open_log = |path: &Path| -> std::io::Result<fs::File> {
+            let file = fs::File::create(path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+            }
+            Ok(file)
+        };
         let spawn_result = {
             let runtime = self.config.runtime.as_ref().expect("checked");
             let mut command = Command::new(runtime);
@@ -2011,11 +2238,19 @@ impl ArcadeLifecycleHub {
                 )
                 .env("LOAM_LIFECYCLE_MANAGED", "1")
                 .env("CANVAS_SESSION_MANAGED", "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
+                .stdin(Stdio::null());
             for (key, value) in &planned.env {
                 command.env(key, value);
+            }
+            if let Ok(out) = open_log(&stdout_log) {
+                command.stdout(Stdio::from(out));
+            } else {
+                command.stdout(Stdio::null());
+            }
+            if let Ok(err) = open_log(&stderr_log) {
+                command.stderr(Stdio::from(err));
+            } else {
+                command.stderr(Stdio::null());
             }
             #[cfg(unix)]
             {
@@ -2215,6 +2450,8 @@ impl ArcadeLifecycleHub {
             "generated_at_ms": now_ms(),
             "runtime": {
                 "configured": self.runtime_configured(),
+                "host_lifecycle_configured": self.runtime_configured(),
+                "game_ready_means": "verified first non-black frame from an owned managed game process; host lifecycle configured is not game readiness",
                 "first_frame_timeout_ms": self.config.first_frame_timeout_ms,
                 "reconnect_grace_ms": self.config.reconnect_grace_ms,
                 "quit_grace_ms": self.config.quit_grace_ms,
@@ -2323,6 +2560,8 @@ mod tests {
             {"name": "Fixture Render Loss", "detached": [fixture, "noop"]},
             {"name": "Fixture Ignore", "detached": [fixture, "noop"]},
             {"name": "Fixture Busy", "detached": [fixture, "noop"]},
+            {"name": "Fixture Exec Fail", "detached": [fixture, "noop"]},
+            {"name": "Fixture Single Command", "detached": ["/usr/bin/retroarch -f -L /tmp/core.so /tmp/freedoom1.wad"]},
             {"name": "Fixture Other", "detached": [fixture, "noop"]}
         ]});
         fs::write(
@@ -2354,7 +2593,9 @@ mod tests {
             {"id": "black-audio-fixture", "title": "Black Audio Fixture", "app": "Fixture Black Audio", "managed_apps": ["Fixture Black Audio"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "render-loss-fixture", "title": "Render Loss Fixture", "app": "Fixture Render Loss", "managed_apps": ["Fixture Render Loss"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "ignore-term-fixture", "title": "Ignore Term Fixture", "app": "Fixture Ignore", "managed_apps": ["Fixture Ignore"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
-            {"id": "busy-fixture", "title": "Busy Fixture", "app": "Fixture Busy", "managed_apps": ["Fixture Busy"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"}
+            {"id": "busy-fixture", "title": "Busy Fixture", "app": "Fixture Busy", "managed_apps": ["Fixture Busy"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
+            {"id": "exec-fail-fixture", "title": "Exec Fail Fixture", "app": "Fixture Exec Fail", "managed_apps": ["Fixture Exec Fail"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
+            {"id": "single-string-fixture", "title": "Single String Fixture", "app": "Fixture Single Command", "managed_apps": ["Fixture Single Command"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"}
         ]));
         Fixture {
             _temp: temp,
@@ -2428,6 +2669,7 @@ mod tests {
         assert_eq!(ready["status"], "ready");
         assert_eq!(ready["launch_count"], 1);
         assert_eq!(ready["first_frame_seen"], true);
+        assert_eq!(ready["game_ready"], true);
         assert_eq!(ready["reservation"]["held"], true);
         let launch_log = f
             .state_root
@@ -2525,6 +2767,7 @@ mod tests {
             s["status"] == "failed" && s["cleanup_verified"] == true
         });
         assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["game_ready"], false);
         assert_eq!(failed["failure"]["code"], "first-frame-timeout");
         assert!(
             failed["failure"]["message"]
@@ -2846,5 +3089,146 @@ mod tests {
             let _ = stale.kill();
             let _ = stale.wait();
         }
+    }
+
+    #[test]
+    fn single_string_detached_command_is_split_for_launch() {
+        let f = setup(700, 300, 180);
+        let title = json!({
+            "id": "single-string-fixture",
+            "title": "Single String Fixture",
+            "app": "Fixture Single Command",
+            "managed_apps": ["Fixture Single Command"],
+            "provider": "fixture",
+            "store": "standalone",
+            "launch_adapter": "fixture"
+        });
+        let planned = f.hub.plan_app_command(&title).unwrap();
+        assert_eq!(planned.argv.len(), 5, "argv: {:?}", planned.argv);
+        assert_eq!(planned.argv[0], "/usr/bin/retroarch");
+        assert_eq!(planned.argv[1], "-f");
+        assert_eq!(planned.argv[2], "-L");
+        assert_eq!(planned.argv[3], "/tmp/core.so");
+        assert_eq!(planned.argv[4], "/tmp/freedoom1.wad");
+        assert!(planned.requires_owned_window);
+        assert!(
+            planned
+                .markers
+                .iter()
+                .any(|marker| marker == "/tmp/freedoom1.wad")
+        );
+    }
+
+    #[test]
+    fn runtime_bridge_exec_failure_writes_receipt_and_stderr() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let bridge = root.join("canvas-session-lifecycle.py");
+        fs::write(
+            &bridge,
+            include_str!("../../../scripts/canvas-session-lifecycle.py"),
+        )
+        .unwrap();
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o755)).unwrap();
+        let session_dir = root.join("session");
+        fs::create_dir_all(&session_dir).unwrap();
+        let plan = json!({
+            "schema": "fungos.arcade.lifecycle_plan.v1",
+            "title_id": "freedoom",
+            "session_id": "arc-diag",
+            "command": ["/no/such/arcade-command"],
+            "display": ":94",
+            "session_dir": session_dir,
+            "cleanup_prefix": null,
+        });
+        let plan_path = session_dir.join("plan.json");
+        fs::write(&plan_path, serde_json::to_vec(&plan).unwrap()).unwrap();
+        let output = Command::new("python3")
+            .arg(&bridge)
+            .arg("start")
+            .arg(&plan_path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(127));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("FileNotFoundError"), "stderr: {stderr}");
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(session_dir.join("launch-receipt.json")).unwrap())
+                .unwrap();
+        assert_eq!(receipt["status"], "exec-failed");
+        assert_eq!(receipt["error_code"], "ENOENT");
+        assert!(
+            receipt["error"]
+                .as_str()
+                .unwrap()
+                .contains("FileNotFoundError")
+        );
+    }
+
+    #[test]
+    fn exec_failed_launch_is_actionable_with_redacted_receipt_and_no_path_leak() {
+        let f = setup(700, 300, 180);
+        let started = play(&f.hub, &f.library, "exec-fail-fixture");
+        assert_eq!(started["ok"], true);
+        let sid = session_id(&started);
+        let failed = f.hub.wait_until(&sid, 2000, |s| {
+            s["status"] == "failed" && s["cleanup_verified"] == true
+        });
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["game_ready"], false);
+        assert_eq!(failed["failure"]["code"], "launch-exec-failed");
+        assert!(
+            failed["failure"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("could not execute")
+        );
+        assert_eq!(failed["launch_receipt"]["status"], "exec-failed");
+        assert_eq!(failed["launch_receipt"]["error_code"], "ENOENT");
+        assert_eq!(failed["launch_receipt"]["exit_code"], 127);
+        let serialized = serde_json::to_string(&failed).unwrap();
+        assert!(
+            serialized.contains("<host-path>"),
+            "stderr not redacted: {serialized}"
+        );
+        assert!(
+            !serialized.contains("/home/secret"),
+            "host path leaked: {serialized}"
+        );
+        assert_eq!(failed["reservation"]["held"], false);
+        let session_dir = f.state_root.join("sessions").join(&sid);
+        assert!(
+            !session_dir.exists(),
+            "session dir should be cleaned after verified exit"
+        );
+        let receipts = f.state_root.join("receipts").join(format!("{sid}.json"));
+        assert!(
+            receipts.is_file(),
+            "durable launch receipt missing: {receipts:?}"
+        );
+        let durable: Value = serde_json::from_slice(&fs::read(&receipts).unwrap()).unwrap();
+        assert_eq!(durable["launch_receipt"]["error_code"], "ENOENT");
+        let status = f.hub.status(&f.library, Some("exec-fail-fixture"));
+        assert_eq!(status["runtime"]["host_lifecycle_configured"], true);
+        assert_eq!(status["runtime"]["configured"], true);
+        assert!(
+            status["runtime"]["game_ready_means"]
+                .as_str()
+                .unwrap()
+                .contains("host lifecycle configured is not game readiness")
+        );
+    }
+
+    #[test]
+    fn display_busy_preflight_refuses_overlap_without_signalling_anything() {
+        let f = setup(700, 300, 180);
+        let sessions = f.state_root.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("display-busy-busy-fixture"), b"busy").unwrap();
+        let result = play(&f.hub, &f.library, "busy-fixture");
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["action"], "display-busy");
+        assert_eq!(result["failure"]["code"], "display-busy");
+        assert_eq!(result["failure"]["reservation_held"], false);
     }
 }

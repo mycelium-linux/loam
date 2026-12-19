@@ -36,6 +36,9 @@ def main():
         busy = session_dir.parent / f"busy-{title_id}"
         if busy.exists():
             return 3
+        display_busy = session_dir.parent / f"display-busy-{title_id}"
+        if display_busy.exists():
+            return 4
         return 0
 
     if cmd == "verify-clean":
@@ -56,6 +59,27 @@ def main():
         return 0
 
     if cmd == "start":
+        if "exec-fail" in title_id:
+            receipt = {
+                "schema": "fungos.arcade.launch_receipt.v1",
+                "status": "exec-failed",
+                "title_id": title_id,
+                "session_id": plan.get("session_id"),
+                "app": plan.get("app"),
+                "argv": ["/home/secret/missing-command"],
+                "display": plan.get("display"),
+                "pid": os.getpid(),
+                "started_at_ms": int(time.time() * 1000),
+                "error_code": "ENOENT",
+                "error": "FileNotFoundError: [Errno 2] No such file or directory: '/home/secret/missing-command'",
+            }
+            (session_dir / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+            sys.stderr.write(
+                "Traceback (most recent call last):\n"
+                "FileNotFoundError: [Errno 2] No such file or directory: '/home/secret/missing-command'\n"
+            )
+            sys.stderr.flush()
+            return 127
         with launch_log.open("a") as handle:
             handle.write(
                 json.dumps(
