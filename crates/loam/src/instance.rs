@@ -197,6 +197,7 @@ mod tests {
                 stdin: Vec::new(),
                 env: Vec::new(),
                 cwd: None,
+                workspace: None,
             },
         )
     }
