@@ -156,6 +156,7 @@ pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:vfs-cid",
     "soil:http",
     "soil:time",
+    "soil:digest",
     "soil:unibus",
     "soil:mcp",
     "soil:streams",
@@ -978,6 +979,9 @@ impl CommandRunner {
         if entry.requires.iter().any(|cap| cap == "soil:time") {
             crate::time::add_to_linker::<Host>(&mut linker)?;
         }
+        if entry.requires.iter().any(|cap| cap == "soil:digest") {
+            crate::digest::add_to_linker::<Host>(&mut linker)?;
+        }
         // The grant is the command's own declaration, not the caller's wish: a
         // command that lists `soil:unibus` in `requires` gets the interface,
         // and one that does not cannot reach the bus even if the host has one.
@@ -1615,6 +1619,16 @@ impl crate::unibus::bus::Host for Host {
             .as_mut()
             .ok_or(crate::unibus::bus::Error::Unavailable)?;
         bus.poll(kinds, cursor, limit)
+    }
+}
+
+impl crate::digest::api::Host for Host {
+    fn blake3(&mut self, text: String) -> String {
+        crate::digest::blake3_id(&text)
+    }
+
+    fn sha256(&mut self, text: String) -> String {
+        crate::digest::sha256_hex(&text)
     }
 }
 

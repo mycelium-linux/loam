@@ -84,6 +84,7 @@ pub mod context;
 pub mod creds;
 #[cfg(all(unix, feature = "wasi"))]
 pub mod daemon;
+pub mod digest;
 pub mod edit;
 #[cfg(feature = "wasi")]
 mod gateway;
@@ -188,6 +189,7 @@ pub const WASI_PROFILE: &[&str] = &[
     "wasi:sockets",
     "fungos:http-context",
     "soil:creds",
+    "soil:digest",
     "soil:unibus",
     "soil:vfs",
     "soil:vfs-mut",
