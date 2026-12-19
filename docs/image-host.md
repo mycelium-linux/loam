@@ -75,8 +75,8 @@ The plan is not generated Rust and not a bytecode format. It is the set of
 typed WIT imports Loam may satisfy for the image runtime.
 
 A plan now also has `host` entries for capabilities Loam links itself:
-`soil:records`, `soil:index`, `soil:time`, `soil:unibus`, `soil:vfs`, and
-`loam:image`. Those still need a covering grant; they are not implicit
+`soil:records`, `soil:index`, `soil:digest`, `soil:time`,
+`soil:unibus`, `soil:vfs`, and `loam:image`. Those still need a covering grant; they are not implicit
 providers.
 
 ## Native live image

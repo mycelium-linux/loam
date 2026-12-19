@@ -8,6 +8,7 @@ This directory contains the WIT contracts the native runtime provides or reserve
 soil:vfs              read-only workspace namespace
 soil:vfs-mut          explicit mutation grant
 soil:vfs-cid          read-only lookup/read by whole-content identity
+soil:digest           host-computed BLAKE3 content ids (SHA-256 legacy lock)
 soil:records          durable schema-tagged records
 soil:unibus           bounded host event bus
 soil:surface          surface handoff

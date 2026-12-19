@@ -366,6 +366,7 @@ impl LiveImage {
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
             .map_err(anyhow::Error::from)
             .context("link WASI p2")?;
+        crate::digest::add_to_linker::<WasiHost>(&mut linker).context("link soil:digest")?;
         crate::time::add_to_linker::<WasiHost>(&mut linker).context("link soil:time")?;
         if builder.has_records() {
             crate::records_host::add_to_linker::<WasiHost>(&mut linker)

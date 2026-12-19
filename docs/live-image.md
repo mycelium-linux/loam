@@ -19,8 +19,8 @@ The image package still uses `spore.toml`, `spore.lock`, `module.wasm`, a normal
 provider root and the existing `ImageHostPlan`. The plan now distinguishes:
 
 - `imports`: installed providers that satisfy a component import;
-- `host`: host capabilities (`soil:records`, `soil:index`, `soil:time`,
-  `soil:unibus`, `soil:vfs`, `loam:image`) that Loam links itself;
+- `host`: host capabilities (`soil:records`, `soil:index`, `soil:digest`,
+  `soil:time`, `soil:unibus`, `soil:vfs`, `loam:image`) that Loam links itself;
 - `refused`: an import with no covering grant or no provider.
 
 Host capabilities still need a covering `[grants]` entry. The host being able to
