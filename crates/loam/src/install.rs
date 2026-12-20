@@ -199,8 +199,129 @@ pub struct StatusReport {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct State {
+    /// Device/global installs. These are the only records a Desktop sees
+    /// without an explicit Desktop binding of its own.
     #[serde(default)]
     installs: BTreeMap<String, InstallRecord>,
+    /// Per-Desktop bindings, keyed by Desktop then Spore id. Bytes and
+    /// generations are shared with the device store above.
+    #[serde(default)]
+    desktops: BTreeMap<String, BTreeMap<String, InstallRecord>>,
+}
+
+impl State {
+    fn normalize(&mut self) {
+        // Earlier builds wrote Desktop-scoped records into the flat map with a
+        // `desktop` field. Move them into the Desktop map so a global install
+        // and a Desktop install never shadow one another.
+        let migrated: Vec<String> = self
+            .installs
+            .iter()
+            .filter(|(_, record)| record.desktop.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in migrated {
+            if let Some(record) = self.installs.remove(&id) {
+                let desktop = record.desktop.clone().expect("filtered above");
+                self.desktops.entry(desktop).or_default().insert(id, record);
+            }
+        }
+    }
+
+    fn get(&self, desktop: Option<&str>, id: &str) -> Option<&InstallRecord> {
+        match desktop {
+            Some(desktop) => self.desktops.get(desktop)?.get(id),
+            None => self.installs.get(id),
+        }
+    }
+
+    fn get_mut(&mut self, desktop: Option<&str>, id: &str) -> Option<&mut InstallRecord> {
+        match desktop {
+            Some(desktop) => self.desktops.get_mut(desktop)?.get_mut(id),
+            None => self.installs.get_mut(id),
+        }
+    }
+
+    fn insert(&mut self, desktop: Option<&str>, record: InstallRecord) {
+        match desktop {
+            Some(desktop) => {
+                self.desktops
+                    .entry(desktop.to_owned())
+                    .or_default()
+                    .insert(record.id.clone(), record);
+            }
+            None => {
+                self.installs.insert(record.id.clone(), record);
+            }
+        }
+    }
+
+    fn remove(&mut self, desktop: Option<&str>, id: &str) -> Option<InstallRecord> {
+        match desktop {
+            Some(desktop) => {
+                let removed = self
+                    .desktops
+                    .get_mut(desktop)
+                    .and_then(|map| map.remove(id));
+                if self.desktops.get(desktop).is_some_and(BTreeMap::is_empty) {
+                    self.desktops.remove(desktop);
+                }
+                removed
+            }
+            None => self.installs.remove(id),
+        }
+    }
+
+    fn keys(&self) -> Vec<(Option<String>, String)> {
+        let mut keys = Vec::new();
+        for id in self.installs.keys() {
+            keys.push((None, id.clone()));
+        }
+        for (desktop, records) in &self.desktops {
+            for id in records.keys() {
+                keys.push((Some(desktop.clone()), id.clone()));
+            }
+        }
+        keys
+    }
+
+    fn records(&self) -> impl Iterator<Item = &InstallRecord> {
+        self.installs
+            .values()
+            .chain(self.desktops.values().flat_map(BTreeMap::values))
+    }
+
+    fn into_records(self) -> Vec<InstallRecord> {
+        let mut records: Vec<InstallRecord> = self.installs.into_values().collect();
+        for map in self.desktops.into_values() {
+            records.extend(map.into_values());
+        }
+        records
+    }
+
+    /// Which scope owns `id` when the caller did not name one.
+    fn resolve_scope(&self, id: &str, desktop: Option<&str>) -> Result<Option<String>> {
+        if let Some(desktop) = desktop {
+            return Ok(Some(desktop.to_owned()));
+        }
+        if self.installs.contains_key(id) {
+            return Ok(None);
+        }
+        let matches: Vec<String> = self
+            .desktops
+            .iter()
+            .filter(|(_, records)| records.contains_key(id))
+            .map(|(desktop, _)| desktop.clone())
+            .collect();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [desktop] => Ok(Some(desktop.clone())),
+            many => bail!(
+                "{id} is installed for multiple Desktops ({}); pass --desktop",
+                many.join(", ")
+            ),
+        }
+    }
 }
 
 struct InspectedPackage {
@@ -339,18 +460,31 @@ fn cleanup_abandoned_staging(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn remove_managed_link(root: &Path, package: &str) -> Result<()> {
-    let link = root.join(package);
+fn remove_managed_link(root: &Path, package: &str, desktop: Option<&str>) -> Result<()> {
+    let link = binding_link(root, package, desktop);
     let Ok(metadata) = fs::symlink_metadata(&link) else {
         return Ok(());
     };
     if metadata.file_type().is_symlink() {
         let target = fs::read_link(&link)?;
-        let expected = Path::new(LOAM_DIR).join("generations").join(package);
-        if target.starts_with(&expected) {
+        let resolved = if target.is_absolute() {
+            target
+        } else {
+            link.parent().unwrap_or(root).join(target)
+        };
+        let expected = generation_dir(root, package, "");
+        if resolved.starts_with(&expected)
+            || resolved.starts_with(root.join(LOAM_DIR).join("generations").join(package))
+        {
             fs::remove_file(&link)
                 .with_context(|| format!("remove managed link {}", link.display()))?;
         }
+    }
+    if let Some(parent) = link.parent()
+        && parent != root
+        && fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_none())
+    {
+        let _ = fs::remove_dir(parent);
     }
     Ok(())
 }
@@ -436,21 +570,21 @@ pub fn update(options: InstallOptions) -> Result<InstallReport> {
 }
 
 fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<InstallReport> {
-    let requested_desktop = validate_desktop(options.desktop.as_deref())?;
+    let desktop = validate_desktop(options.desktop.as_deref())?;
     let inspected = inspect_source(&options)?;
     let _lock = acquire_root_lock(&options.root)?;
     cleanup_abandoned_staging(&options.root)?;
     let state_before = load_state(&options.root)?;
-    if require_existing && !state_before.installs.contains_key(&inspected.id) {
+    let existing_before = state_before.get(desktop.as_deref(), &inspected.id).cloned();
+    if require_existing && existing_before.is_none() {
         bail!(
-            "{} {} is not installed in {}; use apply/install for a new package",
+            "{} {} is not installed in {} for {}; use apply/install for a new package",
             inspected.id,
             inspected.version,
-            options.root.display()
+            options.root.display(),
+            desktop.as_deref().unwrap_or("device scope")
         );
     }
-    let existing_before = state_before.installs.get(&inspected.id).cloned();
-    let desktop = desktop_binding(existing_before.as_ref(), &inspected.id, requested_desktop)?;
 
     let txn = fresh_txn(&options.root);
     let staging_root = options.root.join(LOAM_DIR).join("staging").join(&txn);
@@ -488,7 +622,7 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
             inspected.manifest.as_ref().map(|manifest| &manifest.deps),
         )?;
 
-        let final_package = options.root.join(&inspected.package_dir);
+        let final_package = binding_link(&options.root, &inspected.package_dir, desktop.as_deref());
         for entry in &staged_entries {
             command::warm_entry(entry, &final_package)
                 .with_context(|| format!("warm command {}", entry.name))?;
@@ -528,7 +662,7 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
     };
     let _ = fs::remove_dir_all(&staging_root);
 
-    let existing = state_before.installs.get(&inspected.id).cloned();
+    let existing = existing_before;
     let previous = match &existing {
         Some(record) if record.current == generation => record.previous.clone(),
         Some(record) => Some(record.current.clone()),
@@ -578,7 +712,12 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         installed_at: now(),
         drift: None,
     };
-    if let Err(error) = activate(&options.root, &inspected.package_dir, &generation) {
+    if let Err(error) = activate(
+        &options.root,
+        &inspected.package_dir,
+        &generation,
+        desktop.as_deref(),
+    ) {
         if created_generation {
             let _ = fs::remove_dir_all(generation_dir(
                 &options.root,
@@ -589,15 +728,20 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         return Err(error);
     }
     let health = qualify_health(
-        &options.root.join(&inspected.package_dir),
+        &binding_link(&options.root, &inspected.package_dir, desktop.as_deref()),
         inspected.manifest.as_ref(),
         options.allow_unsigned_dev,
         &options.provider_roots,
     );
     if let Err(error) = health {
         let restore = match &existing {
-            Some(old) => activate(&options.root, &inspected.package_dir, &old.current),
-            None => remove_managed_link(&options.root, &inspected.package_dir),
+            Some(old) => activate(
+                &options.root,
+                &inspected.package_dir,
+                &old.current,
+                desktop.as_deref(),
+            ),
+            None => remove_managed_link(&options.root, &inspected.package_dir, desktop.as_deref()),
         };
         if created_generation {
             let _ = fs::remove_dir_all(generation_dir(
@@ -620,11 +764,16 @@ fn install_with_mode(options: InstallOptions, require_existing: bool) -> Result<
         };
     }
     let mut state = state_before;
-    state.installs.insert(inspected.id.clone(), record.clone());
+    state.insert(desktop.as_deref(), record.clone());
     if let Err(error) = save_state(&options.root, &state) {
         let restore = match &existing {
-            Some(old) => activate(&options.root, &inspected.package_dir, &old.current),
-            None => remove_managed_link(&options.root, &inspected.package_dir),
+            Some(old) => activate(
+                &options.root,
+                &inspected.package_dir,
+                &old.current,
+                desktop.as_deref(),
+            ),
+            None => remove_managed_link(&options.root, &inspected.package_dir, desktop.as_deref()),
         };
         if created_generation {
             let _ = fs::remove_dir_all(generation_dir(
@@ -826,19 +975,16 @@ fn evaluate_generation(
 pub fn doctor(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<DoctorReport> {
     let state = load_state(root)?;
     let mut issues = Vec::new();
-    for record in state.installs.values() {
+    for record in state.records() {
         if id.is_some_and(|wanted| wanted != record.id) {
             continue;
         }
-        let link = root.join(&record.package);
+        let link = binding_link(root, &record.package, record.desktop.as_deref());
         match fs::symlink_metadata(&link) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 let target = fs::read_link(&link).ok();
-                let expected = Path::new(LOAM_DIR)
-                    .join("generations")
-                    .join(&record.package)
-                    .join(&record.current);
-                if target.as_deref() != Some(expected.as_path()) {
+                let expected = generation_dir(root, &record.package, &record.current);
+                if !link_matches_generation(root, record, &record.current) {
                     issues.push(DoctorIssue {
                         id: Some(record.id.clone()),
                         kind: "link_mismatch".to_string(),
@@ -963,8 +1109,7 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
     let before = doctor(root, id, socket)?;
     let state_before = load_state(root)?;
     let original_records = state_before
-        .installs
-        .values()
+        .records()
         .filter(|record| id.is_none_or(|wanted| wanted == record.id))
         .cloned()
         .collect::<Vec<_>>();
@@ -977,15 +1122,17 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
     let mut state = state_before;
     let mut repaired = Vec::new();
     let mut remaining = Vec::new();
-    let ids = state
-        .installs
+    let keys = state
         .keys()
-        .filter(|key| id.is_none_or(|wanted| wanted == *key))
-        .cloned()
+        .into_iter()
+        .filter(|(_, key)| id.is_none_or(|wanted| wanted == key))
         .collect::<Vec<_>>();
-    for install_id in ids {
-        let record = state.installs.get(&install_id).unwrap().clone();
-        let link = root.join(&record.package);
+    for (desktop, install_id) in keys {
+        let record = state
+            .get(desktop.as_deref(), &install_id)
+            .expect("key came from state")
+            .clone();
+        let link = binding_link(root, &record.package, desktop.as_deref());
         if let Ok(metadata) = fs::symlink_metadata(&link)
             && !metadata.file_type().is_symlink()
             && metadata.is_dir()
@@ -1002,19 +1149,12 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
         let link_ok = fs::symlink_metadata(&link)
             .ok()
             .filter(|metadata| metadata.file_type().is_symlink())
-            .and_then(|_| fs::read_link(&link).ok())
-            .is_some_and(|target| {
-                target
-                    == Path::new(LOAM_DIR)
-                        .join("generations")
-                        .join(&record.package)
-                        .join(&record.current)
-            });
+            .is_some_and(|_| link_matches_generation(root, &record, &record.current));
         match evaluate_generation(root, &record, &record.current) {
             Ok(known) => {
                 if known.version != record.version || known.package_digest != record.package_digest
                 {
-                    if let Some(current) = state.installs.get_mut(&install_id) {
+                    if let Some(current) = state.get_mut(desktop.as_deref(), &install_id) {
                         current.version = known.version.clone();
                         current.package_digest = known.package_digest.clone();
                     }
@@ -1025,7 +1165,7 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
                     repaired.push(known.clone());
                 }
                 if !link_ok {
-                    activate(root, &record.package, &record.current)?;
+                    activate(root, &record.package, &record.current, desktop.as_deref())?;
                     actions.push(format!("relink_current:{install_id}:{}", record.current));
                     if !repaired.contains(&known) {
                         repaired.push(known.clone());
@@ -1043,12 +1183,13 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
                     ) {
                         Ok(expected) => {
                             let changed = state
-                                .installs
-                                .get(&install_id)
+                                .get(desktop.as_deref(), &install_id)
                                 .and_then(|current| current.registration.as_ref())
                                 != Some(&expected);
                             if changed {
-                                if let Some(current) = state.installs.get_mut(&install_id) {
+                                if let Some(current) =
+                                    state.get_mut(desktop.as_deref(), &install_id)
+                                {
                                     current.registration = Some(expected);
                                 }
                                 actions.push(format!("register_exports:{install_id}"));
@@ -1071,8 +1212,8 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
                 if let Some(previous) = record.previous.clone()
                     && let Ok(known) = evaluate_generation(root, &record, &previous)
                 {
-                    activate(root, &record.package, &previous)?;
-                    if let Some(current) = state.installs.get_mut(&install_id) {
+                    activate(root, &record.package, &previous, desktop.as_deref())?;
+                    if let Some(current) = state.get_mut(desktop.as_deref(), &install_id) {
                         current.current = previous.clone();
                         current.previous = Some(record.current.clone());
                         current.version = known.version.clone();
@@ -1090,7 +1231,9 @@ pub fn repair(root: &Path, id: Option<&str>, socket: Option<&Path>) -> Result<Re
                             record.dev,
                         ) {
                             Ok(expected) => {
-                                if let Some(current) = state.installs.get_mut(&install_id) {
+                                if let Some(current) =
+                                    state.get_mut(desktop.as_deref(), &install_id)
+                                {
                                     current.registration = Some(expected);
                                 }
                                 actions.push(format!("register_exports:{install_id}"));
@@ -1199,8 +1342,8 @@ pub fn plan(options: &InstallOptions) -> Result<InstallPlan> {
         None => Vec::new(),
     };
     let state = load_state(&options.root)?;
-    let existing = state.installs.get(&inspected.id);
-    let desktop = desktop_binding(existing, &inspected.id, requested_desktop)?;
+    let desktop = requested_desktop;
+    let existing = state.get(desktop.as_deref(), &inspected.id);
     let action = match existing {
         None => "install",
         Some(record) if record.package_digest == inspected.package_digest => "reinstall",
@@ -1240,22 +1383,60 @@ pub fn plan(options: &InstallOptions) -> Result<InstallPlan> {
 /// Remove a managed install and its managed generations while preserving all
 /// other root data. Unmanaged real directories are never deleted.
 pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
+    uninstall_scoped(root, id, None)
+}
+
+/// Remove one Desktop's binding, or a device/global install when `desktop` is
+/// omitted. Shared generations stay until no binding references the package.
+pub fn uninstall_scoped(root: &Path, id: &str, desktop: Option<&str>) -> Result<UninstallReport> {
+    uninstall_at(root, id, desktop, false)
+}
+
+/// Remove a device/global install explicitly, without falling back to a
+/// Desktop binding that happens to carry the same id.
+pub fn uninstall_device(root: &Path, id: &str) -> Result<UninstallReport> {
+    uninstall_at(root, id, None, true)
+}
+
+fn uninstall_at(
+    root: &Path,
+    id: &str,
+    desktop: Option<&str>,
+    device_only: bool,
+) -> Result<UninstallReport> {
     let _lock = acquire_root_lock(root)?;
+    let desktop = validate_desktop(desktop)?;
     let mut state = load_state(root)?;
+    let resolved = if device_only {
+        if !state.installs.contains_key(id) {
+            bail!("no device/global install {id:?}");
+        }
+        None
+    } else {
+        state.resolve_scope(id, desktop.as_deref())?
+    };
     let record = state
-        .installs
-        .get(id)
+        .get(resolved.as_deref(), id)
         .cloned()
         .with_context(|| format!("unknown install {id:?}"))?;
-    let link = root.join(&record.package);
+    let desktop = record.desktop.clone();
+    let link = binding_link(root, &record.package, desktop.as_deref());
     let mut removed_link = false;
     if let Ok(metadata) = fs::symlink_metadata(&link) {
         if metadata.file_type().is_symlink() {
             let target = fs::read_link(&link)?;
-            let expected = Path::new(LOAM_DIR)
+            let resolved_target = if target.is_absolute() {
+                target.clone()
+            } else {
+                link.parent().unwrap_or(root).join(&target)
+            };
+            let expected = root
+                .join(LOAM_DIR)
                 .join("generations")
                 .join(&record.package);
-            if !target.starts_with(&expected) {
+            let resolved_target = resolved_target.canonicalize().unwrap_or(resolved_target);
+            let expected = expected.canonicalize().unwrap_or(expected);
+            if !resolved_target.starts_with(&expected) {
                 bail!(
                     "refusing to uninstall {}: managed link {} points to unmanaged target {}",
                     record.id,
@@ -1266,6 +1447,12 @@ pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
             fs::remove_file(&link)
                 .with_context(|| format!("remove managed link {}", link.display()))?;
             removed_link = true;
+            if let Some(parent) = link.parent()
+                && parent != root
+                && fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_none())
+            {
+                let _ = fs::remove_dir(parent);
+            }
         } else if metadata.is_dir() {
             bail!(
                 "{} is a real directory; refusing to uninstall unmanaged package",
@@ -1278,12 +1465,16 @@ pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
             );
         }
     }
+    let shared = state.records().any(|other| {
+        other.package == record.package
+            && !(other.id == record.id && other.desktop == record.desktop)
+    });
     let generations = root
         .join(LOAM_DIR)
         .join("generations")
         .join(&record.package);
     let mut removed_generations = 0;
-    if let Ok(metadata) = fs::symlink_metadata(&generations) {
+    if !shared && let Ok(metadata) = fs::symlink_metadata(&generations) {
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             bail!(
                 "refusing to remove unmanaged generation path {}",
@@ -1296,7 +1487,7 @@ pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
         fs::remove_dir_all(&generations)
             .with_context(|| format!("remove generations {}", generations.display()))?;
     }
-    state.installs.remove(id);
+    state.remove(resolved.as_deref(), id);
     save_state(root, &state)?;
     Ok(UninstallReport {
         schema: UNINSTALL_SCHEMA.to_string(),
@@ -1315,8 +1506,7 @@ pub fn uninstall(root: &Path, id: &str) -> Result<UninstallReport> {
 pub(crate) fn dev_packages(root: &Path) -> Result<std::collections::BTreeSet<String>> {
     let state = load_state(root)?;
     Ok(state
-        .installs
-        .values()
+        .records()
         .filter(|record| record.dev)
         .map(|record| record.package.clone())
         .collect())
@@ -1332,7 +1522,7 @@ pub fn status_roots(roots: &[PathBuf]) -> Result<StatusReport> {
     let mut installs = Vec::new();
     for root in roots {
         let state = load_state(root)?;
-        for mut record in state.installs.into_values() {
+        for mut record in state.into_records() {
             if record.root.as_os_str().is_empty() {
                 record.root = root.clone();
             }
@@ -1340,6 +1530,11 @@ pub fn status_roots(roots: &[PathBuf]) -> Result<StatusReport> {
             installs.push(record);
         }
     }
+    installs.sort_by(|left, right| {
+        left.desktop
+            .cmp(&right.desktop)
+            .then_with(|| left.id.cmp(&right.id))
+    });
     Ok(StatusReport {
         roots: roots.to_vec(),
         installs,
@@ -1358,11 +1553,39 @@ pub fn status_for_desktop(roots: &[PathBuf], desktop: &str) -> Result<StatusRepo
 
 /// Switch an install back to its previous generation.
 pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
+    rollback_scoped(root, id, None)
+}
+
+/// Roll back one Desktop's binding, or a device/global install when `desktop`
+/// is omitted.
+pub fn rollback_scoped(root: &Path, id: &str, desktop: Option<&str>) -> Result<InstallReport> {
+    rollback_at(root, id, desktop, false)
+}
+
+/// Roll back a device/global install explicitly.
+pub fn rollback_device(root: &Path, id: &str) -> Result<InstallReport> {
+    rollback_at(root, id, None, true)
+}
+
+fn rollback_at(
+    root: &Path,
+    id: &str,
+    desktop: Option<&str>,
+    device_only: bool,
+) -> Result<InstallReport> {
     let _lock = acquire_root_lock(root)?;
+    let desktop = validate_desktop(desktop)?;
     let mut state = load_state(root)?;
+    let resolved = if device_only {
+        if !state.installs.contains_key(id) {
+            bail!("no device/global install {id:?}");
+        }
+        None
+    } else {
+        state.resolve_scope(id, desktop.as_deref())?
+    };
     let record = state
-        .installs
-        .get(id)
+        .get(resolved.as_deref(), id)
         .cloned()
         .with_context(|| format!("unknown install {id:?}"))?;
     let previous = record
@@ -1391,7 +1614,7 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-    let final_package = root.join(&record.package);
+    let final_package = binding_link(root, &record.package, record.desktop.as_deref());
     for entry in &entries {
         command::warm_entry(entry, &final_package)
             .with_context(|| format!("warm rollback command {}", entry.name))?;
@@ -1410,7 +1633,7 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
     } else {
         None
     };
-    activate(root, &record.package, &previous)?;
+    activate(root, &record.package, &previous, record.desktop.as_deref())?;
 
     let rolled_back = InstallRecord {
         current: previous.clone(),
@@ -1424,7 +1647,7 @@ pub fn rollback(root: &Path, id: &str) -> Result<InstallReport> {
         drift: None,
         ..record
     };
-    state.installs.insert(id.to_string(), rolled_back.clone());
+    state.insert(resolved.as_deref(), rolled_back.clone());
     save_state(root, &state)?;
 
     Ok(InstallReport {
@@ -1859,7 +2082,7 @@ fn drift(root: &Path, record: &InstallRecord) -> Option<String> {
     if !generation.is_dir() {
         return Some(format!("generation missing: {}", generation.display()));
     }
-    let link = root.join(&record.package);
+    let link = binding_link(root, &record.package, record.desktop.as_deref());
     if !link.is_dir() {
         return Some(format!("package path missing: {}", link.display()));
     }
@@ -1879,8 +2102,8 @@ fn generation_dir(root: &Path, package: &str, generation: &str) -> PathBuf {
         .join(generation)
 }
 
-fn activate(root: &Path, package: &str, generation: &str) -> Result<()> {
-    let link = root.join(package);
+fn activate(root: &Path, package: &str, generation: &str, desktop: Option<&str>) -> Result<()> {
+    let link = binding_link(root, package, desktop);
     if let Ok(metadata) = fs::symlink_metadata(&link)
         && metadata.is_dir()
         && !metadata.file_type().is_symlink()
@@ -1890,11 +2113,12 @@ fn activate(root: &Path, package: &str, generation: &str) -> Result<()> {
             link.display()
         );
     }
-    let target = Path::new(LOAM_DIR)
-        .join("generations")
-        .join(package)
-        .join(generation);
-    let temp = root.join(format!(".loam-swap-{}-{}", std::process::id(), now()));
+    if let Some(parent) = link.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let target = binding_target(package, generation, desktop);
+    let parent = link.parent().unwrap_or(root);
+    let temp = parent.join(format!(".loam-swap-{}-{}", std::process::id(), now()));
     let _ = fs::remove_file(&temp);
     #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &temp)?;
@@ -1912,7 +2136,10 @@ fn load_state(root: &Path) -> Result<State> {
     let path = state_path(root);
     match fs::read(&path) {
         Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))
+            let mut state: State = serde_json::from_slice(&bytes)
+                .with_context(|| format!("parse {}", path.display()))?;
+            state.normalize();
+            Ok(state)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
         Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
@@ -1941,6 +2168,51 @@ fn fresh_txn(_root: &Path) -> String {
     format!("{}-{}", std::process::id(), now())
 }
 
+fn binding_link(root: &Path, package: &str, desktop: Option<&str>) -> PathBuf {
+    match desktop {
+        Some(desktop) => root.join("desktops").join(desktop).join(package),
+        None => root.join(package),
+    }
+}
+
+fn binding_target(package: &str, generation: &str, desktop: Option<&str>) -> PathBuf {
+    let generations = Path::new(LOAM_DIR)
+        .join("generations")
+        .join(package)
+        .join(generation);
+    match desktop {
+        Some(_) => Path::new("../..").join(generations),
+        None => generations,
+    }
+}
+
+fn link_matches_generation(root: &Path, record: &InstallRecord, generation: &str) -> bool {
+    let link = binding_link(root, &record.package, record.desktop.as_deref());
+    let Ok(target) = fs::read_link(&link) else {
+        return false;
+    };
+    let resolved = if target.is_absolute() {
+        target
+    } else {
+        link.parent().unwrap_or(root).join(target)
+    };
+    let expected = generation_dir(root, &record.package, generation);
+    match (resolved.canonicalize(), expected.canonicalize()) {
+        (Ok(resolved), Ok(expected)) => resolved == expected,
+        _ => resolved == expected,
+    }
+}
+
+/// The Desktop a plain `loam install` targets when no flag or environment
+/// selects one. Explicit `--global` is how a caller asks for device scope.
+#[must_use]
+pub fn default_desktop() -> String {
+    std::env::var("MUSH_DESKTOP")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "personal".to_owned())
+}
+
 fn validate_desktop(desktop: Option<&str>) -> Result<Option<String>> {
     let Some(desktop) = desktop else {
         return Ok(None);
@@ -1956,26 +2228,6 @@ fn validate_desktop(desktop: Option<&str>) -> Result<Option<String>> {
         bail!("invalid Desktop id {desktop:?}: use 1-64 letters, digits, '-' or '_'");
     }
     Ok(Some(desktop.to_owned()))
-}
-
-/// Resolve the Desktop binding for an install. An existing binding is
-/// preserved when the caller omits `--desktop`; a different Desktop is refused
-/// rather than silently re-homing the package.
-fn desktop_binding(
-    existing: Option<&InstallRecord>,
-    id: &str,
-    requested: Option<String>,
-) -> Result<Option<String>> {
-    match (
-        existing.and_then(|record| record.desktop.clone()),
-        requested,
-    ) {
-        (Some(bound), Some(requested)) if bound != requested => bail!(
-            "{id} is already bound to Desktop {bound}, not {requested}; rollback/uninstall it from that Desktop first"
-        ),
-        (Some(bound), _) => Ok(Some(bound)),
-        (None, requested) => Ok(requested),
-    }
 }
 
 fn safe_component(name: &str) -> Result<String> {
@@ -2049,18 +2301,16 @@ mod tests {
     }
 
     #[test]
-    fn desktop_scope_is_recorded_preserved_and_cannot_be_rehomed() {
+    fn desktop_bindings_share_generations_and_coexist() {
         let source = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let package = command_package(source.path(), "hello", &component_bytes());
 
-        let mut opts = options(&package, root.path(), true);
-        opts.desktop = Some("fpl".into());
-        let first = install(opts).unwrap();
+        let mut fpl = options(&package, root.path(), true);
+        fpl.desktop = Some("fpl".into());
+        let first = install(fpl.clone()).unwrap();
         assert_eq!(first.desktop.as_deref(), Some("fpl"));
-
-        let status = status(root.path()).unwrap();
-        assert_eq!(status.installs[0].desktop.as_deref(), Some("fpl"));
+        assert!(root.path().join("desktops/fpl/hello").is_symlink());
         assert_eq!(
             status_for_desktop(&[root.path().to_path_buf()], "fpl")
                 .unwrap()
@@ -2075,22 +2325,38 @@ mod tests {
                 .is_empty()
         );
 
-        // Omitting --desktop on update preserves the existing binding.
         fs::write(
             package.join("command.toml"),
             "schema = 1\n[command]\nname = \"hello\"\nversion = \"0.2.0\"\nsummary = \"upgrade canary\"\nmodule = \"module.wasm\"\n",
         )
         .unwrap();
-        let second = install(options(&package, root.path(), true)).unwrap();
-        assert_eq!(second.desktop.as_deref(), Some("fpl"));
-        let rolled = rollback(root.path(), &first.id).unwrap();
-        assert_eq!(rolled.desktop.as_deref(), Some("fpl"));
+        let second = install(fpl.clone()).unwrap();
+        assert_eq!(second.previous.as_deref(), Some(first.generation.as_str()));
+        let mut acme = options(&package, root.path(), true);
+        acme.desktop = Some("acme".into());
+        let acme_install = install(acme.clone()).unwrap();
+        assert_eq!(acme_install.desktop.as_deref(), Some("acme"));
+        assert!(root.path().join("desktops/acme/hello").is_symlink());
 
-        // Another Desktop cannot silently take over the same id in one root.
-        let mut wrong = options(&package, root.path(), true);
-        wrong.desktop = Some("acme".into());
-        let error = install(wrong).unwrap_err().to_string();
-        assert!(error.contains("already bound to Desktop fpl"), "{error}");
+        // One Desktop can roll back to 0.1 while the other stays on 0.2, with
+        // both sharing the same immutable generation store.
+        let rolled = rollback_scoped(root.path(), &first.id, Some("fpl")).unwrap();
+        assert_eq!(rolled.version, "0.1.0");
+        assert_eq!(
+            status_for_desktop(&[root.path().to_path_buf()], "fpl")
+                .unwrap()
+                .installs[0]
+                .version,
+            "0.1.0"
+        );
+        assert_eq!(
+            status_for_desktop(&[root.path().to_path_buf()], "acme")
+                .unwrap()
+                .installs[0]
+                .version,
+            "0.2.0"
+        );
+        assert_eq!(status(root.path()).unwrap().installs.len(), 2);
 
         let mut invalid = options(&package, root.path(), true);
         invalid.desktop = Some("../fpl".into());
@@ -2099,27 +2365,25 @@ mod tests {
 
         let mut planned = options(&package, root.path(), true);
         planned.desktop = Some("fpl".into());
-        assert_eq!(plan(&planned).unwrap().desktop.as_deref(), Some("fpl"));
+        let plan = plan(&planned).unwrap();
+        assert_eq!(plan.desktop.as_deref(), Some("fpl"));
+        assert_eq!(plan.action, "update");
     }
 
     #[test]
-    fn a_legacy_unscoped_install_can_be_adopted_by_one_desktop() {
+    fn device_global_and_desktop_bindings_share_the_store_until_unreferenced() {
         let source = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let package = command_package(source.path(), "hello", &component_bytes());
         let first = install(options(&package, root.path(), true)).unwrap();
         assert_eq!(first.desktop, None);
-        assert!(
-            status_for_desktop(&[root.path().to_path_buf()], "fpl")
-                .unwrap()
-                .installs
-                .is_empty()
-        );
+        assert!(root.path().join("hello").is_symlink());
 
-        let mut adopted = options(&package, root.path(), true);
-        adopted.desktop = Some("fpl".into());
-        let report = install(adopted).unwrap();
-        assert_eq!(report.desktop.as_deref(), Some("fpl"));
+        let mut fpl = options(&package, root.path(), true);
+        fpl.desktop = Some("fpl".into());
+        let bound = install(fpl).unwrap();
+        assert_eq!(bound.desktop.as_deref(), Some("fpl"));
+        assert_eq!(status(root.path()).unwrap().installs.len(), 2);
         assert_eq!(
             status_for_desktop(&[root.path().to_path_buf()], "fpl")
                 .unwrap()
@@ -2127,6 +2391,22 @@ mod tests {
                 .len(),
             1
         );
+        let generations = root.path().join(".loam/generations/hello");
+        assert!(generations.is_dir());
+
+        // Removing the Desktop binding leaves the shared generation for the
+        // device install; removing the last reference removes the store.
+        uninstall_scoped(root.path(), &first.id, Some("fpl")).unwrap();
+        assert!(generations.is_dir());
+        assert!(
+            status_for_desktop(&[root.path().to_path_buf()], "fpl")
+                .unwrap()
+                .installs
+                .is_empty()
+        );
+        uninstall(root.path(), &first.id).unwrap();
+        assert!(!generations.exists());
+        assert!(status(root.path()).unwrap().installs.is_empty());
     }
 
     #[test]
@@ -3281,7 +3561,7 @@ idempotent = true
         record.previous = Some(first.generation.clone());
         state.installs.insert("test.health".into(), record);
         save_state(root.path(), &state).unwrap();
-        activate(root.path(), &package_dir, &bad_generation).unwrap();
+        activate(root.path(), &package_dir, &bad_generation, None).unwrap();
 
         let report = doctor(root.path(), None, None).unwrap();
         assert!(

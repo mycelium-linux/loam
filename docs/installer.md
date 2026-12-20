@@ -4,12 +4,14 @@
 does not expose `loam:ctl`, and does not run a daemon.
 
 ```sh
-loam install PATH [--root DIR] [--desktop ID] [--allow-unsigned-dev]
-loam apply PATH [--root DIR] [--desktop ID] [...]
-loam plan PATH [--root DIR] [--desktop ID] [--json]
-loam update PATH [--root DIR] [--desktop ID] [...]
-loam status [--root DIR]... [--desktop ID] [--json]
-loam rollback ID [--root DIR]
+loam install PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [--allow-unsigned-dev]
+loam apply PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [...]
+loam plan PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [--json]
+loam update PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [...]
+loam status [--root DIR]... [--desktop ID | --global] [--json]
+loam run [--desktop ID] [--root DIR]... NAME [ARGS...]
+loam uninstall ID [--root DIR] [--desktop ID | --global]
+loam rollback ID [--root DIR] [--desktop ID | --global]
 ```
 
 `PATH` is a command package or a Spore package directory. The source tree is
@@ -20,24 +22,38 @@ command installs into the command root: `FUNGOS_COMMAND_ROOT` (default
 one or more times replaces them. `rollback` searches both default roots when
 `--root` is omitted and refuses an id that exists in both.
 
-## Desktop scope
+## Desktop scope and the shared store
 
-`--desktop ID` binds an install record to one Desktop identity (letters,
-digits, `-`, `_`; 1-64 characters). The record keeps that binding through
-`plan`, `apply`, `update`, `rollback`, `repair`, and `loam status --json`;
-uninstall reports it on the removal receipt. Package bytes and generations stay
-in the shared install root, while the binding is per install record.
+One install root keeps one immutable content store:
 
-- Omitting `--desktop` on an existing bound install preserves its binding.
-- Installing an id already bound to another Desktop in the same root is
-  refused; uninstall or rollback it from the owning Desktop instead.
-- A legacy unscoped install (`desktop: null`) can be adopted by one Desktop on
-  the next install/update with `--desktop ID`.
-- `loam status --desktop ID` returns only installs bound to that Desktop;
-  unscoped installs are not implicitly visible to every Desktop.
-- `loamd install plan|apply|update` accepts the same `--desktop ID` and carries
-  it over the daemon request. Older records and requests without it remain
-  unscoped.
+```text
+<root>/.loam/generations/<package>/<generation>/   shared bytes/compositions
+<root>/<package> -> .loam/generations/...          device/global binding
+<root>/desktops/<desktop>/<package> -> ../../.loam/generations/...  Desktop binding
+<root>/.loam/state.json                            device + per-Desktop bindings
+```
+
+`--desktop ID` selects a Desktop binding (letters, digits, `-`, `_`; 1-64
+characters). With no Desktop flag, `loam install/apply/plan/update` targets
+`MUSH_DESKTOP` or `personal`. `--global` selects the explicit device/global
+scope. `--desktops a,b,c` fans one install/update into each named Desktop
+binding; bindings share generations and existing earlier versions can differ
+per Desktop without duplicating the store.
+
+- A Desktop binding shadows a device/global record of the same id for that
+  Desktop. Other Desktops do not see it.
+- `--global` and `--desktop`/`--desktops` cannot be combined in one command.
+- `loam run --desktop ID` scans that Desktop's view first and device/global
+  packages as fallback. `loam run` defaults to `MUSH_DESKTOP` or `personal`.
+- `loam status` shows all scopes; `--desktop ID` filters to one Desktop and
+  `--global` filters to device/global installs.
+- `uninstall`/`rollback` require `--desktop ID` when an id exists in several
+  Desktop scopes; `--global` addresses the device binding explicitly.
+- Uninstalling a binding removes its view link; shared generations are kept
+  until no device or Desktop binding references the package.
+- `loamd install plan|apply|update` accepts the same `--desktop ID`/`--global`
+  and defaults to the same Desktop when neither is passed. Older records and
+  requests without a scope remain device/global.
 
 ## Layout
 
