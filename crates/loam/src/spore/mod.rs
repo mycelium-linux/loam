@@ -1271,9 +1271,9 @@ impl Manifest {
                 self.schema
             )));
         }
-        if !identifier(&self.spore.id) || !self.spore.id.contains('.') {
+        if !spore_id(&self.spore.id) {
             return Err(Error::Invalid(format!(
-                "id {:?} must be a stable reverse-DNS identifier",
+                "id {:?} must be a stable reverse-DNS or namespace:name identifier",
                 self.spore.id
             )));
         }
@@ -2205,6 +2205,18 @@ fn skill_frontmatter(source: &str) -> Option<(String, String)> {
     Some((name?, description?))
 }
 
+/// A spore id is either reverse-DNS (`dev.soil.marbles`, the installed
+/// package form) or the spore v0 namespace form (`acme:marbles`, matching
+/// WIT package naming). Both halves of the namespace form must be plain
+/// identifiers; the long-term canonical form is still an open naming
+/// decision, so accept both rather than rejecting source manifests.
+fn spore_id(value: &str) -> bool {
+    match value.split_once(':') {
+        Some((namespace, name)) => !name.contains(':') && identifier(namespace) && identifier(name),
+        None => identifier(value) && value.contains('.'),
+    }
+}
+
 fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -2417,13 +2429,26 @@ impl Lock {
         let id = id.ok_or_else(|| Error::Lock("missing spore".into()))?;
         let version = version.ok_or_else(|| Error::Lock("missing version".into()))?;
         let expected = digest.ok_or_else(|| Error::Lock("missing digest".into()))?;
-        let lock = Self::new(&id, &version, files);
-        if lock.digest != expected {
+        // Verify over the body as written: the legacy `spore <id>` spelling
+        // and the spore v0 `kind spore` / `id <id>` spelling digest
+        // differently, and both are in the wild. Recomputing over one
+        // canonical spelling would reject the other outright.
+        let mut body = String::new();
+        for line in source.lines() {
+            if line.starts_with("digest ") {
+                break;
+            }
+            body.push_str(line);
+            body.push('\n');
+        }
+        let computed = hex(&Sha256::digest(body.as_bytes()));
+        if computed != expected {
             return Err(Error::Lock(format!(
-                "digest mismatch: declared {expected}, computed {}",
-                lock.digest
+                "digest mismatch: declared {expected}, computed {computed}"
             )));
         }
+        let mut lock = Self::new(&id, &version, files);
+        lock.digest = expected;
         Ok(lock)
     }
 
@@ -2845,8 +2870,39 @@ pub fn check(root: &Path) -> Result<Lock> {
         }
     }
     check_declared_grants(root, &manifest)?;
-    let lock = compute_lock(root, &manifest)?;
     let path = root.join(LOCK_NAME);
+    if root.join("spore.soil").is_file() && !root.join("spore.toml").is_file() {
+        // Spore v0 source package: the lock covers the whole tree except
+        // the lock itself, signatures/, and packed .spore files. Verify
+        // the declared lock against the tree as it stands.
+        if !path.is_file() {
+            return Err(Error::Lock(format!(
+                "package has no {LOCK_NAME}; run `spore-pack.sh lock`"
+            )));
+        }
+        let declared = fs::read_to_string(&path)
+            .map_err(|error| Error::Io(format!("{}: {error}", path.display())))?;
+        let declared = Lock::parse(&declared)?;
+        if declared.id != manifest.spore.id || declared.version != manifest.spore.version {
+            return Err(Error::Lock(
+                "manifest identity does not match the lock".into(),
+            ));
+        }
+        let tree: Vec<(String, Vec<u8>)> = collect(root)?
+            .into_iter()
+            .filter(|(name, _)| {
+                name != LOCK_NAME && !name.starts_with("signatures/") && !name.ends_with(".spore")
+            })
+            .collect();
+        let actual = lock_of(&declared.id, &declared.version, &tree);
+        if actual.files != declared.files {
+            return Err(Error::Lock(format!(
+                "{LOCK_NAME} is stale; run `spore-pack.sh lock`"
+            )));
+        }
+        return Ok(declared);
+    }
+    let lock = compute_lock(root, &manifest)?;
     if path.is_file() {
         let declared = fs::read_to_string(&path)
             .map_err(|error| Error::Io(format!("{}: {error}", path.display())))?;
