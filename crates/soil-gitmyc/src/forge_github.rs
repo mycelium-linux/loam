@@ -14,13 +14,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use anyhow::{Context, Result, bail};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::forge_policy::{
-    ForgeConfig, Operation, PolicyReceipt, PolicyRequest, FORGE_PR_LIST_PURPOSE,
+    FORGE_PR_LIST_PURPOSE, ForgeConfig, LazyForkEnroll, Operation, PolicyReceipt, PolicyRequest,
 };
 
 pub const RECEIPT_SCHEMA: &str = "soil.git.forge-github-receipt.v1";
@@ -47,6 +49,21 @@ pub struct ForgeReceipt {
     pub pull_requests: Vec<PullRequest>,
     pub credential_reference: Option<String>,
     pub lease_purpose: Option<String>,
+    /// Lazy-fork mirror enrollment hook outcome, when configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lazy_fork_enroll: Option<LazyForkReceipt>,
+}
+
+/// Secret-free lazy-fork enroll hook receipt. `status` is one of
+/// `already_mirrored`, `enrolled`, `deduped`, or `warning` (hook failed;
+/// forge operation proceeded regardless).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LazyForkReceipt {
+    pub status: String,
+    pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub detail: String,
 }
 
 pub struct ForgeGithub {
@@ -57,7 +74,9 @@ pub struct ForgeGithub {
 
 impl ForgeGithub {
     pub fn new(config: ForgeConfig, geode_socket: PathBuf) -> Result<Self> {
-        config.validate().map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        config
+            .validate()
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
         Ok(Self {
             config,
             geode_socket,
@@ -82,6 +101,7 @@ impl ForgeGithub {
             force: false,
         };
         let authorized = self.authorize(&request)?;
+        let lazy = self.lazy_fork_enroll(project);
         let mut token = self.lease(
             &authorized.credential.reference,
             FORGE_PR_LIST_PURPOSE,
@@ -106,6 +126,7 @@ impl ForgeGithub {
             pull_requests: pulls,
             credential_reference: Some(authorized.credential.reference.clone()),
             lease_purpose: Some(FORGE_PR_LIST_PURPOSE.into()),
+            lazy_fork_enroll: lazy,
         })
     }
 
@@ -130,6 +151,7 @@ impl ForgeGithub {
             force: false,
         };
         let authorized = self.authorize(&request)?;
+        let lazy = self.lazy_fork_enroll(project);
 
         // Duplicate guard first, under the list purpose.
         let existing = self.list_pulls(desktop, project, endpoint, head_branch)?;
@@ -142,6 +164,7 @@ impl ForgeGithub {
                 pull_requests: vec![],
                 credential_reference: Some(authorized.credential.reference.clone()),
                 lease_purpose: Some(authorized.credential.purpose.clone()),
+                lazy_fork_enroll: lazy.clone(),
             });
         }
 
@@ -184,13 +207,19 @@ impl ForgeGithub {
             pull_requests: vec![],
             credential_reference: Some(authorized.credential.reference.clone()),
             lease_purpose: Some(authorized.credential.purpose.clone()),
+            lazy_fork_enroll: lazy,
         })
     }
 
-    fn authorize(
-        &self,
-        request: &PolicyRequest,
-    ) -> Result<crate::forge_policy::Authorized> {
+    /// Invoke the configured lazy-fork enroll hook for an authorized repo.
+    /// Called only after policy authorization, so denied repos never reach
+    /// the hook. Bounded wait; any failure is a `warning` receipt.
+    fn lazy_fork_enroll(&self, project: &str) -> Option<LazyForkReceipt> {
+        let hook = self.config.lazy_fork_enroll.as_ref()?;
+        Some(run_lazy_fork_hook(hook, project))
+    }
+
+    fn authorize(&self, request: &PolicyRequest) -> Result<crate::forge_policy::Authorized> {
         match self.config.authorize(request) {
             Ok(authorized) => Ok(authorized),
             Err(denied) => {
@@ -202,13 +231,11 @@ impl ForgeGithub {
                     pull_requests: vec![],
                     credential_reference: None,
                     lease_purpose: None,
+                    lazy_fork_enroll: None,
                 };
                 // Denial receipt goes to stderr as JSON; the error carries
                 // the same reason. No lease was requested.
-                eprintln!(
-                    "{}",
-                    serde_json::to_string(&receipt).unwrap_or_default()
-                );
+                eprintln!("{}", serde_json::to_string(&receipt).unwrap_or_default());
                 bail!("forge policy denied: {denied}")
             }
         }
@@ -246,6 +273,124 @@ impl ForgeGithub {
     }
 }
 
+/// Run `hook.command + [project]` with dedupe markers and a bounded wait.
+/// The hook itself (pris `mirror-github.py --enroll-one`) is idempotent:
+/// already-mirrored exits 0. Markers keep repeat forge access from
+/// re-invoking it; a failed run removes its marker so the next access
+/// retries. Output detail is first-line, truncated, printable-only.
+pub fn run_lazy_fork_hook(hook: &LazyForkEnroll, project: &str) -> LazyForkReceipt {
+    let receipt = |status: &str, exit_code: Option<i32>, detail: String| LazyForkReceipt {
+        status: status.into(),
+        project: project.into(),
+        exit_code,
+        detail,
+    };
+    let marker = hook
+        .state_dir
+        .as_ref()
+        .map(|dir| Path::new(dir).join(format!("{}.enrolled", project.replace('/', "--"))));
+    if let Some(marker) = &marker {
+        if let Some(parent) = marker.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                return receipt("warning", None, format!("state dir: {e}"));
+            }
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(marker)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return receipt(
+                    "deduped",
+                    None,
+                    "enroll hook already ran for this repo".into(),
+                );
+            }
+            Err(e) => return receipt("warning", None, format!("dedupe marker: {e}")),
+        }
+    }
+    let clear_marker = |marker: &Option<PathBuf>| {
+        if let Some(marker) = marker {
+            let _ = std::fs::remove_file(marker);
+        }
+    };
+    let mut child = match Command::new(&hook.command[0])
+        .args(&hook.command[1..])
+        .arg(project)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            clear_marker(&marker);
+            return receipt("warning", None, format!("spawn enroll hook: {e}"));
+        }
+    };
+    let deadline = Instant::now() + Duration::from_millis(hook.timeout_ms);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    clear_marker(&marker);
+                    return receipt(
+                        "warning",
+                        None,
+                        format!("enroll hook timed out after {}ms", hook.timeout_ms),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                clear_marker(&marker);
+                return receipt("warning", None, format!("wait enroll hook: {e}"));
+            }
+        }
+    }
+    match child.wait_with_output() {
+        Ok(output) => {
+            let detail = sanitize_detail(&output.stdout, &output.stderr);
+            let code = output.status.code();
+            if output.status.success() {
+                let status = if detail.contains("already mirrored") {
+                    "already_mirrored"
+                } else {
+                    "enrolled"
+                };
+                receipt(status, code, detail)
+            } else {
+                clear_marker(&marker);
+                receipt("warning", code, detail)
+            }
+        }
+        Err(e) => {
+            clear_marker(&marker);
+            receipt("warning", None, format!("read enroll hook output: {e}"))
+        }
+    }
+}
+
+fn sanitize_detail(stdout: &[u8], stderr: &[u8]) -> String {
+    let text = if stdout.iter().any(|b| !b.is_ascii_whitespace()) {
+        stdout
+    } else {
+        stderr
+    };
+    let line = String::from_utf8_lossy(text);
+    let first = line.lines().next().unwrap_or_default();
+    first
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect()
+}
+
 fn bearer(token: &[u8]) -> Result<String> {
     let text = std::str::from_utf8(token).context("leased credential is not UTF-8")?;
     Ok(format!("Bearer {}", text.trim()))
@@ -263,11 +408,7 @@ fn read_response(
             // GitHub error bodies name scopes/messages, never the token.
             let message = serde_json::from_str::<serde_json::Value>(&body)
                 .ok()
-                .and_then(|v| {
-                    v.get("message")
-                        .and_then(|m| m.as_str())
-                        .map(str::to_owned)
-                })
+                .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_owned))
                 .unwrap_or_else(|| "no message".into());
             bail!("GitHub API HTTP {code}: {message}")
         }
@@ -333,8 +474,8 @@ fn zeroize(buffer: &mut [u8]) {
 mod tests {
     use super::*;
     use crate::forge_policy::{
-        CredentialRef, ForgeEndpoint, ForgeKind, RepositoryPolicy, FORGE_PR_CREATE_PURPOSE,
-        GIT_FETCH_PURPOSE, GIT_PUSH_PURPOSE, SCHEMA,
+        CredentialRef, FORGE_PR_CREATE_PURPOSE, ForgeEndpoint, ForgeKind, GIT_FETCH_PURPOSE,
+        GIT_PUSH_PURPOSE, RepositoryPolicy, SCHEMA,
     };
 
     fn config() -> ForgeConfig {
@@ -352,6 +493,7 @@ mod tests {
                 web_url: "https://github.com".into(),
                 api_url: "https://api.github.com".into(),
             }],
+            lazy_fork_enroll: None,
             repositories: vec![RepositoryPolicy {
                 project: "mycelium-linux/loam-mcp".into(),
                 endpoint: "github".into(),
@@ -371,32 +513,107 @@ mod tests {
     fn policy_denies_unallowlisted_wrong_desktop_and_protected_head() {
         let forge = ForgeGithub::new(config(), PathBuf::from("/nonexistent/geode.sock")).unwrap();
         // Unallowlisted repo: denied before any lease attempt.
-        assert!(forge
-            .create_pull("fpl", "evil/repo", "github", "feat/x", "main", "t", "b")
-            .is_err());
+        assert!(
+            forge
+                .create_pull("fpl", "evil/repo", "github", "feat/x", "main", "t", "b")
+                .is_err()
+        );
         // Wrong desktop.
-        assert!(forge
-            .create_pull(
-                "personal",
-                "mycelium-linux/loam-mcp",
-                "github",
-                "feat/x",
-                "main",
-                "t",
-                "b"
-            )
-            .is_err());
+        assert!(
+            forge
+                .create_pull(
+                    "personal",
+                    "mycelium-linux/loam-mcp",
+                    "github",
+                    "feat/x",
+                    "main",
+                    "t",
+                    "b"
+                )
+                .is_err()
+        );
         // Protected head ref.
-        assert!(forge
-            .create_pull(
-                "fpl",
-                "mycelium-linux/loam-mcp",
-                "github",
-                "main",
-                "main",
-                "t",
-                "b"
-            )
-            .is_err());
+        assert!(
+            forge
+                .create_pull(
+                    "fpl",
+                    "mycelium-linux/loam-mcp",
+                    "github",
+                    "main",
+                    "main",
+                    "t",
+                    "b"
+                )
+                .is_err()
+        );
+    }
+    fn hook(command: Vec<&str>, state_dir: &std::path::Path) -> LazyForkEnroll {
+        LazyForkEnroll {
+            command: command.into_iter().map(str::to_owned).collect(),
+            timeout_ms: 5_000,
+            state_dir: Some(state_dir.to_string_lossy().into_owned()),
+        }
+    }
+
+    fn temp_state(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gitmycd-lazy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn lazy_hook_already_mirrored_then_deduped() {
+        let state = temp_state("dedupe");
+        let hook = hook(vec!["/bin/echo", "already mirrored"], &state);
+        let first = run_lazy_fork_hook(&hook, "ajmwagar/somefork");
+        assert_eq!(first.status, "already_mirrored");
+        assert_eq!(first.exit_code, Some(0));
+        let second = run_lazy_fork_hook(&hook, "ajmwagar/somefork");
+        assert_eq!(second.status, "deduped");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn lazy_hook_failure_is_warning_and_retries() {
+        let state = temp_state("warn");
+        let hook = hook(vec!["/bin/false"], &state);
+        let first = run_lazy_fork_hook(&hook, "ajmwagar/somefork");
+        assert_eq!(first.status, "warning");
+        // Marker cleared on failure: next access retries instead of deduping.
+        let second = run_lazy_fork_hook(&hook, "ajmwagar/somefork");
+        assert_eq!(second.status, "warning");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn denied_repo_never_reaches_lazy_hook() {
+        let state = temp_state("denied");
+        let mut cfg = config();
+        cfg.lazy_fork_enroll = Some(hook(vec!["/bin/true"], &state));
+        let forge = ForgeGithub::new(cfg, PathBuf::from("/nonexistent/geode.sock")).unwrap();
+        assert!(
+            forge
+                .list_pulls("fpl", "evil/repo", "github", "feat/x")
+                .is_err()
+        );
+        assert!(!state.join("evil--repo.enrolled").exists());
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn lazy_hook_config_must_be_absolute_and_bounded() {
+        let mut cfg = config();
+        cfg.lazy_fork_enroll = Some(LazyForkEnroll {
+            command: vec!["relative-hook".into()],
+            timeout_ms: 5_000,
+            state_dir: None,
+        });
+        assert!(cfg.validate().is_err());
+        cfg.lazy_fork_enroll = Some(LazyForkEnroll {
+            command: vec!["/bin/true".into()],
+            timeout_ms: 999_999,
+            state_dir: None,
+        });
+        assert!(cfg.validate().is_err());
     }
 }

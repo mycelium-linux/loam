@@ -39,7 +39,31 @@ pub struct ForgeConfig {
     pub desktop: String,
     pub endpoints: Vec<ForgeEndpoint>,
     pub repositories: Vec<RepositoryPolicy>,
+    /// Lazy-fork mirror enrollment hook. Absent (default) = off; enabling is
+    /// a per-host config decision (pris forge seat), never code default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lazy_fork_enroll: Option<LazyForkEnroll>,
 }
+
+/// First-access mirror enrollment for allowlisted repos (forks especially):
+/// on first forge access gitmycd invokes `command + [owner/repo]` bounded by
+/// `timeout_ms`, deduped via markers in `state_dir`. Hook failure is a
+/// warning receipt, never a forge failure. Command is argv, never a shell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LazyForkEnroll {
+    pub command: Vec<String>,
+    #[serde(default = "default_lazy_fork_timeout_ms")]
+    pub timeout_ms: u64,
+    /// Dedupe marker directory (absolute). Absent = dedupe only in-process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_dir: Option<String>,
+}
+
+fn default_lazy_fork_timeout_ms() -> u64 {
+    30_000
+}
+pub const MAX_LAZY_FORK_TIMEOUT_MS: u64 = 120_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -273,6 +297,36 @@ impl ForgeConfig {
             reject_secret_material(&endpoint.api_url)?;
         }
 
+        if let Some(hook) = &self.lazy_fork_enroll {
+            if hook.command.is_empty()
+                || !hook.command[0].starts_with('/')
+                || hook
+                    .command
+                    .iter()
+                    .any(|a| a.is_empty() || a.contains('\0'))
+            {
+                return Err(Denied::InvalidConfig(
+                    "lazy_fork_enroll.command must be non-empty argv with absolute program path"
+                        .into(),
+                ));
+            }
+            if hook.timeout_ms == 0 || hook.timeout_ms > MAX_LAZY_FORK_TIMEOUT_MS {
+                return Err(Denied::InvalidConfig(format!(
+                    "lazy_fork_enroll.timeout_ms must be 1..={MAX_LAZY_FORK_TIMEOUT_MS}"
+                )));
+            }
+            if let Some(dir) = &hook.state_dir {
+                if !dir.starts_with('/') {
+                    return Err(Denied::InvalidConfig(
+                        "lazy_fork_enroll.state_dir must be absolute".into(),
+                    ));
+                }
+                reject_secret_material(dir)?;
+            }
+            for arg in &hook.command {
+                reject_secret_material(arg)?;
+            }
+        }
         let mut projects = BTreeSet::new();
         for repo in &self.repositories {
             if !valid_repo_pattern(&repo.project) || !projects.insert(repo.project.clone()) {
@@ -685,6 +739,7 @@ mod tests {
                     _ => format!("https://{host}/api/v1"),
                 },
             }],
+            lazy_fork_enroll: None,
             repositories: vec![RepositoryPolicy {
                 project: project.into(),
                 endpoint: "main".into(),
