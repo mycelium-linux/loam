@@ -19,7 +19,10 @@ interface bus {
 
   record page {
     frames: list<frame>,
-    /// Opaque cursor for the next page, or none at the end.
+    /// Opaque cursor for the next page. Always present and resumable,
+    /// including at the tail: checkpoint it and resubscribe after a
+    /// restart without replaying or losing retained frames. A cursor
+    /// that predates the retention window fails with `stale`.
     next: option<string>,
   }
 
@@ -40,7 +43,8 @@ interface bus {
     unavailable,
   }
 
-  /// Poll retained frames for the listed kinds. An empty `kinds` list means
+  /// Poll retained frames for the listed kinds. Frames of other kinds
+  /// are retained, never discarded, so consumers cannot steal frames. An empty `kinds` list means
   /// no kinds, never "all"; a Spore must name what it observes.
   poll: func(kinds: list<string>, cursor: option<string>, limit: u32) -> result<page, error>;
 

@@ -136,6 +136,8 @@ pub mod vfs_host;
 #[cfg(feature = "wasi")]
 pub mod vpn_ipc;
 #[cfg(feature = "wasi")]
+pub mod wake;
+#[cfg(feature = "wasi")]
 pub mod vpn_netns;
 #[cfg(feature = "wasi")]
 pub mod web;
@@ -169,7 +171,8 @@ pub use service::HttpService;
 pub use stream::{StreamHub, StreamInfo, StreamSession};
 #[cfg(feature = "wasi")]
 pub use unibus::{
-    Bus, BusError, BusReceipt, Frame, MAX_BUS_BODY, MAX_POLL_LIMIT, MemoryBus, Page, UnibusBus,
+    Bus, BusError, BusReceipt, Frame, MAX_BUS_BODY, MAX_POLL_LIMIT, MemoryBus, Page,
+    RetainedLog, UnibusBus,
 };
 #[cfg(feature = "vfs")]
 pub use vfs_host::VfsHost;

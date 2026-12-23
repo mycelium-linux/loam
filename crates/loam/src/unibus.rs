@@ -29,14 +29,20 @@
 //! than a restart of every Spore in the fleet. The contract does not change -
 //! while the session is down, `publish` and `poll` still return `unavailable`.
 //!
-//! Retention is split by backend: [`MemoryBus`] is a bounded retained log
-//! with an index cursor for tests, while [`UnibusBus`] is the live Unibus
-//! tail, so any non-empty cursor is `stale` and the Spore restarts live.
+//! Both backends serve a bounded retained log with an index cursor:
+//! [`MemoryBus`] in memory for tests, [`UnibusBus`] draining its live
+//! session into the same retained log (optionally persisted to
+//! `LOAM_UNIBUS_RETENTION_FILE` so a loamd restart replays retained frames
+//! instead of losing them). A cursor is `stale` only once it predates the
+//! retention window; non-matching kinds are retained, never discarded, so
+//! competing consumers cannot steal each other's frames. Appends notify
+//! [`Bus::wait_for_frames`], which is the resident wake: a subscriber
+//! blocks on the log, not on a polling tick.
 
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -154,6 +160,16 @@ pub trait Bus: Send + Sync {
         cursor: Option<&str>,
         limit: u32,
     ) -> std::result::Result<Page, BusError>;
+
+    /// Block until a frame lands after `cursor` or `timeout` passes.
+    /// Returns true when the retained tail moved past `cursor`. The
+    /// default is a plain sleep for transports without a retained log;
+    /// retained backends override with a condvar so wake is immediate,
+    /// not a polling tick.
+    fn wait_for_frames(&self, _cursor: Option<&str>, timeout: Duration) -> bool {
+        std::thread::sleep(timeout);
+        false
+    }
 }
 
 fn validate_publish(
@@ -233,9 +249,16 @@ fn body_as_json_object(body: &[u8]) -> std::result::Result<serde_json::Value, Bu
 /// cursor past the head after truncation is `stale`. There is no hub, no
 /// authentication, and no persistence: a restart loses the log. That is
 /// intentional so tests cannot mistake it for the transport.
-#[derive(Default)]
 pub struct MemoryBus {
-    inner: std::sync::Mutex<MemoryState>,
+    inner: RetainedLog,
+}
+
+impl Default for MemoryBus {
+    fn default() -> Self {
+        Self {
+            inner: RetainedLog::new(None),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -251,55 +274,173 @@ struct MemoryState {
 /// cursors that pointed into the dropped prefix report `stale`.
 pub const MAX_RETAINED_FRAMES: usize = 1_000;
 
-impl MemoryBus {
-    /// Every retained frame, chronologically.
+/// Bounded retained frame log shared by both backends.
+///
+/// Appends notify waiters (the resident wake). When a retention file is
+/// configured every append is also written as one JSON line and the file
+/// is replayed at construction, so frames retained before a loamd
+/// restart are still pollable after it; consumer-side dedupe (see
+/// `crate::wake`) makes that replay exactly-once at the effect layer.
+pub struct RetainedLog {
+    state: Mutex<MemoryState>,
+    notify: Condvar,
+    retention_file: Option<std::path::PathBuf>,
+    file_lines: Mutex<usize>,
+}
+
+impl RetainedLog {
+    pub fn new(retention_file: Option<std::path::PathBuf>) -> Self {
+        let log = Self {
+            state: Mutex::new(MemoryState::default()),
+            notify: Condvar::new(),
+            retention_file,
+            file_lines: Mutex::new(0),
+        };
+        log.load_retention_file();
+        log
+    }
+
+    fn load_retention_file(&self) {
+        let Some(path) = &self.retention_file else { return };
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let mut lines = 0usize;
+        if let Ok(mut state) = self.state.lock() {
+            for line in text.lines() {
+                lines += 1;
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                let (Some(kind), Some(producer), Some(issued), Some(body_hex)) = (
+                    value.get("kind").and_then(|v| v.as_str()),
+                    value.get("producer").and_then(|v| v.as_str()),
+                    value.get("issued_at_ms").and_then(|v| v.as_u64()),
+                    value.get("body_hex").and_then(|v| v.as_str()),
+                ) else {
+                    continue;
+                };
+                let Some(body) = decode_hex(body_hex) else { continue };
+                state.frames.push(Frame {
+                    kind: kind.to_string(),
+                    producer: producer.to_string(),
+                    issued_at_ms: issued,
+                    body,
+                });
+                while state.frames.len() > MAX_RETAINED_FRAMES {
+                    state.frames.remove(0);
+                    state.base += 1;
+                }
+            }
+            state.next = state.base + state.frames.len() as u64;
+        }
+        if let Ok(mut count) = self.file_lines.lock() {
+            *count = lines;
+        }
+    }
+
+    /// Append one frame, persist it if configured, and wake waiters.
+    /// Returns the frame's absolute index.
+    pub fn append(&self, frame: Frame) -> u64 {
+        let index = {
+            let Ok(mut state) = self.state.lock() else { return 0 };
+            let index = state.base + state.frames.len() as u64;
+            state.frames.push(frame.clone());
+            state.next = index + 1;
+            while state.frames.len() > MAX_RETAINED_FRAMES {
+                state.frames.remove(0);
+                state.base += 1;
+            }
+            index
+        };
+        self.persist(&frame);
+        self.notify.notify_all();
+        index
+    }
+
+    fn persist(&self, frame: &Frame) {
+        let Some(path) = &self.retention_file else { return };
+        let line = serde_json::json!({
+            "kind": frame.kind,
+            "producer": frame.producer,
+            "issued_at_ms": frame.issued_at_ms,
+            "body_hex": encode_hex(&frame.body),
+        })
+        .to_string();
+        use std::io::Write as _;
+        let appended = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| writeln!(file, "{line}"));
+        if let Err(error) = appended {
+            tracing::warn!(path = %path.display(), "unibus retention append failed: {error}");
+            return;
+        }
+        let mut compact = false;
+        if let Ok(mut count) = self.file_lines.lock() {
+            *count += 1;
+            compact = *count > MAX_RETAINED_FRAMES * 2;
+            if compact {
+                *count = 0;
+            }
+        }
+        if compact {
+            // Rewrite with only the retained window so the file is bounded.
+            if let Ok(state) = self.state.lock() {
+                let mut text = String::new();
+                for kept in &state.frames {
+                    text.push_str(
+                        &serde_json::json!({
+                            "kind": kept.kind,
+                            "producer": kept.producer,
+                            "issued_at_ms": kept.issued_at_ms,
+                            "body_hex": encode_hex(&kept.body),
+                        })
+                        .to_string(),
+                    );
+                    text.push('\n');
+                }
+                let tmp = path.with_extension("jsonl.tmp");
+                if std::fs::write(&tmp, text).is_ok() {
+                    let _ = std::fs::rename(&tmp, path);
+                }
+                if let Ok(mut count) = self.file_lines.lock() {
+                    *count = state.frames.len();
+                }
+            }
+        }
+    }
+
+    /// Absolute index one past the newest retained frame.
+    pub fn tail(&self) -> u64 {
+        self.state
+            .lock()
+            .map(|state| state.base + state.frames.len() as u64)
+            .unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.state.lock().map(|state| state.frames.is_empty()).unwrap_or(true)
+    }
+
     pub fn frames(&self) -> Vec<Frame> {
-        self.inner
+        self.state
             .lock()
             .map(|state| state.frames.clone())
             .unwrap_or_default()
     }
-}
 
-impl Bus for MemoryBus {
-    fn publish(
-        &self,
-        kind: &str,
-        body: &[u8],
-        destination: Option<&str>,
-        ttl_ms: u64,
-    ) -> std::result::Result<BusReceipt, BusError> {
-        validate_publish(kind, body, destination, ttl_ms)?;
-        // MemoryBus is the test double: it retains JSON-object bodies.
-        let _ = body_as_json_object(body)?;
-        let mut state = self.inner.lock().map_err(|_| BusError::Unavailable)?;
-        state.next += 1;
-        let frame = Frame {
-            kind: kind.to_string(),
-            producer: "local".to_string(),
-            issued_at_ms: crate::context::now_ms(),
-            body: body.to_vec(),
-        };
-        state.frames.push(frame);
-        while state.frames.len() > MAX_RETAINED_FRAMES {
-            state.frames.remove(0);
-            state.base += 1;
-        }
-        Ok(BusReceipt {
-            request_id: format!("local-{}", state.next),
-        })
-    }
-
-    fn poll(
+    /// Serve one cursor page. `next` is always a resumable cursor (the
+    /// index one past the last scanned frame), including at the tail, so
+    /// a subscriber can checkpoint it and resubscribe after a restart
+    /// without replaying or losing frames.
+    pub fn page(
         &self,
         kinds: &[String],
         cursor: Option<&str>,
         limit: u32,
     ) -> std::result::Result<Page, BusError> {
         validate_poll(kinds, limit)?;
-        let state = self.inner.lock().map_err(|_| BusError::Unavailable)?;
-        // None/empty means "from the head of the retained window", not index 0
-        // once the head has moved after truncation.
+        let state = self.state.lock().map_err(|_| BusError::Unavailable)?;
         let start = match cursor {
             None | Some("") => state.base,
             Some(raw) => raw.parse::<u64>().map_err(|_| BusError::Invalid)?,
@@ -315,23 +456,97 @@ impl Bus for MemoryBus {
         let mut frames = Vec::new();
         let mut index = start;
         for frame in state.frames.iter().skip(offset) {
-            if !kinds.iter().any(|kind| kind == &frame.kind) {
-                index += 1;
-                continue;
-            }
             if frames.len() >= limit {
                 break;
             }
-            frames.push(frame.clone());
             index += 1;
+            if kinds.iter().any(|kind| kind == &frame.kind) {
+                frames.push(frame.clone());
+            }
         }
-        let next = if index < state.base + state.frames.len() as u64 {
-            // More retained frames remain beyond this page.
-            Some(index.to_string())
-        } else {
-            None
+        Ok(Page {
+            frames,
+            next: Some(index.to_string()),
+        })
+    }
+
+    /// Block until the tail moves past `cursor` or `timeout` passes.
+    pub fn wait_after(&self, cursor: Option<&str>, timeout: Duration) -> bool {
+        let start = match cursor {
+            None | Some("") => 0,
+            Some(raw) => raw.parse::<u64>().unwrap_or(0),
         };
-        Ok(Page { frames, next })
+        let deadline = Instant::now() + timeout;
+        let Ok(mut state) = self.state.lock() else { return false };
+        loop {
+            if state.base + state.frames.len() as u64 > start {
+                return true;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            match self.notify.wait_timeout(state, remaining) {
+                Ok((guard, _)) => state = guard,
+                Err(_) => return false,
+            }
+        }
+    }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+impl MemoryBus {
+    /// Every retained frame, chronologically.
+    pub fn frames(&self) -> Vec<Frame> {
+        self.inner.frames()
+    }
+}
+
+impl Bus for MemoryBus {
+    fn publish(
+        &self,
+        kind: &str,
+        body: &[u8],
+        destination: Option<&str>,
+        ttl_ms: u64,
+    ) -> std::result::Result<BusReceipt, BusError> {
+        validate_publish(kind, body, destination, ttl_ms)?;
+        // MemoryBus is the test double: it retains JSON-object bodies.
+        let _ = body_as_json_object(body)?;
+        let index = self.inner.append(Frame {
+            kind: kind.to_string(),
+            producer: "local".to_string(),
+            issued_at_ms: crate::context::now_ms(),
+            body: body.to_vec(),
+        });
+        Ok(BusReceipt {
+            request_id: format!("local-{}", index + 1),
+        })
+    }
+
+    fn poll(
+        &self,
+        kinds: &[String],
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> std::result::Result<Page, BusError> {
+        self.inner.page(kinds, cursor, limit)
+    }
+
+    fn wait_for_frames(&self, cursor: Option<&str>, timeout: Duration) -> bool {
+        self.inner.wait_after(cursor, timeout)
     }
 }
 
@@ -371,6 +586,31 @@ struct Link {
     endpoint: Mutex<String>,
     down_since: Mutex<Option<Instant>>,
     stopped: AtomicBool,
+    /// Every frame drained from the live session, retained for cursor
+    /// poll and resident wake. Draining here (not in `poll`) is what
+    /// stops competing consumers stealing each other's frames.
+    retained: Arc<RetainedLog>,
+}
+
+impl Link {
+    /// Move every queued inbound frame into the retained log.
+    fn drain_into_retained(&self) {
+        let Ok(live) = self.live.lock() else { return };
+        let Some(session) = live.as_ref() else { return };
+        // Bounded per drain so a flood cannot starve the supervisor.
+        for _ in 0..512 {
+            let Some(event) = session.poll() else { break };
+            let Ok(body) = serde_json::to_vec(&event.body) else {
+                continue;
+            };
+            self.retained.append(Frame {
+                kind: event.kind,
+                producer: event.producer_id,
+                issued_at_ms: event.issued_at_unix_ms,
+                body,
+            });
+        }
+    }
 }
 
 impl Link {
@@ -505,6 +745,7 @@ fn supervise(link: Arc<Link>) {
     let mut delay = link.retry.first_ms;
     let mut next_attempt = Instant::now();
     while !link.stopped.load(Ordering::Acquire) {
+        link.drain_into_retained();
         link.take_dead();
         if !link.is_live() && Instant::now() >= next_attempt {
             let endpoint = link.endpoints[index % link.endpoints.len()].clone();
@@ -611,6 +852,9 @@ impl UnibusBus {
             !endpoints.is_empty(),
             "at least one hub endpoint is required"
         );
+        let retention_file = std::env::var_os("LOAM_UNIBUS_RETENTION_FILE")
+            .filter(|value| !value.is_empty())
+            .map(std::path::PathBuf::from);
         let link = Arc::new(Link {
             base: base.clone(),
             endpoints: endpoints.to_vec(),
@@ -619,6 +863,7 @@ impl UnibusBus {
             endpoint: Mutex::new(endpoints[0].clone()),
             down_since: Mutex::new(None),
             stopped: AtomicBool::new(false),
+            retained: Arc::new(RetainedLog::new(retention_file)),
         });
         let mut last_error = None;
         for endpoint in endpoints {
@@ -711,6 +956,7 @@ impl Bus for UnibusBus {
         if !session.status().connected {
             return Err(BusError::Unavailable);
         }
+        let retained_body = serde_json::to_vec(&body).unwrap_or_default();
         let publish = unibus_sdk::Publish {
             destination: destination.map(str::to_string),
             kind: kind.to_string(),
@@ -723,6 +969,17 @@ impl Bus for UnibusBus {
         let request_id = session
             .publish(publish)
             .map_err(|_| BusError::Unavailable)?;
+        drop(live);
+        // Retain locally too: a resident subscriber in this same loamd
+        // must wake even if the hub does not echo to the sender. If the
+        // hub does echo, the duplicate is deduped by job_id at the wake
+        // consumer, which is where exactly-once lives.
+        self.link.retained.append(Frame {
+            kind: kind.to_string(),
+            producer: "local".to_string(),
+            issued_at_ms: crate::context::now_ms(),
+            body: retained_body,
+        });
         Ok(BusReceipt { request_id })
     }
 
@@ -733,37 +990,23 @@ impl Bus for UnibusBus {
         limit: u32,
     ) -> std::result::Result<Page, BusError> {
         validate_poll(kinds, limit)?;
-        match cursor {
-            None | Some("") => {}
-            // The live Unibus tail has no retention. A Spore that holds a
-            // cursor from a previous live read must restart from the tail.
-            Some(_) => return Err(BusError::Stale),
-        }
-        let live = self.link.live.lock().map_err(|_| BusError::Unavailable)?;
-        let Some(session) = live.as_ref() else {
-            return Err(BusError::Unavailable);
-        };
-        if !session.status().connected {
+        self.link.drain_into_retained();
+        // Serve from the retained log even while the hub session is
+        // down: retained frames replay after resubscribe/restart, and
+        // the cursor stays meaningful. Only an empty log with no live
+        // session is `unavailable`, preserving the fail-closed contract
+        // for a Spore that has never seen the bus.
+        if self.link.retained.is_empty() && !self.link.ready() {
             return Err(BusError::Unavailable);
         }
-        let limit = limit as usize;
-        let mut frames = Vec::new();
-        while frames.len() < limit {
-            let Some(event) = session.poll() else {
-                break;
-            };
-            if !kinds.iter().any(|kind| kind == &event.kind) {
-                continue;
-            }
-            let body = serde_json::to_vec(&event.body).map_err(|_| BusError::Unavailable)?;
-            frames.push(Frame {
-                kind: event.kind,
-                producer: event.producer_id,
-                issued_at_ms: event.issued_at_unix_ms,
-                body,
-            });
-        }
-        Ok(Page { frames, next: None })
+        self.link.retained.page(kinds, cursor, limit)
+    }
+
+    fn wait_for_frames(&self, cursor: Option<&str>, timeout: Duration) -> bool {
+        // Drain first so a frame already queued in the session wakes
+        // the waiter instead of waiting for the supervisor tick.
+        self.link.drain_into_retained();
+        self.link.retained.wait_after(cursor, timeout)
     }
 }
 
@@ -898,7 +1141,14 @@ mod tests {
             .poll(&["email.delta.v1".to_string()], Some(&cursor), 10)
             .unwrap();
         assert_eq!(rest.frames.len(), 1);
-        assert_eq!(rest.next, None);
+        // `next` stays a resumable cursor at the tail so a subscriber
+        // can checkpoint and resubscribe without replaying.
+        let tail = rest.next.expect("tail cursor is resumable");
+        let empty = bus
+            .poll(&["email.delta.v1".to_string()], Some(&tail), 10)
+            .unwrap();
+        assert!(empty.frames.is_empty());
+        assert_eq!(empty.next.as_deref(), Some(tail.as_str()));
     }
 
     #[test]
@@ -1196,6 +1446,74 @@ mod tests {
             "a single-endpoint fleet stays on its hub"
         );
         let _ = std::fs::remove_file(token);
+    }
+
+    #[test]
+    fn competing_consumers_do_not_steal_frames() {
+        let bus = MemoryBus::default();
+        bus.publish("theseus.completion.v1", &frame("a", "1"), None, 0).unwrap();
+        bus.publish("email.delta.v1", &frame("b", "2"), None, 0).unwrap();
+        // First consumer drains its kind; the other kind must survive.
+        let completions = bus
+            .poll(&["theseus.completion.v1".to_string()], None, 10)
+            .unwrap();
+        assert_eq!(completions.frames.len(), 1);
+        let mail = bus.poll(&["email.delta.v1".to_string()], None, 10).unwrap();
+        assert_eq!(mail.frames.len(), 1);
+        // Replay from the head cursor is stable for a resubscriber.
+        let replay = bus
+            .poll(&["theseus.completion.v1".to_string()], Some("0"), 10)
+            .unwrap();
+        assert_eq!(replay.frames.len(), 1);
+    }
+
+    #[test]
+    fn retention_file_replays_after_restart() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let path = std::env::temp_dir().join(format!(
+            "soil-unibus-retention-{}-{stamp}.jsonl",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let log = RetainedLog::new(Some(path.clone()));
+            log.append(Frame {
+                kind: "theseus.completion.v1".to_string(),
+                producer: "worker".to_string(),
+                issued_at_ms: 42,
+                body: br#"{"job_id":"job-1"}"#.to_vec(),
+            });
+        }
+        // Simulated loamd restart: a fresh log over the same file.
+        let reopened = RetainedLog::new(Some(path.clone()));
+        let page = reopened
+            .page(&["theseus.completion.v1".to_string()], Some("0"), 10)
+            .unwrap();
+        assert_eq!(page.frames.len(), 1);
+        assert_eq!(page.frames[0].producer, "worker");
+        assert_eq!(page.next.as_deref(), Some("1"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn wait_for_frames_wakes_on_append_not_on_tick() {
+        let bus = Arc::new(MemoryBus::default());
+        let waiter = Arc::clone(&bus);
+        let started = Instant::now();
+        let handle = std::thread::spawn(move || {
+            waiter.wait_for_frames(Some("0"), Duration::from_secs(10))
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        bus.publish("theseus.completion.v1", &frame("a", "1"), None, 0).unwrap();
+        assert!(handle.join().unwrap(), "append must wake the waiter");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "wake must be immediate, not a polling tick: {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

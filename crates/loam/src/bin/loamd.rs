@@ -405,6 +405,53 @@ fn parse_options(args: &[String]) -> Result<Options> {
         None => None,
     };
 
+    // Resident Unibus wake (opt-in): block on the retained log and
+    // append one receipt per exactly-once completion frame. The
+    // director consumes receipts / the retained cursor; loamd itself
+    // owns no review or task semantics.
+    if let (Some(bus), Some(state_file)) = (
+        bus.clone(),
+        std::env::var_os("LOAM_WAKE_STATE_FILE")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from),
+    ) {
+        let receipt_file = std::env::var_os("LOAM_WAKE_RECEIPT_FILE")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state_file.with_extension("receipts.jsonl"));
+        let dispatcher = std::sync::Arc::new(soil::wake::WakeDispatcher::new(
+            bus,
+            vec![soil::wake::COMPLETION_KIND.to_string()],
+            state_file,
+        ));
+        let (_stop, _handle) = dispatcher.spawn(move |frame| {
+            use std::io::Write as _;
+            let body: serde_json::Value =
+                serde_json::from_slice(&frame.body).unwrap_or_default();
+            let receipt = serde_json::json!({
+                "kind": frame.kind,
+                "producer": frame.producer,
+                "issued_at_ms": frame.issued_at_ms,
+                "dedupe_key": soil::wake::dedupe_key(frame),
+                "body": body,
+            });
+            if let Some(parent) = receipt_file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&receipt_file)
+                .and_then(|mut file| writeln!(file, "{receipt}"))
+                .map_err(|error| error.to_string())?;
+            tracing::info!(kind = %frame.kind, "unibus wake receipt recorded");
+            Ok(())
+        });
+        // Resident for the life of loamd; the thread is detached and
+        // its state file is the resubscribe checkpoint.
+        std::mem::forget(_handle);
+    }
+
     Ok(Options {
         socket,
         roots,
