@@ -79,7 +79,10 @@ impl ForgeKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RepositoryPolicy {
-    /// Canonical `owner/repo` (or the provider's equivalent) identity.
+    /// Canonical `owner/repo` (or the provider's equivalent) identity, or an
+    /// owner wildcard `owner/*` allowlisting every repo under that owner.
+    /// Owner matching is ASCII case-insensitive (GitHub semantics); the repo
+    /// component of a request must still be a valid single component.
     pub project: String,
     /// Endpoint id from `ForgeConfig::endpoints`.
     pub endpoint: String,
@@ -272,7 +275,7 @@ impl ForgeConfig {
 
         let mut projects = BTreeSet::new();
         for repo in &self.repositories {
-            if !valid_repo(&repo.project) || !projects.insert(repo.project.clone()) {
+            if !valid_repo_pattern(&repo.project) || !projects.insert(repo.project.clone()) {
                 return Err(Denied::InvalidConfig(format!(
                     "project {:?} is invalid or duplicated",
                     repo.project
@@ -316,10 +319,20 @@ impl ForgeConfig {
                 request: request.desktop.clone(),
             });
         }
+        if !valid_repo(&request.project) {
+            return Err(Denied::UnauthorizedRepository(request.project.clone()));
+        }
+        // Exact entry wins over an owner wildcard so a single repo can carry
+        // narrower credentials/protected refs than its owner rule.
         let repo = self
             .repositories
             .iter()
             .find(|repo| repo.project == request.project)
+            .or_else(|| {
+                self.repositories
+                    .iter()
+                    .find(|repo| project_matches(&repo.project, &request.project))
+            })
             .ok_or_else(|| Denied::UnauthorizedRepository(request.project.clone()))?;
         if repo.endpoint != request.endpoint {
             return Err(Denied::EndpointMismatch {
@@ -393,7 +406,8 @@ impl ForgeConfig {
             });
         }
         Ok(Authorized {
-            project: repo.project.clone(),
+            // The concrete requested repo, never the wildcard pattern.
+            project: request.project.clone(),
             endpoint: repo.endpoint.clone(),
             operation: request.operation,
             reference,
@@ -449,6 +463,11 @@ impl ForgeConfig {
         self.repositories
             .iter()
             .find(|repo| repo.project == project)
+            .or_else(|| {
+                self.repositories
+                    .iter()
+                    .find(|repo| project_matches(&repo.project, project))
+            })
             .map(|repo| repo.protected_refs.clone())
             .unwrap_or_default()
     }
@@ -568,6 +587,33 @@ fn valid_repo(value: &str) -> bool {
         return false;
     };
     valid_component(owner) && valid_component(repo)
+}
+
+/// Config-side project: exact `owner/repo` or owner wildcard `owner/*`.
+/// A wildcard anywhere else (`*/repo`, `own*/repo`, `owner/re*`) is invalid.
+fn valid_repo_pattern(value: &str) -> bool {
+    let mut parts = value.split('/');
+    let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    valid_component(owner) && (repo == "*" || valid_component(repo))
+}
+
+/// Does a config project (exact or `owner/*`) allowlist a concrete request
+/// project? Owner compare is exact up to ASCII case, so `ajmwagar-evil/x`
+/// and `evil/ajmwagar` never match `ajmwagar/*`.
+fn project_matches(pattern: &str, project: &str) -> bool {
+    if pattern == project {
+        return true;
+    }
+    let Some(owner) = pattern.strip_suffix("/*") else {
+        return false;
+    };
+    if !valid_component(owner) || !valid_repo(project) {
+        return false;
+    }
+    let request_owner = project.split('/').next().unwrap_or_default();
+    owner.eq_ignore_ascii_case(request_owner)
 }
 
 fn valid_ref(value: &str) -> bool {
@@ -801,5 +847,66 @@ mod tests {
         );
         assert!(!json.contains("ghp_"));
         assert!(!json.contains("secret"));
+    }
+
+    #[test]
+    fn owner_wildcard_allows_any_repo_under_owner_only() {
+        let config = make_config(ForgeKind::GitHub, "ajmwagar/*", "github.com");
+        config.validate().unwrap();
+        for project in ["ajmwagar/tetanus", "ajmwagar/theseus", "AJMWAGAR/tetanus"] {
+            let mut req = request(Operation::PullRequestList);
+            req.project = project.into();
+            let authorized = config.authorize(&req).unwrap();
+            assert_eq!(authorized.project, project);
+        }
+        // Owner spoofs and outside owners are denied.
+        for project in [
+            "ajmwagar-evil/tetanus",
+            "evil/ajmwagar",
+            "ajmwagarx/tetanus",
+            "someone/tetanus",
+            "ajmwagar/*",
+            "ajmwagar/a/b",
+            "ajmwagar/",
+        ] {
+            let mut req = request(Operation::PullRequestList);
+            req.project = project.into();
+            assert!(
+                matches!(
+                    config.authorize(&req),
+                    Err(Denied::UnauthorizedRepository(_))
+                ),
+                "{project} must be denied"
+            );
+        }
+    }
+
+    #[test]
+    fn wildcard_keeps_protected_head_and_desktop_denials() {
+        let config = make_config(ForgeKind::GitHub, "FuturePresentLabs/*", "github.com");
+        let mut req = request(Operation::PullRequestCreate);
+        req.project = "futurepresentlabs/paperboy".into();
+        req.reference = Some("refs/heads/main".into());
+        assert!(matches!(
+            config.authorize(&req),
+            Err(Denied::ProtectedRef(_))
+        ));
+        req.reference = Some("refs/heads/feat/x".into());
+        req.desktop = "personal".into();
+        assert!(matches!(
+            config.authorize(&req),
+            Err(Denied::CrossDesktop { .. })
+        ));
+    }
+
+    #[test]
+    fn malformed_wildcard_patterns_are_invalid_config() {
+        for project in ["*/repo", "own*/repo", "owner/re*", "owner/**"] {
+            let config = make_config(ForgeKind::GitHub, project, "github.com");
+            assert!(
+                matches!(config.validate(), Err(Denied::InvalidConfig(_))),
+                "{project} must be invalid"
+            );
+        }
     }
 }
