@@ -394,10 +394,19 @@ fn parse_options(args: &[String]) -> Result<Options> {
         (None, None, None) => None,
         _ => bail!("records binding needs --records-root, --book and --collection"),
     };
+    // LOAM_WAKE_UNIBUS_CONFIG first: plain UNIBUS_CONFIG is inherited by
+    // image children, which then register competing sessions under the
+    // wake consumer identity and evict loamd's hub connection slot
+    // (live 2026-12-23: completion frames matched no live node).
     let bus = match unibus_config.or_else(|| {
-        std::env::var_os("UNIBUS_CONFIG")
+        std::env::var_os("LOAM_WAKE_UNIBUS_CONFIG")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("UNIBUS_CONFIG")
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+            })
     }) {
         Some(path) => {
             Some(Arc::new(soil::UnibusBus::from_config_file(&path)?) as Arc<dyn soil::Bus>)
