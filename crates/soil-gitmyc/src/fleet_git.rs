@@ -987,6 +987,7 @@ mod tests {
                     api_url: "https://git.fpl.dev/api/v1".into(),
                 },
             ],
+            lazy_fork_enroll: None,
             repositories: vec![
                 crate::forge_policy::RepositoryPolicy {
                     project: "mycelium-linux/loam".into(),
