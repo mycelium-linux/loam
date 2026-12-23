@@ -25,6 +25,8 @@ pub const SCHEMA: &str = "soil.git.forge-config.v1";
 pub const RECEIPT_SCHEMA: &str = "soil.git.forge-policy-receipt.v1";
 pub const GIT_FETCH_PURPOSE: &str = "git.fetch";
 pub const GIT_PUSH_PURPOSE: &str = "git.push";
+pub const FORGE_PR_CREATE_PURPOSE: &str = "forge.pr.create";
+pub const FORGE_PR_LIST_PURPOSE: &str = "forge.pr.list";
 pub const MAX_FETCH_LEASE_MS: u64 = 60 * 60 * 1000;
 pub const MAX_PUSH_LEASE_MS: u64 = 15 * 60 * 1000;
 pub const PROTECTED_REFS: &[&str] = &["refs/heads/main", "refs/heads/master"];
@@ -85,6 +87,10 @@ pub struct RepositoryPolicy {
     pub clone_url: String,
     pub fetch_credential: CredentialRef,
     pub push_credential: CredentialRef,
+    /// Credential for forge API operations (PR create/list), leased through
+    /// the FPL-auth Geode bridge. Optional: absent means forge API denied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge_credential: Option<CredentialRef>,
     /// Exact protected refs. Defaults are supplied by the caller/record owner;
     /// `main` and `master` are always protected in addition to this list.
     #[serde(default)]
@@ -108,6 +114,8 @@ pub enum Operation {
     Clone,
     Fetch,
     PushTopic,
+    PullRequestCreate,
+    PullRequestList,
     ForcePush,
     Merge,
     DeleteBranch,
@@ -282,6 +290,9 @@ impl ForgeConfig {
                 MAX_FETCH_LEASE_MS,
             )?;
             validate_credential(&repo.push_credential, GIT_PUSH_PURPOSE, MAX_PUSH_LEASE_MS)?;
+            if let Some(forge) = &repo.forge_credential {
+                validate_credential(forge, FORGE_PR_CREATE_PURPOSE, MAX_PUSH_LEASE_MS)?;
+            }
             for reference in &repo.protected_refs {
                 if !valid_ref(reference) {
                     return Err(Denied::InvalidConfig(format!(
@@ -345,6 +356,28 @@ impl ForgeConfig {
                     return Err(Denied::ProtectedRef(reference));
                 }
                 (&repo.push_credential, Some(reference))
+            }
+            Operation::PullRequestCreate | Operation::PullRequestList => {
+                let credential = repo.forge_credential.as_ref().ok_or_else(|| {
+                    Denied::WrongCredentialPurpose(
+                        "repository has no forge credential configured".into(),
+                    )
+                })?;
+                // Head ref (when named) must be a topic branch: a PR whose
+                // head is a protected ref is a landing attempt, not a review.
+                if let Some(reference) = &request.reference {
+                    if !valid_ref(reference) || !reference.starts_with("refs/heads/") {
+                        return Err(Denied::InvalidRef(reference.clone()));
+                    }
+                    if is_protected(&repo.protected_refs, reference) {
+                        return Err(Denied::ProtectedRef(reference.clone()));
+                    }
+                } else if matches!(request.operation, Operation::PullRequestCreate) {
+                    return Err(Denied::InvalidRef(
+                        "pull request create requires a head ref".into(),
+                    ));
+                }
+                (credential, request.reference.clone())
             }
             Operation::ForcePush | Operation::Merge | Operation::DeleteBranch => unreachable!(),
         };
@@ -425,6 +458,9 @@ fn expected_purpose(operation: Operation) -> &'static str {
     match operation {
         Operation::Clone | Operation::Fetch => GIT_FETCH_PURPOSE,
         Operation::PushTopic => GIT_PUSH_PURPOSE,
+        Operation::PullRequestCreate => FORGE_PR_CREATE_PURPOSE,
+        // List leases the same bridge credential; purpose checked at lease.
+        Operation::PullRequestList => FORGE_PR_CREATE_PURPOSE,
         Operation::ForcePush | Operation::Merge | Operation::DeleteBranch => "",
     }
 }
@@ -432,6 +468,8 @@ fn expected_purpose(operation: Operation) -> &'static str {
 fn max_lease(operation: Operation) -> u64 {
     match operation {
         Operation::PushTopic
+        | Operation::PullRequestCreate
+        | Operation::PullRequestList
         | Operation::ForcePush
         | Operation::Merge
         | Operation::DeleteBranch => MAX_PUSH_LEASE_MS,
@@ -607,6 +645,11 @@ mod tests {
                 clone_url: format!("https://{host}/{project}.git"),
                 fetch_credential: credential("geode://git/fpl/fetch", GIT_FETCH_PURPOSE, 600_000),
                 push_credential: credential("geode://git/fpl/push", GIT_PUSH_PURPOSE, 300_000),
+                forge_credential: Some(credential(
+                    "geode://git/fpl/forge",
+                    FORGE_PR_CREATE_PURPOSE,
+                    300_000,
+                )),
                 protected_refs: vec![],
             }],
         }

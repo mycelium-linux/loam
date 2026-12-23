@@ -998,6 +998,7 @@ mod tests {
                         600_000,
                     ),
                     push_credential: credential("geode://git/fpl/loam-push", "git.push", 300_000),
+                    forge_credential: None,
                     protected_refs: vec!["refs/heads/release/*".into()],
                 },
                 crate::forge_policy::RepositoryPolicy {
@@ -1010,6 +1011,7 @@ mod tests {
                         600_000,
                     ),
                     push_credential: credential("geode://git/fpl/gitea-push", "git.push", 300_000),
+                    forge_credential: None,
                     protected_refs: vec![],
                 },
             ],

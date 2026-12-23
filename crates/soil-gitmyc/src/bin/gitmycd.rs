@@ -395,6 +395,43 @@ enum Command {
         #[arg(required = true)]
         commits: Vec<String>,
     },
+    /// List open GitHub PRs for a head branch via the FPL-auth Geode bridge.
+    ForgePrList {
+        /// Desktop-scoped forge config (JSON, references only, no secrets).
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long)]
+        head: String,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+    },
+    /// Create a GitHub PR via the FPL-auth Geode bridge (duplicate-guarded).
+    ForgePrCreate {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long)]
+        head: String,
+        #[arg(long)]
+        base: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        body_file: PathBuf,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+    },
 }
 
 #[tokio::main]
@@ -1023,6 +1060,38 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Command::ForgePrList {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            head,
+            geode_socket,
+        } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let receipt = forge.list_pulls(&desktop, &repo, &endpoint, &head)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Command::ForgePrCreate {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            head,
+            base,
+            title,
+            body_file,
+            geode_socket,
+        } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let body = std::fs::read_to_string(expand_path(&body_file))
+                .with_context(|| format!("read {}", body_file.display()))?;
+            let receipt =
+                forge.create_pull(&desktop, &repo, &endpoint, &head, &base, &title, &body)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
         Command::Join {
             repo,
             expected,
@@ -1132,4 +1201,15 @@ fn unhex(value: &str) -> Result<[u8; 32]> {
         bytes[index] = u8::from_str_radix(std::str::from_utf8(chunk)?, 16)?;
     }
     Ok(bytes)
+}
+
+fn load_forge(
+    config: &PathBuf,
+    geode_socket: &str,
+) -> Result<soil_gitmyc::forge_github::ForgeGithub> {
+    let text = std::fs::read_to_string(expand_path(config))
+        .with_context(|| format!("read forge config {}", config.display()))?;
+    let config: soil_gitmyc::forge_policy::ForgeConfig =
+        serde_json::from_str(&text).context("parse forge config")?;
+    soil_gitmyc::forge_github::ForgeGithub::new(config, expand(geode_socket))
 }
