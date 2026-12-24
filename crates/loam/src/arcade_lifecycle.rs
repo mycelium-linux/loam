@@ -51,6 +51,34 @@ fn safe_text(value: &str, limit: usize) -> String {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChildExit {
+    Code(i32),
+    Signal(i32),
+    Unknown,
+}
+
+fn child_exit_from_status(status: std::process::ExitStatus) -> ChildExit {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(code) = status.code() {
+            return ChildExit::Code(code);
+        }
+        if let Some(signal) = status.signal() {
+            return ChildExit::Signal(signal);
+        }
+        ChildExit::Unknown
+    }
+    #[cfg(not(unix))]
+    {
+        status
+            .code()
+            .map(ChildExit::Code)
+            .unwrap_or(ChildExit::Unknown)
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn process_alive(pid: i32) -> bool {
     if pid <= 0 {
@@ -331,6 +359,17 @@ struct ManagedSession {
     cleanup_verified: bool,
     process_exit_code: Option<i32>,
     #[serde(default)]
+    process_exit_signal: Option<i32>,
+    #[serde(default)]
+    process_exit_observed: bool,
+    /// True while this process owns an unreaped direct Child handle. The
+    /// handle is authoritative even if the platform start-ticks probe raced
+    /// with a fast child exit (for example an exec-failed runtime returning
+    /// 127 before the platform probe can observe it). Never persisted: a
+    /// recovered hub has no direct Child handle and must use pid/start-ticks.
+    #[serde(skip)]
+    child_live: bool,
+    #[serde(default)]
     launch_receipt: Option<Value>,
     failure: Option<FailureInfo>,
     reservation: ReservationInfo,
@@ -387,6 +426,9 @@ impl ManagedSession {
     }
 
     fn process_running(&self) -> bool {
+        if self.child_live {
+            return true;
+        }
         self.owns_process()
             && (self.process_identity_matches() || self.pgid.is_some_and(group_alive))
     }
@@ -414,7 +456,7 @@ impl ManagedSession {
                 "reservation_held": self.reservation.held,
             })
         });
-        json!({
+        let mut projected = json!({
             "schema": SESSION_SCHEMA,
             "session_id": self.session_id,
             "title_id": self.title_id,
@@ -471,7 +513,9 @@ impl ManagedSession {
                 "quit": format!("/title/{}/quit", self.title_id),
                 "return_to_library": "/",
             },
-        })
+        });
+        projected["process_exit_signal"] = json!(self.process_exit_signal);
+        projected
     }
 }
 
@@ -1330,6 +1374,7 @@ impl ArcadeLifecycleHub {
             "error_code": error_code,
             "error_detail": error_detail,
             "exit_code": session.process_exit_code,
+            "exit_signal": session.process_exit_signal,
             "display": display,
             "stderr_present": !stderr_raw.is_empty(),
             "stderr_excerpt": stderr_excerpt,
@@ -1350,6 +1395,7 @@ impl ArcadeLifecycleHub {
                     "title_id": session.title_id,
                     "captured_at_ms": now_ms(),
                     "process_exit_code": session.process_exit_code,
+                    "process_exit_signal": session.process_exit_signal,
                     "launch_receipt": raw_receipt,
                     "stderr_excerpt": stderr_raw,
                     "stdout_excerpt": stdout_raw,
@@ -1380,30 +1426,45 @@ impl ArcadeLifecycleHub {
                 continue;
             };
             let mut changed = false;
-            // Reap child state if this daemon spawned it.
-            let mut child_exit: Option<Option<i32>> = None;
+            // Reap child state if this daemon spawned it. The direct Child
+            // handle is authoritative: a fast exec-failed runtime may exit
+            // before the platform start-ticks probe can read it, so the
+            // session remains live while the unreaped handle exists.
+            let mut child_exit: Option<ChildExit> = None;
             if let Some(child) = inner.children.get_mut(&session_id) {
                 match child.try_wait() {
-                    Ok(Some(status)) => child_exit = Some(status.code()),
+                    Ok(Some(status)) => child_exit = Some(child_exit_from_status(status)),
                     Ok(None) => {}
-                    Err(_) => child_exit = Some(None),
+                    Err(_) => child_exit = Some(ChildExit::Unknown),
                 }
             }
             if child_exit.is_some() {
                 inner.children.remove(&session_id);
             }
             let session = &mut inner.sessions[index];
-            let process_running = session.process_running();
-            if let Some(code) = child_exit
-                && !process_running
-            {
-                session.process_exit_code = code;
+            if let Some(exit) = child_exit {
+                session.child_live = false;
+                match exit {
+                    ChildExit::Code(code) => {
+                        session.process_exit_code = Some(code);
+                        session.process_exit_signal = None;
+                        session.process_exit_observed = true;
+                    }
+                    ChildExit::Signal(signal) => {
+                        session.process_exit_code = None;
+                        session.process_exit_signal = Some(signal);
+                        session.process_exit_observed = true;
+                    }
+                    ChildExit::Unknown => {}
+                }
                 changed = true;
-            } else if session.owns_process()
-                && !process_running
-                && session.process_exit_code.is_none()
+            } else if !session.child_live
+                && session.owns_process()
+                && !session.process_running()
+                && !session.process_exit_observed
             {
                 session.process_exit_code = Some(-1);
+                session.process_exit_observed = true;
                 changed = true;
             }
             match session.status.as_str() {
@@ -1439,12 +1500,19 @@ impl ArcadeLifecycleHub {
                                     "launch-exec-failed",
                                 )
                             } else {
+                                let exit = match (
+                                    session.process_exit_code,
+                                    session.process_exit_signal,
+                                ) {
+                                    (Some(code), _) => format!("exit code {code}"),
+                                    (None, Some(signal)) => format!("signal {signal}"),
+                                    (None, None) => "unknown exit status".to_owned(),
+                                };
                                 (
                                     "process-exited",
                                     format!(
-                                        "{} exited before producing a first frame (exit code {}).",
-                                        session.title,
-                                        session.process_exit_code.unwrap_or(-1)
+                                        "{} exited before producing a first frame ({exit}).",
+                                        session.title
                                     ),
                                     "Inspect the host launch receipt/stderr and title runtime or display, then Retry Play or Return to Library.".to_owned(),
                                     "process-exited-before-frame",
@@ -2176,6 +2244,9 @@ impl ArcadeLifecycleHub {
             cleanup_attempts: 0,
             cleanup_verified: false,
             process_exit_code: None,
+            process_exit_signal: None,
+            process_exit_observed: false,
+            child_live: false,
             launch_receipt: None,
             failure: None,
             reservation: ReservationInfo::default(),
@@ -2265,6 +2336,7 @@ impl ArcadeLifecycleHub {
                 session.pid = Some(pid);
                 session.pgid = Some(pid);
                 session.start_ticks = process_start_ticks(pid);
+                session.child_live = true;
                 session.started_at_ms = Some(now_ms());
                 session.status = "waiting-for-frame".into();
                 session.event(
@@ -2561,6 +2633,7 @@ mod tests {
             {"name": "Fixture Ignore", "detached": [fixture, "noop"]},
             {"name": "Fixture Busy", "detached": [fixture, "noop"]},
             {"name": "Fixture Exec Fail", "detached": [fixture, "noop"]},
+            {"name": "Fixture Signal Exit", "detached": [fixture, "noop"]},
             {"name": "Fixture Single Command", "detached": ["/usr/bin/retroarch -f -L /tmp/core.so /tmp/freedoom1.wad"]},
             {"name": "Fixture Other", "detached": [fixture, "noop"]}
         ]});
@@ -2595,6 +2668,7 @@ mod tests {
             {"id": "ignore-term-fixture", "title": "Ignore Term Fixture", "app": "Fixture Ignore", "managed_apps": ["Fixture Ignore"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "busy-fixture", "title": "Busy Fixture", "app": "Fixture Busy", "managed_apps": ["Fixture Busy"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "exec-fail-fixture", "title": "Exec Fail Fixture", "app": "Fixture Exec Fail", "managed_apps": ["Fixture Exec Fail"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
+            {"id": "signal-exit-fixture", "title": "Signal Exit Fixture", "app": "Fixture Signal Exit", "managed_apps": ["Fixture Signal Exit"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"},
             {"id": "single-string-fixture", "title": "Single String Fixture", "app": "Fixture Single Command", "managed_apps": ["Fixture Single Command"], "provider": "fixture", "store": "standalone", "launch_adapter": "fixture"}
         ]));
         Fixture {
@@ -3217,6 +3291,32 @@ mod tests {
                 .unwrap()
                 .contains("host lifecycle configured is not game readiness")
         );
+    }
+
+    #[test]
+    fn signal_exit_preserves_signal_semantics_and_never_fabricates_exit_code() {
+        let f = setup(700, 300, 180);
+        let started = play(&f.hub, &f.library, "signal-exit-fixture");
+        assert_eq!(started["ok"], true);
+        let sid = session_id(&started);
+        let failed = f.hub.wait_until(&sid, 2000, |s| {
+            s["status"] == "failed" && s["cleanup_verified"] == true
+        });
+        assert_eq!(failed["failure"]["code"], "process-exited");
+        let message = failed["failure"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("signal 15"),
+            "signal exit not preserved in message: {message}"
+        );
+        assert!(failed["process_exit_code"].is_null());
+        assert_eq!(failed["process_exit_signal"], 15);
+        assert!(
+            !failed["failure"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("/home/secret")
+        );
+        assert_eq!(failed["reservation"]["held"], false);
     }
 
     #[test]
