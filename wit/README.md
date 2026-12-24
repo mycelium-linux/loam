@@ -13,6 +13,7 @@ soil:unibus           bounded host event bus
 soil:surface          surface handoff
 soil:principal        host-attested identity
 soil:creds            host-held signing and verification
+soil:credential-intents host-mediated create/import/rotate intents
 soil:index            derived VFS index
 ```
 
