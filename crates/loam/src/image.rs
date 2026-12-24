@@ -378,6 +378,7 @@ fn host_capability(interface: &str) -> bool {
     [
         "soil:records/",
         "soil:index/",
+        "soil:digest/",
         "soil:time/",
         "soil:unibus/",
         "soil:vpn/",

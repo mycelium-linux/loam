@@ -81,6 +81,7 @@ impl CommandService {
         crate::context::add_to_linker(&mut linker)?;
         creds::add_to_linker(&mut linker)?;
         unibus::add_to_linker(&mut linker)?;
+        crate::digest::add_to_linker(&mut linker)?;
         crate::time::add_to_linker(&mut linker)?;
         crate::stream::add_to_linker(&mut linker)?;
         if self.builder.has_codec() {

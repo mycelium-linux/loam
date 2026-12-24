@@ -188,6 +188,7 @@ impl HttpService {
         crate::context::add_to_linker(&mut linker)?;
         creds::add_to_linker(&mut linker)?;
         unibus::add_to_linker(&mut linker)?;
+        crate::digest::add_to_linker(&mut linker)?;
         crate::time::add_to_linker(&mut linker)?;
         // Linked whether or not the Spore was granted `soil:metrics`: the grant
         // is what `emit` answers with, not whether the import resolves.

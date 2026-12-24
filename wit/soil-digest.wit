@@ -1,0 +1,28 @@
+// Host-computed content digests.
+//
+// A Soil program names the identity it needs; it does not implement a digest
+// builtin. The host computes the bytes in native code and returns the canonical
+// spelling. Tend package locks and CAS use BLAKE3, the same identity the VFS
+// already publishes as `content-id`.
+package soil:digest@0.1.0;
+
+interface digest {
+  /// Canonical BLAKE3 content id (`blake3:<64 lowercase hex>`) of the UTF-8
+  /// bytes of `text`. This is the identity used by Tend locks and CAS and by
+  /// `soil:vfs` entries.
+  blake3: func(text: string) -> string;
+
+  /// Lowercase SHA-256 hex of the UTF-8 bytes of `text`.
+  ///
+  /// Compatibility only: the existing Spore v0 `spore.lock` format records
+  /// SHA-256 hex. New content-addressed state uses `blake3`.
+  sha256: func(text: string) -> string;
+}
+
+world host {
+  import digest;
+}
+
+world guest {
+  import digest;
+}
