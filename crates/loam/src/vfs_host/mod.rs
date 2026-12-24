@@ -394,7 +394,9 @@ fn vfs_error(error: VfsError) -> vfs::Error {
         | VfsError::AlreadyExists(_)
         | VfsError::NotEmpty(_)
         | VfsError::Leased { .. } => vfs::Error::Io,
-        VfsError::RoleMismatch { .. } => vfs::Error::Denied,
+        VfsError::RoleMismatch { .. } | VfsError::AccessDenied { .. } => vfs::Error::Denied,
+        VfsError::StorageBackpressure { .. } => vfs::Error::OverBudget,
+        VfsError::RetirementRefused { .. } => vfs::Error::Io,
         VfsError::Config(_)
         | VfsError::NoDataDirectory
         | VfsError::CorruptMeta { .. }
@@ -884,7 +886,11 @@ fn mutation_error(error: VfsError) -> vfs_mut_api::Error {
         VfsError::NotEmpty(_) => vfs_mut_api::Error::NotEmpty,
         VfsError::Conflict { .. } => vfs_mut_api::Error::Conflict,
         VfsError::InvalidPath(_) | VfsError::InvalidContentId(_) => vfs_mut_api::Error::Invalid,
-        VfsError::ReadOnly | VfsError::RoleMismatch { .. } => vfs_mut_api::Error::Denied,
+        VfsError::ReadOnly | VfsError::RoleMismatch { .. } | VfsError::AccessDenied { .. } => {
+            vfs_mut_api::Error::Denied
+        }
+        VfsError::StorageBackpressure { .. } => vfs_mut_api::Error::OverBudget,
+        VfsError::RetirementRefused { .. } => vfs_mut_api::Error::Conflict,
         VfsError::Leased { .. } => vfs_mut_api::Error::Conflict,
         VfsError::Fenced { .. } | VfsError::SnapshotRefused { .. } => vfs_mut_api::Error::Conflict,
         VfsError::NotHydrated(_)
