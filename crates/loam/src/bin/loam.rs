@@ -13,21 +13,26 @@ commands:
   run [OPTIONS] NAME [ARGS...]    run an installed wasm command
   spore run PATH [OPTIONS] [--] [ARGS...]
                                   run a Spore's custom run(args) export
-  install PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]...
+  install PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [--allow-unsigned-dev] [--provider-root DIR]...
                                   verify, compose, warm, and atomically install a package
   apply PATH [--root DIR] [...]   alias for install; explicit lifecycle apply
-  plan PATH [--root DIR] [--json] typed read-only install/update/reinstall plan
-  update PATH [--root DIR] [...]  update an already-installed package from PATH
-  uninstall ID [--root DIR]       remove a managed install, preserving user data
+  plan PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [--json]
+                                  typed read-only install/update/reinstall plan
+  update PATH [--root DIR] [--desktop ID | --desktops A,B | --global] [...]
+                                  update an already-installed package from PATH
+  uninstall ID [--root DIR] [--desktop ID | --global]
+                                  remove a managed install, preserving user data
   doctor [--root DIR] [ID] [--json] read-only install/lifecycle diagnosis
   repair [--root DIR] [ID] [--json] repair managed drift to known-good, preserving data
-  status [--root DIR]... [--json] show managed installs (default: command + Spore roots)
+  status [--root DIR]... [--desktop ID | --global] [--json]
+                                  show managed installs (default: command + Spore roots)
   operations [--root DIR]... [--json]
                                   list manifest-declared operations from active generations
   image plan PATH [--root DIR]... [--json]
                                   build the granted WIT/provider host plan for an image Spore
   package detect|plan|install ... platform package-provider detection/plan (typed argv)
-  rollback ID [--root DIR]        switch an install back one generation
+  rollback ID [--root DIR] [--desktop ID | --global]
+                                  switch an install back one generation
   surface FILE [--size WxH] [--capture FILE.rgba]
                                   open a native surface or capture one frame
   plugin [list|verify [PATH]|inspect ID|roots|pack DIR|compose ROOT PROVIDER IMPORT OUT|compose-cached ROOT PROVIDER IMPORT OUT]
@@ -158,6 +163,42 @@ fn default_install_root(path: &std::path::Path) -> std::path::PathBuf {
     } else {
         commands
     }
+}
+
+fn desktop_scopes(
+    desktop: Option<String>,
+    desktops: Option<String>,
+    global: bool,
+) -> Result<Vec<Option<String>>> {
+    if global && (desktop.is_some() || desktops.is_some()) {
+        bail!("--global cannot be combined with --desktop or --desktops");
+    }
+    if global {
+        return Ok(vec![None]);
+    }
+    if let Some(list) = desktops {
+        let mut scopes: Vec<Option<String>> = Vec::new();
+        for item in list.split(',') {
+            let item = item.trim();
+            if item.is_empty() {
+                bail!("--desktops needs a comma-separated list of Desktop ids");
+            }
+            if scopes
+                .iter()
+                .any(|existing| existing.as_deref() == Some(item))
+            {
+                bail!("Desktop {item:?} appears twice in --desktops");
+            }
+            scopes.push(Some(item.to_owned()));
+        }
+        if scopes.is_empty() {
+            bail!("--desktops needs at least one Desktop id");
+        }
+        return Ok(scopes);
+    }
+    Ok(vec![Some(
+        desktop.unwrap_or_else(soil::install::default_desktop),
+    )])
 }
 
 #[cfg(feature = "wasi")]
@@ -306,6 +347,9 @@ fn spore_cli(args: &[String]) -> Result<()> {
 fn install_cli(args: &[String]) -> Result<()> {
     let mut path = None;
     let mut root = None;
+    let mut desktop = None;
+    let mut desktops = None;
+    let mut global = false;
     let mut allow_unsigned_dev = false;
     let mut provider_roots = Vec::new();
     let mut composition_cache = None;
@@ -317,6 +361,18 @@ fn install_cli(args: &[String]) -> Result<()> {
                     args.get(i + 1).context("--root DIR")?,
                 ));
                 i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
+                i += 2;
+            }
+            "--desktops" => {
+                desktops = Some(args.get(i + 1).context("--desktops A,B")?.clone());
+                i += 2;
+            }
+            "--global" => {
+                global = true;
+                i += 1;
             }
             "--provider-root" => {
                 provider_roots.push(std::path::PathBuf::from(
@@ -345,14 +401,30 @@ fn install_cli(args: &[String]) -> Result<()> {
     }
     let path = path.context("install needs PATH")?;
     let root = root.unwrap_or_else(|| default_install_root(&path));
-    let report = soil::install::install(soil::install::InstallOptions {
-        path,
-        root: root.clone(),
-        allow_unsigned_dev,
-        provider_roots,
-        composition_cache,
-    })?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    let scopes = desktop_scopes(desktop, desktops, global)?;
+    let mut reports = Vec::new();
+    for scope in &scopes {
+        let report = soil::install::install(soil::install::InstallOptions {
+            path: path.clone(),
+            root: root.clone(),
+            allow_unsigned_dev,
+            provider_roots: provider_roots.clone(),
+            composition_cache: composition_cache.clone(),
+            desktop: scope.clone(),
+        })
+        .with_context(|| {
+            format!(
+                "install {path:?} for {:?}",
+                scope.as_deref().unwrap_or("device scope")
+            )
+        })?;
+        reports.push(report);
+    }
+    if reports.len() == 1 {
+        println!("{}", serde_json::to_string_pretty(&reports[0])?);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&reports)?);
+    }
     reload_daemon(&root).context("installed package, but loamd did not reload")?;
     Ok(())
 }
@@ -360,6 +432,9 @@ fn install_cli(args: &[String]) -> Result<()> {
 struct LifecycleArgs {
     path: Option<std::path::PathBuf>,
     root: Option<std::path::PathBuf>,
+    desktop: Option<String>,
+    desktops: Option<String>,
+    global: bool,
     allow_unsigned_dev: bool,
     provider_roots: Vec<std::path::PathBuf>,
     composition_cache: Option<std::path::PathBuf>,
@@ -370,6 +445,9 @@ fn parse_lifecycle_args(args: &[String]) -> Result<LifecycleArgs> {
     let mut parsed = LifecycleArgs {
         path: None,
         root: None,
+        desktop: None,
+        desktops: None,
+        global: false,
         allow_unsigned_dev: false,
         provider_roots: Vec::new(),
         composition_cache: None,
@@ -383,6 +461,18 @@ fn parse_lifecycle_args(args: &[String]) -> Result<LifecycleArgs> {
                     args.get(i + 1).context("--root DIR")?,
                 ));
                 i += 2;
+            }
+            "--desktop" => {
+                parsed.desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
+                i += 2;
+            }
+            "--desktops" => {
+                parsed.desktops = Some(args.get(i + 1).context("--desktops A,B")?.clone());
+                i += 2;
+            }
+            "--global" => {
+                parsed.global = true;
+                i += 1;
             }
             "--provider-root" => {
                 parsed.provider_roots.push(std::path::PathBuf::from(
@@ -424,14 +514,24 @@ fn plan_cli(args: &[String]) -> Result<()> {
     let parsed = parse_lifecycle_args(args)?;
     let path = parsed.path.context("plan needs PATH")?;
     let root = parsed.root.unwrap_or_else(|| default_install_root(&path));
-    let plan = soil::install::plan(&soil::install::InstallOptions {
-        path,
-        root,
-        allow_unsigned_dev: parsed.allow_unsigned_dev,
-        provider_roots: parsed.provider_roots,
-        composition_cache: parsed.composition_cache,
-    })?;
-    println!("{}", serde_json::to_string_pretty(&plan)?);
+    let scopes = desktop_scopes(parsed.desktop, parsed.desktops, parsed.global)?;
+    let mut plans = Vec::new();
+    for scope in &scopes {
+        let plan = soil::install::plan(&soil::install::InstallOptions {
+            path: path.clone(),
+            root: root.clone(),
+            allow_unsigned_dev: parsed.allow_unsigned_dev,
+            provider_roots: parsed.provider_roots.clone(),
+            composition_cache: parsed.composition_cache.clone(),
+            desktop: scope.clone(),
+        })?;
+        plans.push(plan);
+    }
+    if plans.len() == 1 {
+        println!("{}", serde_json::to_string_pretty(&plans[0])?);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&plans)?);
+    }
     Ok(())
 }
 
@@ -439,14 +539,24 @@ fn update_cli(args: &[String]) -> Result<()> {
     let parsed = parse_lifecycle_args(args)?;
     let path = parsed.path.context("update needs PATH")?;
     let root = parsed.root.unwrap_or_else(|| default_install_root(&path));
-    let report = soil::install::update(soil::install::InstallOptions {
-        path,
-        root: root.clone(),
-        allow_unsigned_dev: parsed.allow_unsigned_dev,
-        provider_roots: parsed.provider_roots,
-        composition_cache: parsed.composition_cache,
-    })?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    let scopes = desktop_scopes(parsed.desktop, parsed.desktops, parsed.global)?;
+    let mut reports = Vec::new();
+    for scope in &scopes {
+        let report = soil::install::update(soil::install::InstallOptions {
+            path: path.clone(),
+            root: root.clone(),
+            allow_unsigned_dev: parsed.allow_unsigned_dev,
+            provider_roots: parsed.provider_roots.clone(),
+            composition_cache: parsed.composition_cache.clone(),
+            desktop: scope.clone(),
+        })?;
+        reports.push(report);
+    }
+    if reports.len() == 1 {
+        println!("{}", serde_json::to_string_pretty(&reports[0])?);
+    } else {
+        println!("{}", serde_json::to_string_pretty(&reports)?);
+    }
     reload_daemon(&root).context("updated package, but loamd did not reload")?;
     Ok(())
 }
@@ -481,7 +591,11 @@ fn uninstall_cli(args: &[String]) -> Result<()> {
             first
         }
     };
-    let report = soil::install::uninstall(&root, &id)?;
+    let report = if parsed.global {
+        soil::install::uninstall_device(&root, &id)?
+    } else {
+        soil::install::uninstall_scoped(&root, &id, parsed.desktop.as_deref())?
+    };
     println!("{}", serde_json::to_string_pretty(&report)?);
     reload_daemon(&root).context("uninstalled package, but loamd did not reload")?;
     Ok(())
@@ -742,6 +856,8 @@ fn image_cli(args: &[String]) -> Result<()> {
 
 fn status_cli(args: &[String]) -> Result<()> {
     let mut roots = Vec::new();
+    let mut desktop = None;
+    let mut global = false;
     let mut json = false;
     let mut i = 0;
     while i < args.len() {
@@ -751,6 +867,14 @@ fn status_cli(args: &[String]) -> Result<()> {
                     args.get(i + 1).context("--root DIR")?,
                 ));
                 i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
+                i += 2;
+            }
+            "--global" => {
+                global = true;
+                i += 1;
             }
             "--json" => {
                 json = true;
@@ -762,7 +886,16 @@ fn status_cli(args: &[String]) -> Result<()> {
     if roots.is_empty() {
         roots = default_roots();
     }
-    let report = soil::install::status_roots(&roots)?;
+    if global && desktop.is_some() {
+        bail!("--global cannot be combined with --desktop");
+    }
+    let mut report = match desktop.as_deref() {
+        Some(desktop) => soil::install::status_for_desktop(&roots, desktop)?,
+        None => soil::install::status_roots(&roots)?,
+    };
+    if global {
+        report.installs.retain(|record| record.desktop.is_none());
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
@@ -774,13 +907,14 @@ fn status_cli(args: &[String]) -> Result<()> {
         return Ok(());
     }
     println!(
-        "{:<24} {:<12} {:<20} {:>5}  ROOT",
-        "ID", "VERSION", "PACKAGE", "WARM"
+        "{:<24} {:<12} {:<12} {:<20} {:>5}  ROOT",
+        "ID", "DESKTOP", "VERSION", "PACKAGE", "WARM"
     );
     for record in &report.installs {
         println!(
-            "{:<24} {:<12} {:<20} {:>5}  {}",
+            "{:<24} {:<12} {:<12} {:<20} {:>5}  {}",
             record.id,
+            record.desktop.as_deref().unwrap_or("-"),
             record.version,
             record.package,
             if record.warm { "yes" } else { "no" },
@@ -859,6 +993,8 @@ fn operations_cli(args: &[String]) -> Result<()> {
 fn rollback_cli(args: &[String]) -> Result<()> {
     let mut id = None;
     let mut root = None;
+    let mut desktop = None;
+    let mut global = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -868,6 +1004,14 @@ fn rollback_cli(args: &[String]) -> Result<()> {
                 ));
                 i += 2;
             }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
+                i += 2;
+            }
+            "--global" => {
+                global = true;
+                i += 1;
+            }
             other if other.starts_with('-') => bail!("unknown rollback option {other}"),
             other => {
                 if id.replace(other.to_string()).is_some() {
@@ -876,6 +1020,9 @@ fn rollback_cli(args: &[String]) -> Result<()> {
                 i += 1;
             }
         }
+    }
+    if global && desktop.is_some() {
+        bail!("--global cannot be combined with --desktop");
     }
     let id = id.context("rollback needs ID")?;
     let root = match root {
@@ -900,7 +1047,11 @@ fn rollback_cli(args: &[String]) -> Result<()> {
             first
         }
     };
-    let report = soil::install::rollback(&root, &id)?;
+    let report = if global {
+        soil::install::rollback_device(&root, &id)?
+    } else {
+        soil::install::rollback_scoped(&root, &id, desktop.as_deref())?
+    };
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }

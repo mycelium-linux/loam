@@ -23,7 +23,7 @@ fn usage() -> &'static str {
                      [--arcade-first-frame-timeout-ms N] [--arcade-reconnect-grace-ms N]
                      [--arcade-quit-grace-ms N]
        loamd start COMMAND [ARGS...] [--id ID] [--context ID] [--socket PATH]
-       loamd install plan|apply|update PATH [--root DIR] [--allow-unsigned-dev] [--provider-root DIR]... [--socket PATH]
+       loamd install plan|apply|update PATH [--root DIR] [--desktop ID | --global] [--allow-unsigned-dev] [--provider-root DIR]... [--socket PATH]
        loamd install uninstall ID [--root DIR] [--socket PATH]
        loamd image plan SPORE [--socket PATH]
        loamd image start SPORE [--id ID] [--context ID] [--socket PATH]
@@ -557,6 +557,8 @@ fn parse_image(args: &[String]) -> Result<(PathBuf, Request)> {
 fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
     let mut socket = daemon::default_socket();
     let mut root = None;
+    let mut desktop = None;
+    let mut global = false;
     let mut allow_unsigned_dev = false;
     let mut provider_roots = Vec::new();
     let mut positional = Vec::new();
@@ -570,6 +572,14 @@ fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
             "--root" => {
                 root = Some(args.get(i + 1).context("--root DIR")?.clone());
                 i += 2;
+            }
+            "--desktop" => {
+                desktop = Some(args.get(i + 1).context("--desktop ID")?.clone());
+                i += 2;
+            }
+            "--global" => {
+                global = true;
+                i += 1;
             }
             "--allow-unsigned-dev" => {
                 allow_unsigned_dev = true;
@@ -588,6 +598,12 @@ fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
         }
     }
     let action = positional.first().map(String::as_str).unwrap_or("plan");
+    if global && desktop.is_some() {
+        bail!("--global cannot be combined with --desktop");
+    }
+    if !global && desktop.is_none() && matches!(action, "plan" | "apply" | "update") {
+        desktop = Some(soil::install::default_desktop());
+    }
     let request = match action {
         "plan" | "apply" | "update" => {
             let path = positional
@@ -598,18 +614,21 @@ fn parse_install(args: &[String]) -> Result<(PathBuf, Request)> {
                 "plan" => Request::InstallPlan {
                     path,
                     root,
+                    desktop,
                     allow_unsigned_dev,
                     provider_roots,
                 },
                 "apply" => Request::InstallApply {
                     path,
                     root,
+                    desktop,
                     allow_unsigned_dev,
                     provider_roots,
                 },
                 _ => Request::InstallUpdate {
                     path,
                     root,
+                    desktop,
                     allow_unsigned_dev,
                     provider_roots,
                 },

@@ -1771,6 +1771,22 @@ pub fn roots(command_root: impl AsRef<Path>) -> Vec<PathBuf> {
     vec![command_root, spores]
 }
 
+/// Add one Desktop's binding views in front of each device root. Device/global
+/// packages remain the fallback at the root itself; another Desktop's view is
+/// never scanned for this invocation.
+#[must_use]
+pub fn desktop_roots(roots: &[PathBuf], desktop: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for root in roots {
+        let view = root.join("desktops").join(desktop);
+        if view.is_dir() {
+            out.push(view);
+        }
+        out.push(root.clone());
+    }
+    out
+}
+
 fn slug(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64

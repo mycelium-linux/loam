@@ -137,6 +137,8 @@ pub enum Request {
         #[serde(default)]
         root: Option<String>,
         #[serde(default)]
+        desktop: Option<String>,
+        #[serde(default)]
         allow_unsigned_dev: bool,
         #[serde(default)]
         provider_roots: Vec<String>,
@@ -146,6 +148,8 @@ pub enum Request {
         #[serde(default)]
         root: Option<String>,
         #[serde(default)]
+        desktop: Option<String>,
+        #[serde(default)]
         allow_unsigned_dev: bool,
         #[serde(default)]
         provider_roots: Vec<String>,
@@ -154,6 +158,8 @@ pub enum Request {
         path: String,
         #[serde(default)]
         root: Option<String>,
+        #[serde(default)]
+        desktop: Option<String>,
         #[serde(default)]
         allow_unsigned_dev: bool,
         #[serde(default)]
@@ -1753,21 +1759,24 @@ impl Daemon {
             Request::InstallPlan {
                 path,
                 root,
+                desktop,
                 allow_unsigned_dev,
                 provider_roots,
-            } => self.install_plan(path, root, allow_unsigned_dev, provider_roots),
+            } => self.install_plan(path, root, desktop, allow_unsigned_dev, provider_roots),
             Request::InstallApply {
                 path,
                 root,
+                desktop,
                 allow_unsigned_dev,
                 provider_roots,
-            } => self.install_apply(path, root, allow_unsigned_dev, provider_roots),
+            } => self.install_apply(path, root, desktop, allow_unsigned_dev, provider_roots),
             Request::InstallUpdate {
                 path,
                 root,
+                desktop,
                 allow_unsigned_dev,
                 provider_roots,
-            } => self.install_update(path, root, allow_unsigned_dev, provider_roots),
+            } => self.install_update(path, root, desktop, allow_unsigned_dev, provider_roots),
             Request::InstallUninstall { id, root } => self.install_uninstall(id, root),
             Request::SurfaceList => self.surface_list(),
             Request::SurfaceStart {
@@ -2728,6 +2737,7 @@ impl Daemon {
         &self,
         path: String,
         root: Option<String>,
+        desktop: Option<String>,
         allow_unsigned_dev: bool,
         provider_roots: Vec<String>,
     ) -> crate::install::InstallOptions {
@@ -2738,6 +2748,7 @@ impl Daemon {
             allow_unsigned_dev,
             provider_roots: provider_roots.into_iter().map(PathBuf::from).collect(),
             composition_cache: None,
+            desktop,
         }
     }
 
@@ -2745,10 +2756,11 @@ impl Daemon {
         &self,
         path: String,
         root: Option<String>,
+        desktop: Option<String>,
         allow_unsigned_dev: bool,
         provider_roots: Vec<String>,
     ) -> Value {
-        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots);
+        let options = self.install_options(path, root, desktop, allow_unsigned_dev, provider_roots);
         match crate::install::plan(&options) {
             Ok(plan) => match serde_json::to_value(plan) {
                 Ok(plan) => ok(plan),
@@ -2762,10 +2774,17 @@ impl Daemon {
         &self,
         path: String,
         root: Option<String>,
+        desktop: Option<String>,
         allow_unsigned_dev: bool,
         provider_roots: Vec<String>,
     ) -> Value {
-        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots.clone());
+        let options = self.install_options(
+            path,
+            root,
+            desktop,
+            allow_unsigned_dev,
+            provider_roots.clone(),
+        );
         let root = options.root.clone();
         match crate::install::install(options) {
             Ok(report) => {
@@ -2788,10 +2807,11 @@ impl Daemon {
         &self,
         path: String,
         root: Option<String>,
+        desktop: Option<String>,
         allow_unsigned_dev: bool,
         provider_roots: Vec<String>,
     ) -> Value {
-        let options = self.install_options(path, root, allow_unsigned_dev, provider_roots);
+        let options = self.install_options(path, root, desktop, allow_unsigned_dev, provider_roots);
         let root = options.root.clone();
         match crate::install::update(options) {
             Ok(report) => {

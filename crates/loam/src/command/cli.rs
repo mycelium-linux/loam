@@ -70,6 +70,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     let mut unibus_config: Option<PathBuf> = None;
     // Nothing is inherited: a command gets exactly the variables a caller names.
     let mut env = Vec::new();
+    let mut desktop: Option<String> = None;
     let mut list = false;
     let mut shims = false;
     let mut warm = false;
@@ -81,6 +82,21 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
         match args[i].as_str() {
             "--root" => {
                 roots.push(PathBuf::from(args.get(i + 1).context("--root DIR")?));
+                i += 2;
+            }
+            "--desktop" => {
+                let value = args.get(i + 1).context("--desktop ID")?.clone();
+                if value.is_empty()
+                    || value.len() > 64
+                    || value == "."
+                    || value == ".."
+                    || !value
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+                {
+                    bail!("invalid Desktop id {value:?}");
+                }
+                desktop = Some(value);
                 i += 2;
             }
             "--dir" => {
@@ -190,6 +206,14 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     } else {
         roots
     };
+    let desktop = desktop
+        .or_else(|| {
+            std::env::var("MUSH_DESKTOP")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or_else(|| "personal".to_owned());
+    let roots = crate::command::desktop_roots(&roots, &desktop);
     let registry = CommandRegistry::scan_roots(&roots)?;
     // A package that could not be read is worth saying out loud, but it is not a
     // reason to refuse the commands that did load.
@@ -241,7 +265,7 @@ fn run_as(args: Vec<String>, subcommand: &[&str]) -> Result<i32> {
     }
     let Some(name) = args.get(i).cloned() else {
         bail!(
-            "usage: loam run [--root DIR]... [--workspace DIR] [--env NAME=VALUE]... [--env-from NAME]... [--stream] [--list] NAME [ARGS...]\n       loam run [--root DIR]... shims [--dir DIR] [--prune]\n       loam run [--root DIR]... warm"
+            "usage: loam run [--root DIR]... [--desktop ID] [--workspace DIR] [--env NAME=VALUE]... [--env-from NAME]... [--stream] [--list] NAME [ARGS...]\n       loam run [--root DIR]... [--desktop ID] shims [--dir DIR] [--prune]\n       loam run [--root DIR]... [--desktop ID] warm"
         );
     };
     let entry = registry.get(&name).context("unknown command")?.clone();
