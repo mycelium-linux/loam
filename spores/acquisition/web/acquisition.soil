@@ -1,0 +1,436 @@
+; SPDX-License-Identifier: MIT OR Apache-2.0
+; Acquisition — Soil/Mu server-rendered manager.
+;
+; Canonical Loam passes the live `fungos.acquisition.ui.v1` projection as the
+; first argument. There is no browser application state or independent queue:
+; layout, jobs, profile health, validation and forms are Soil/Mu; the tiny
+; acquisition-bindings.js script only maps drop/paste/file input and explicit
+; confirmation onto the existing form.
+
+(defun acq/or (value fallback)
+  (if (nil? value) fallback value))
+
+(defun acq/key-name (value)
+  (string-replace (str value) ":" ""))
+
+(defun acq/get (object name)
+  (if (nil? object)
+      nil
+      (if (= (acq/key-name (first (first object))) (acq/key-name name))
+          (nth 1 (first object))
+          (acq/get (rest object) name))))
+
+(defun acq/str (value)
+  (if (nil? value) "" (str value)))
+
+(defun acq/num (value)
+  (if (nil? value) 0 value))
+
+(defun acq/count (value)
+  (if (nil? value) 0 (length value)))
+
+(defun acq/join (values separator)
+  (if (nil? values)
+      ""
+      (if (nil? (rest values))
+          (acq/str (first values))
+          (str (acq/str (first values)) separator (acq/join (rest values) separator)))))
+
+(defun acq/phase-label (phase)
+  (cond
+    ((= phase "queued") "QUEUED")
+    ((= phase "fetching-metadata") "FETCHING METADATA")
+    ((= phase "downloading") "DOWNLOADING")
+    ((= phase "verifying") "VERIFYING")
+    ((= phase "complete") "COMPLETE")
+    ((= phase "paused") "PAUSED")
+    ((= phase "cancelled") "CANCELLED")
+    ((= phase "failed") "FAILED")
+    (else "UNKNOWN")))
+
+(defun acq/phase-tone (phase)
+  (cond
+    ((= phase "complete") "good")
+    ((= phase "failed") "bad")
+    ((= phase "paused") "warn")
+    ((= phase "cancelled") "neutral")
+    (else "owned")))
+
+(defun acq/transport-label (job)
+  (let ((provenance (acq/get job :provenance)))
+    (acq/str (acq/or (acq/get provenance :transport_profile) "direct"))))
+
+(defun acq/transport-health (job)
+  (let ((provenance (acq/get job :provenance)))
+    (let ((transport (acq/str (acq/or (acq/get provenance :transport_profile) "direct")))
+          (health (acq/str (acq/or (acq/get provenance :source_health) "unverified"))))
+      (if (or (= transport "protected") (= transport "vpn") (= transport "vpn-qualified"))
+          (str "fail-closed · " health)
+          health))))
+
+(defun acq/is-terminal (phase)
+  (or (= phase "complete") (= phase "cancelled") (= phase "failed")))
+
+(defun acq/action-form (id action label variant)
+  (el "form" (list (attr :method "post")
+                   (attr :action (str "/acquisition/job/" id "/" action))
+                   (attr :class "acq-inline-form"))
+    (list
+      (el "button" (list (attr :type "submit")
+                         (attr :class (str "ui-button " (if (= variant "primary") "ui-button-primary" (if (= variant "danger") "ui-button-danger" ""))))
+                         (attr :data-acq-action action)
+                         (attr :data-job-id id))
+        (list (txt label))))))
+
+(defun acq/job-actions (job)
+  (let ((id (acq/str (field job :id)))
+        (phase (acq/str (or (field job :phase) "queued"))))
+    (el "div" (list (attr :class "acq-actions"))
+      (list
+        (if (or (= phase "downloading") (= phase "fetching-metadata") (= phase "verifying") (= phase "queued"))
+            (acq/action-form id "pause" "Pause" "neutral")
+            nil)
+        (if (= phase "paused")
+            (acq/action-form id "resume" "Resume" "primary")
+            nil)
+        (if (acq/is-terminal phase)
+            nil
+            (acq/action-form id "cancel" "Cancel" "danger"))))))
+
+(defun acq/progress-cell (job)
+  (let ((downloaded (acq/num (field job :downloaded_bytes)))
+        (total (acq/num (field job :total_bytes)))
+        (verified (acq/str (acq/or (field job :verified_pieces) 0)))
+        (pieces (acq/str (acq/or (field job :piece_count) 0))))
+    (el "div" (list (attr :class "acq-progress-cell"))
+      (list
+        (el "progress" (list (attr :max total) (attr :value downloaded)) nil)
+        (el "span" (list (attr :class "acq-small"))
+          (list (txt (str (acq/str downloaded) " / " (acq/str total) " bytes · pieces " verified "/" pieces))))))))
+
+(defun acq/name-cell (job)
+  (let ((id (acq/str (field job :id)))
+        (name (acq/str (acq/or (field job :name) (field job :id)))))
+    (el "div" (list (attr :class "acq-name-cell"))
+      (list
+        (el "a" (list (attr :href (str "/job/" id))) (list (txt name)))
+        (el "code" (list (attr :class "acq-hash")) (list (txt id)))))))
+
+(defun acq/job-row (job)
+  (let ((phase (acq/str (acq/or (field job :phase) "queued")))
+        (durability (acq/str (acq/or (acq/get (acq/get job :provenance) :durability) "d1")))
+        (peers (acq/str (acq/or (field job :peers_connected) 0))))
+    (list
+      (acq/name-cell job)
+      (el "div" nil (list (ui/badge (acq/phase-label phase) (acq/phase-tone phase))))
+      (acq/progress-cell job)
+      (el "div" (list (attr :class "acq-small"))
+        (list (txt (str "peers " peers " · " (acq/transport-label job) " · " durability)))) 
+      (acq/job-actions job))))
+
+(defun acq/jobs-section (data)
+  (let ((jobs (field data :jobs))
+        (total (acq/str (acq/or (field data :total) 0)))
+        (query (acq/str (field data :query)))
+        (status (acq/str (field data :status_filter))))
+    (ui/card "Queue"
+             (str "Live durable queue from the canonical acquisition sidecar. " total " job(s). No fake rows, rates or ETA: rate is shown only when the host measures it.")
+      (list
+        (el "form" (list (attr :method "get") (attr :action "/") (attr :class "acq-filter-form"))
+          (list
+            (el "input" (list (attr :type "search") (attr :name "q") (attr :value query) (attr :placeholder "Search name, id, infohash or phase")) nil)
+            (el "select" (list (attr :name "status"))
+              (list
+                (el "option" (list (attr :value "")) (list (txt "All phases")))
+                (el "option" (list (attr :value "queued")) (list (txt "Queued")))
+                (el "option" (list (attr :value "downloading")) (list (txt "Downloading")))
+                (el "option" (list (attr :value "verifying")) (list (txt "Verifying")))
+                (el "option" (list (attr :value "paused")) (list (txt "Paused")))
+                (el "option" (list (attr :value "complete")) (list (txt "Complete")))
+                (el "option" (list (attr :value "failed")) (list (txt "Failed")))
+                (el "option" (list (attr :value "cancelled")) (list (txt "Cancelled")))))
+            (el "button" (list (attr :type "submit") (attr :class "ui-button")) (list (txt "Filter")))
+            (if (and (= query "") (= status "")) nil (el "a" (list (attr :href "/") (attr :class "ui-button")) (list (txt "Clear"))))))
+        (if (= (acq/count jobs) 0)
+            (ui/empty "No acquisitions match" "Paste or drop a magnet URI or choose a local .torrent above. Nothing is queued until you confirm explicitly.")
+            (ui/table
+              (list "Source" "Phase" "Progress / bytes" "Peers · profile · durability" "Controls")
+              (map 'acq/job-row jobs)))))))
+
+(defun acq/vpn-option (item)
+  (el "option" (list (attr :value (acq/str (acq/get item :id))))
+    (list (txt (str (acq/str (acq/get item :label)) " (" (acq/str (acq/get item :id)) ")")))))
+
+(defun acq/file-row (file)
+  (list
+    (acq/str (acq/get file :path))
+    (acq/str (acq/get file :length))
+    (acq/str (acq/get file :content_id))))
+
+(defun acq/add-form (data)
+  (let ((profiles (field data :profiles))
+        (vpn (acq/get profiles :vpn))
+        (vpn-profiles (acq/get vpn :profiles))
+        (vpn-available (acq/get vpn :available)))
+    (ui/card "Add acquisition"
+             "Explicit confirmation is required. Drag/drop and paste only fill the source field; no automatic job is created from clipboard or dropped text."
+      (list
+      (el "form" (list (attr :id "acquisition-add-form")
+                       (attr :method "post")
+                       (attr :action "/acquisition/add")
+                       (attr :class "acq-form"))
+        (list
+          (el "div" (list (attr :id "acquisition-drop-target") (attr :class "acq-dropzone") (attr :data-drop-target "magnet-or-torrent"))
+            (list
+              (el "label" (list (attr :for "acquisition-magnet") (attr :class "acq-label"))
+                (list (txt "Magnet URI (paste or drop as text)")))
+              (el "textarea" (list (attr :id "acquisition-magnet")
+                                   (attr :name "magnet_uri")
+                                   (attr :rows "3")
+                                   (attr :spellcheck "false")
+                                   (attr :placeholder "magnet:?xt=urn:btih:…"))
+                nil)
+              (el "div" (list (attr :class "acq-file-row"))
+                (list
+                  (el "label" (list (attr :for "acquisition-torrent-file")) (list (txt "Or local .torrent (staged to VFS, max 8 MiB)")))
+                  (el "input" (list (attr :type "file")
+                                    (attr :id "acquisition-torrent-file")
+                                    (attr :accept ".torrent,application/x-bittorrent"))
+                    nil)
+                  (el "input" (list (attr :type "hidden")
+                                    (attr :id "acquisition-torrent-base64")
+                                    (attr :name "torrent_base64"))
+                    nil)))
+              (el "p" (list (attr :id "acquisition-source-summary") (attr :class "acq-small"))
+                (list (txt "No source selected. Supported targets: paste into the magnet field, drag a magnet URI or single .torrent file onto this panel.")))))
+          (el "p" (list (attr :id "acquisition-form-error") (attr :class "acq-error") (attr :hidden #t)) nil)
+          (ui/grid
+            (list
+              (ui/field "Network profile"
+                (el "select" (list (attr :name "profile") (attr :id "acquisition-profile"))
+                  (list
+                    (el "option" (list (attr :value "direct")) (list (txt "Direct — host route")))
+                    (el "option" (list (attr :value "protected")) (list (txt "Protected — explicit tunnel interface + bind address (fail-closed)")))
+                    (el "option" (list (if vpn-available (attr :value "vpn") (attr :value "vpn") (attr :disabled #t)))
+                      (list (txt (if vpn-available "Managed VPN — configured host provider (qualified namespace required)" "Managed VPN — unavailable / fail-closed"))))))
+                (acq/str (acq/or (acq/get vpn :detail) "")))
+              (ui/field "Durability class"
+                (el "select" (list (attr :name "durability") (attr :id "acquisition-durability"))
+                  (list
+                    (el "option" (list (attr :value "d0")) (list (txt "D0 — regenerable; no durable copy promised")))
+                    (el "option" (list (attr :value "d1") (attr :selected #t)) (list (txt "D1 — readily recoverable from source")))
+                    (el "option" (list (attr :value "d2")) (list (txt "D2 — two or more independent failure domains")))
+                    (el "option" (list (attr :value "d3")) (list (txt "D3 — scarce or expensive to reacquire")))
+                    (el "option" (list (attr :value "d4")) (list (txt "D4 — irreplaceable or preservation-pinned")))))
+                "Caller-supplied provenance; no automatic availability claim.")
+              (ui/field "Destination VFS path"
+                (el "input" (list (attr :type "text") (attr :name "output_path") (attr :id "acquisition-output-path") (attr :placeholder "library/<name-or-infohash>")) nil)
+                "Relative to the acquisition VFS root; registered only after full verification.")
+              (ui/field "VPN profile id"
+                (el "select" (list (attr :name "vpn_profile") (attr :id "acquisition-vpn-profile") (if vpn-available nil (attr :disabled #t)))
+                  (list
+                    (el "option" (list (attr :value "")) (list (txt (if vpn-available "Select configured VPN profile" "No VPN profile configured"))))
+                    (if (= (acq/count vpn-profiles) 0)
+                        nil
+                        (map 'acq/vpn-option vpn-profiles))))
+                (acq/str (acq/or (acq/get vpn :detail) "")))))
+          (el "div" (list (attr :class "acq-protected-fields"))
+            (list
+              (el "p" (list (attr :class "acq-small"))
+                (list (txt "Protected profile only (fail-closed when absent or moved; never falls back to direct):")))
+              (ui/row
+                (list
+                  (ui/field "Tunnel interface" (el "input" (list (attr :type "text") (attr :name "protected_interface") (attr :placeholder "wg0")) nil) nil)
+                  (ui/field "Bind address" (el "input" (list (attr :type "text") (attr :name "protected_bind_address") (attr :placeholder "10.88.0.2")) nil) nil)
+                  (ui/field "Label" (el "input" (list (attr :type "text") (attr :name "protected_label") (attr :placeholder "protected")) nil) nil)))))
+          (el "label" (list (attr :class "acq-confirm") (attr :for "acquisition-confirm"))
+            (list
+              (el "input" (list (attr :type "checkbox") (attr :id "acquisition-confirm") (attr :name "confirm") (attr :value "1") (attr :required #t)) nil)
+              (el "span" nil (list (txt "I reviewed the source, network profile, durability class and destination, and confirm this explicit acquisition.")))))
+          (el "div" (list (attr :class "acq-actions"))
+            (list
+              (el "button" (list (attr :type "submit") (attr :id "acquisition-submit") (attr :class "ui-button ui-button-primary"))
+                (list (txt "Add acquisition explicitly")))
+              (el "span" (list (attr :class "acq-small"))
+                (list (txt "No automatic job on drop or paste. Dedupe by infohash preserves an existing job.")))))))))))
+
+(defun acq/details-section (data)
+  (let ((selected (field data :selected))
+        (selected-id (acq/str (acq/or (field data :selected_id) ""))))
+    (if (nil? selected)
+        (if (= selected-id "")
+            nil
+            (ui/error-state "Job not found" (str "No live acquisition job matches " selected-id ".")))
+        (let ((id (acq/str (field selected :id)))
+              (phase (acq/str (acq/or (field selected :phase) "queued")))
+              (provenance (acq/get selected :provenance))
+              (files (field selected :files)))
+          (ui/card (str "Details · " (acq/str (acq/or (field selected :name) id)))
+                   "Live durable journal fields only. Rate/ETA are omitted because the host does not fabricate measurements."
+            (list
+            (ui/stack
+              (list
+                (ui/row
+                  (list
+                    (ui/badge (acq/phase-label phase) (acq/phase-tone phase))
+                    (el "code" (list (attr :class "acq-hash")) (list (txt id)))
+                    (el "a" (list (attr :href "/")) (list (txt "← Back to queue")))))
+                (ui/kv
+                  (list
+                    (list "Info hash" (acq/str (field selected :info_hash)))
+                    (list "Phase" phase)
+                    (list "Bytes" (str (acq/str (acq/or (field selected :downloaded_bytes) 0)) " downloaded / " (acq/str (acq/or (field selected :total_bytes) 0)) " total"))
+                    (list "Pieces verified" (str (acq/str (acq/or (field selected :verified_pieces) 0)) " / " (acq/str (acq/or (field selected :piece_count) 0))))
+                    (list "Peers connected" (acq/str (acq/or (field selected :peers_connected) 0)))
+                    (list "Rate / ETA" "not measured by host (omitted, no fake estimate)")
+                    (list "Network profile" (acq/transport-label selected))
+                    (list "Profile / tunnel health" (acq/transport-health selected))
+                    (list "Durability" (acq/str (acq/or (acq/get provenance :durability) "—")))
+                    (list "Source kind" (acq/str (acq/or (acq/get provenance :source_kind) "—")))
+                    (list "License" (acq/str (acq/or (acq/get provenance :license) "—")))
+                    (list "Content id" (acq/str (acq/or (field selected :content_id) "—")))
+                    (list "VFS path" (acq/str (acq/or (field selected :vfs_path) "—")))
+                    (list "Detail" (acq/str (acq/or (field selected :detail) "—")))
+                    (list "Trackers" (acq/join (acq/or (acq/get provenance :trackers) nil) ", "))
+                    (list "Peers supplied/observed" (acq/join (acq/or (acq/get provenance :peers) nil) ", ")))))
+                (el "div" (list (attr :class "acq-actions"))
+                  (list (acq/job-actions selected)))
+                (if (= (acq/count files) 0)
+                    (ui/empty "No registered files yet" "Verified files are registered in the acquisition VFS only after every piece and whole-stream BLAKE3 verify.")
+                    (ui/table
+                      (list "Registered VFS file" "Length" "Content id")
+                      (map 'acq/file-row files))))))))))
+
+(defun acq/shell (data)
+  (let ((summary (field data :summary))
+        (error (field data :error))
+        (notice (field data :notice))
+        (selected-id (acq/str (acq/or (field data :selected_id) ""))))
+    (el "div" (list (attr :class "acq-shell") (attr :data-acquisition-surface "acquisition"))
+      (list
+        (el "header" (list (attr :class "acq-topbar"))
+          (list
+            (el "span" nil (list (txt "Mycelium · Acquisition · Soil/Mu")))
+            (el "span" (list (attr :class "acq-topbar-links"))
+              (list
+                (el "a" (list (attr :href "/")) (list (txt "Queue")))
+                (el "a" (list (attr :href "/api/acquisition/jobs")) (list (txt "Live JSON")))))))
+        (el "section" (list (attr :class "acq-hero"))
+          (list
+            (el "p" (list (attr :class "acq-eyebrow")) (list (txt "EXPLICIT TORRENT / MAGNET MANAGER")))
+            (el "h1" nil (list (txt "Acquisition")))
+            (el "p" (list (attr :class "acq-lede"))
+              (list (txt "One durable queue, bounded workers and verified VFS registration. Drop or paste only fills the source; nothing starts until explicit confirmation.")))
+            (el "div" (list (attr :class "acq-badges"))
+              (list
+                (ui/badge "EXPLICIT ACTION ONLY" "good")
+                (ui/badge (if (field data :sidecar_available) "SIDECAR LIVE" "SIDECAR UNAVAILABLE")
+                          (if (field data :sidecar_available) "good" "bad"))
+                (ui/badge "NO FAKE DATA" "neutral")
+                (ui/badge "FAIL-CLOSED PROFILES" "warn")
+                (if (= selected-id "") nil (ui/badge (str "SELECTED " selected-id) "owned"))))))
+        (if (nil? error)
+            nil
+            (ui/error-state "Acquisition error" (acq/str error)))
+        (if (nil? notice)
+            nil
+            (el "div" (list (attr :class "acq-notice")) (list (txt (acq/str notice)))))
+        (el "div" (list (attr :class "acq-stats"))
+          (list
+            (ui/stat "JOBS" (acq/str (acq/or (acq/get summary :jobs) 0)) "live durable queue")
+            (ui/stat "ACTIVE" (acq/str (acq/or (acq/get summary :active) 0)) "bounded worker slots")
+            (ui/stat "QUEUED" (acq/str (acq/or (acq/get summary :queued) 0)) "explicit start_pending")
+            (ui/stat "PAUSED" (acq/str (acq/or (acq/get summary :paused) 0)) "verified pieces retained")
+            (ui/stat "COMPLETE" (acq/str (acq/or (acq/get summary :complete) 0)) "VFS verified")
+            (ui/stat "FAILED" (acq/str (acq/or (acq/get summary :failed) 0)) "detail retained")))
+        (ui/stack
+          (list
+            (acq/add-form data)
+            (acq/jobs-section data)
+            (acq/details-section data)
+            (el "footer" (list (attr :class "acq-footer"))
+              (list
+                (txt "Queue state lives in the canonical acquisition state root; bytes register only in the acquisition VFS after piece SHA-1 and whole-stream BLAKE3 verification. Protected/VPN profiles never fall back to direct. Credentials and live VPN rollout remain host-owned and deferred.")
+                (el "script" (list (attr :src "/acquisition-bindings.js") (attr :defer #t)) nil)))))))))
+
+(defun acq/css ()
+  "
+:root { color-scheme:dark; --bg:#080a0c; --panel:#11161a; --panel-2:#151c22; --line:#27323c; --text:#f4f0e7; --muted:#98a4ae; --accent:#7bdbb6; --focus:#ffd27a; --good:#7bdbb6; --bad:#ff8d7a; --warn:#e7b45c; --owned:#8fb8ff; }
+* { box-sizing:border-box; }
+html { background:var(--bg); }
+body { margin:0; background:radial-gradient(1100px 620px at 12% -10%, #162522 0%, transparent 58%), radial-gradient(900px 500px at 92% 2%, #1a2028 0%, transparent 60%), var(--bg); color:var(--text); font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
+a { color:inherit; }
+.acq-shell { max-width:1400px; margin:0 auto; padding:22px 20px 72px; }
+.acq-topbar { display:flex; justify-content:space-between; gap:14px; align-items:center; margin-bottom:18px; color:var(--muted); font-size:11px; letter-spacing:.09em; text-transform:uppercase; }
+.acq-topbar-links { display:flex; flex-wrap:wrap; gap:8px; }
+.acq-topbar a { color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:7px 12px; background:#0e1216; }
+.acq-topbar a:focus, a:focus-visible, button:focus, button:focus-visible, input:focus, select:focus, textarea:focus, summary:focus { outline:4px solid var(--focus); outline-offset:2px; }
+.acq-hero { margin-bottom:16px; }
+.acq-eyebrow { margin:0 0 7px; color:var(--accent); font-size:10px; font-weight:800; letter-spacing:.18em; }
+.acq-hero h1 { margin:0; font:800 clamp(40px,5vw,68px)/.95 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.055em; }
+.acq-lede { max-width:820px; margin:12px 0 14px; color:#c9c4b7; font-size:15px; }
+.acq-badges, .acq-row, .acq-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.acq-stats { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin:0 0 18px; }
+.acq-stats .ui-stat { border:1px solid var(--line); border-radius:14px; background:#0f1418; padding:11px 12px; }
+.acq-stats .ui-stat-value { font-size:23px; }
+.acq-stats .ui-stat-label { font-size:9px; }
+.acq-stats .ui-stat small { font-size:10px; color:var(--muted); }
+.acq-notice { margin:0 0 16px; padding:11px 14px; border:1px solid #7bdbb666; border-radius:12px; background:#12231d; color:#c8f0df; font-size:13px; }
+.acq-small { color:var(--muted); font-size:11px; line-height:1.45; }
+.acq-error { color:#ffb4a8; font-size:12px; margin:0; }
+.acq-form { gap:16px; }
+.acq-label { display:block; margin-bottom:6px; color:var(--muted); font-size:12px; }
+.acq-dropzone { border:1px dashed #3a4754; border-radius:16px; padding:16px; background:linear-gradient(180deg,#10161b,#0d1216); transition:border-color .15s ease, background .15s ease; }
+.acq-dropzone.is-dragging { border-color:var(--accent); background:#11221d; }
+.acq-dropzone textarea { width:100%; min-height:76px; resize:vertical; border:1px solid var(--line); border-radius:10px; background:#0b1014; color:var(--text); padding:10px 11px; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+.acq-file-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; color:var(--muted); font-size:12px; }
+.acq-file-row input[type=file] { color:var(--muted); }
+.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:20px; overflow:hidden; }
+.ui-card-head { margin:0; padding:18px 20px 14px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#141b20,#11161a); }
+.ui-card-head h2 { font-size:20px; letter-spacing:-.03em; }
+.ui-card-head p { max-width:880px; font-size:12px; color:var(--muted); }
+.ui-card-body { padding:18px 20px; display:flex; flex-direction:column; gap:14px; }
+.ui-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+.ui-field { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12px; }
+.ui-field input, .ui-field select, .acq-filter-form input, .acq-filter-form select, .acq-protected-fields input { border:1px solid var(--line); border-radius:9px; background:#0b1014; color:var(--text); padding:8px 10px; font:inherit; }
+.ui-field small { color:var(--muted); font-size:10.5px; }
+.acq-protected-fields { border-top:1px solid #ffffff0c; padding-top:12px; }
+.acq-confirm { display:flex; align-items:flex-start; gap:9px; border:1px solid #31404c; border-radius:12px; padding:11px 12px; background:#10161b; color:#d9d4c7; font-size:12px; }
+.acq-confirm input { margin-top:2px; }
+.acq-actions { margin-top:2px; }
+.ui-button { appearance:none; border:1px solid var(--line); border-radius:999px; background:#172029; color:var(--text); padding:8px 13px; font:inherit; font-size:12px; font-weight:700; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+.ui-button-primary { background:var(--accent); border-color:transparent; color:#062017; }
+.ui-button-danger { background:#33151a; border-color:#7a2e34; color:#ffb4ac; }
+.acq-inline-form { margin:0; display:inline-flex; }
+.acq-filter-form { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.acq-filter-form input[type=search] { flex:1; min-width:200px; }
+.ui-table { width:100%; border-collapse:collapse; font-size:12px; }
+.ui-table th, .ui-table td { text-align:left; padding:10px 9px; border-bottom:1px solid var(--line); vertical-align:top; }
+.ui-table th { color:var(--muted); font-size:9.5px; letter-spacing:.09em; text-transform:uppercase; }
+.acq-name-cell { display:flex; flex-direction:column; gap:4px; min-width:160px; }
+.acq-name-cell a { color:var(--text); font-weight:700; text-decoration:none; }
+.acq-hash { color:var(--muted); font:10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+.acq-progress-cell { min-width:160px; display:flex; flex-direction:column; gap:5px; }
+.acq-progress-cell progress { width:100%; height:8px; accent-color:var(--accent); }
+.ui-progress { height:8px; border-radius:999px; background:#0a0e12; border:1px solid var(--line); overflow:hidden; }
+.ui-progress-fill { display:block; height:100%; background:var(--accent); border-radius:999px; }
+.ui-badge { display:inline-block; border-radius:999px; padding:3px 8px; font-size:9.5px; font-weight:800; letter-spacing:.04em; background:#253041; color:var(--text); }
+.ui-badge-good { background:#173b2b; color:#7ee2a8; }
+.ui-badge-warn { background:#3b2e17; color:#f5c542; }
+.ui-badge-bad { background:#3b1717; color:#ff8b8b; }
+.ui-badge-owned { background:#172b45; color:#a9caff; }
+.ui-empty, .ui-error-state { padding:22px; border:1px dashed var(--line); border-radius:12px; color:var(--muted); text-align:center; }
+.ui-empty strong, .ui-error-state strong { display:block; color:var(--text); margin-bottom:4px; }
+.ui-error-state { border-color:#6e2b2b; color:#ffb4b4; background:#1a1113; }
+.acq-footer { margin-top:26px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; line-height:1.6; }
+@media (max-width: 980px) { .acq-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width: 640px) { .acq-shell { padding:16px 12px 52px; } .acq-topbar { align-items:flex-start; flex-direction:column; } .acq-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ui-table { display:block; overflow-x:auto; } }
+")
+
+(defun main ()
+  (let ((args (cli-args)))
+    (let ((data (json-decode (string-join args ""))))
+      (println
+        (render-page "Acquisition · Mycelium"
+          (str (ui/base-css) (acq/css))
+          (acq/shell data))))))

@@ -59,6 +59,8 @@ pub(crate) fn wasmtime_config() -> wasmtime::Config {
 }
 
 #[cfg(all(unix, feature = "wasi"))]
+pub mod acquisition;
+#[cfg(all(unix, feature = "wasi"))]
 pub mod arcade_art;
 #[cfg(all(unix, feature = "wasi"))]
 pub mod arcade_library;

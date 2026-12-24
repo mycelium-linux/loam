@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acquisition · Mycelium</title>
+<style>
+body { margin: 0; }
+
+:root { --ui-bg:#0d1014; --ui-panel:#161b22; --ui-line:#28313d; --ui-text:#e6edf3; --ui-muted:#8b98a8; --ui-accent:#f5c542; --ui-info:#58a6ff; --ui-danger:#f85149; --ui-radius:14px; }
+.ui-stack { display:flex; flex-direction:column; gap:14px; }
+.ui-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.ui-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+.ui-card { background:linear-gradient(180deg,#1a2029,var(--ui-panel)); border:1px solid var(--ui-line); border-radius:var(--ui-radius); padding:20px; }
+.ui-card-head { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom:14px; }
+.ui-card h2 { margin:0; font-size:20px; letter-spacing:-.02em; }
+.ui-card p { margin:5px 0; color:var(--ui-muted); }
+.ui-kicker { margin:0 0 6px; color:var(--ui-accent); font-size:11px; letter-spacing:.16em; text-transform:uppercase; }
+.ui-muted { color:var(--ui-muted); }
+.ui-badge { display:inline-block; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; background:#253041; color:var(--ui-text); }
+.ui-badge-good { background:#173b2b; color:#7ee2a8; }
+.ui-badge-warn { background:#3b2e17; color:#f5c542; }
+.ui-badge-bad { background:#3b1717; color:#ff8b8b; }
+.ui-button { appearance:none; border:1px solid var(--ui-line); border-radius:10px; background:#1d2530; color:var(--ui-text); padding:9px 13px; font:inherit; cursor:pointer; text-decoration:none; display:inline-block; }
+.ui-button-primary { background:var(--ui-accent); border-color:var(--ui-accent); color:#101216; font-weight:700; }
+.ui-button-danger { background:#3b1717; border-color:#6e2b2b; color:#ffb4b4; }
+.ui-form { display:flex; flex-direction:column; gap:14px; }
+.ui-field { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--ui-muted); }
+.ui-field input, .ui-field textarea, .ui-field select { border:1px solid var(--ui-line); border-radius:9px; background:#0f141b; color:var(--ui-text); padding:9px 11px; font:inherit; }
+.ui-field textarea { min-height:96px; resize:vertical; }
+.ui-table { width:100%; border-collapse:collapse; font-size:14px; }
+.ui-table th, .ui-table td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--ui-line); }
+.ui-table th { color:var(--ui-muted); font-size:11px; letter-spacing:.08em; text-transform:uppercase; }
+.ui-kv { display:grid; grid-template-columns:minmax(100px,auto) 1fr; gap:8px 18px; margin:0; }
+.ui-kv dt { color:var(--ui-muted); }
+.ui-kv dd { margin:0; }
+.ui-stat { display:flex; flex-direction:column; gap:2px; }
+.ui-stat-value { font-size:28px; font-weight:700; letter-spacing:-.04em; }
+.ui-stat-label { color:var(--ui-muted); font-size:12px; text-transform:uppercase; letter-spacing:.1em; }
+.ui-progress { height:9px; border-radius:999px; background:#0f141b; border:1px solid var(--ui-line); overflow:hidden; }
+.ui-progress-fill { display:block; height:100%; background:var(--ui-accent); border-radius:999px; }
+.ui-cover { position:relative; width:100%; aspect-ratio:1; border-radius:12px; overflow:hidden; background:#0f141b; border:1px solid var(--ui-line); display:grid; place-items:center; }
+.ui-cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.ui-cover-fallback { font-size:42px; font-weight:800; color:#3b4657; letter-spacing:-.06em; }
+.ui-empty, .ui-error-state { padding:28px; border:1px dashed var(--ui-line); border-radius:12px; color:var(--ui-muted); text-align:center; }
+.ui-error-state { border-color:#6e2b2b; color:#ffb4b4; background:#1a1113; }
+.ui-skeleton { display:flex; flex-direction:column; gap:8px; }
+.ui-skeleton-line { height:11px; border-radius:6px; background:linear-gradient(90deg,#1c2430,#2a3544,#1c2430); background-size:200% 100%; animation:ui-shimmer 1.4s ease-in-out infinite; }
+.ui-skeleton-line:nth-child(2n) { width:78%; }
+.ui-sparkline { width:100%; height:34px; overflow:visible; }
+@keyframes ui-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+@media (prefers-reduced-motion:reduce) { .ui-skeleton-line { animation:none; } }
+
+:root { color-scheme:dark; --bg:#080a0c; --panel:#11161a; --panel-2:#151c22; --line:#27323c; --text:#f4f0e7; --muted:#98a4ae; --accent:#7bdbb6; --focus:#ffd27a; --good:#7bdbb6; --bad:#ff8d7a; --warn:#e7b45c; --owned:#8fb8ff; }
+* { box-sizing:border-box; }
+html { background:var(--bg); }
+body { margin:0; background:radial-gradient(1100px 620px at 12% -10%, #162522 0%, transparent 58%), radial-gradient(900px 500px at 92% 2%, #1a2028 0%, transparent 60%), var(--bg); color:var(--text); font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; }
+a { color:inherit; }
+.acq-shell { max-width:1400px; margin:0 auto; padding:22px 20px 72px; }
+.acq-topbar { display:flex; justify-content:space-between; gap:14px; align-items:center; margin-bottom:18px; color:var(--muted); font-size:11px; letter-spacing:.09em; text-transform:uppercase; }
+.acq-topbar-links { display:flex; flex-wrap:wrap; gap:8px; }
+.acq-topbar a { color:var(--accent); text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:7px 12px; background:#0e1216; }
+.acq-topbar a:focus, a:focus-visible, button:focus, button:focus-visible, input:focus, select:focus, textarea:focus, summary:focus { outline:4px solid var(--focus); outline-offset:2px; }
+.acq-hero { margin-bottom:16px; }
+.acq-eyebrow { margin:0 0 7px; color:var(--accent); font-size:10px; font-weight:800; letter-spacing:.18em; }
+.acq-hero h1 { margin:0; font:800 clamp(40px,5vw,68px)/.95 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif; letter-spacing:-.055em; }
+.acq-lede { max-width:820px; margin:12px 0 14px; color:#c9c4b7; font-size:15px; }
+.acq-badges, .acq-row, .acq-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.acq-stats { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; margin:0 0 18px; }
+.acq-stats .ui-stat { border:1px solid var(--line); border-radius:14px; background:#0f1418; padding:11px 12px; }
+.acq-stats .ui-stat-value { font-size:23px; }
+.acq-stats .ui-stat-label { font-size:9px; }
+.acq-stats .ui-stat small { font-size:10px; color:var(--muted); }
+.acq-notice { margin:0 0 16px; padding:11px 14px; border:1px solid #7bdbb666; border-radius:12px; background:#12231d; color:#c8f0df; font-size:13px; }
+.acq-small { color:var(--muted); font-size:11px; line-height:1.45; }
+.acq-error { color:#ffb4a8; font-size:12px; margin:0; }
+.acq-form { gap:16px; }
+.acq-label { display:block; margin-bottom:6px; color:var(--muted); font-size:12px; }
+.acq-dropzone { border:1px dashed #3a4754; border-radius:16px; padding:16px; background:linear-gradient(180deg,#10161b,#0d1216); transition:border-color .15s ease, background .15s ease; }
+.acq-dropzone.is-dragging { border-color:var(--accent); background:#11221d; }
+.acq-dropzone textarea { width:100%; min-height:76px; resize:vertical; border:1px solid var(--line); border-radius:10px; background:#0b1014; color:var(--text); padding:10px 11px; font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+.acq-file-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; color:var(--muted); font-size:12px; }
+.acq-file-row input[type=file] { color:var(--muted); }
+.ui-card { padding:0; background:var(--panel); border:1px solid var(--line); border-radius:20px; overflow:hidden; }
+.ui-card-head { margin:0; padding:18px 20px 14px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#141b20,#11161a); }
+.ui-card-head h2 { font-size:20px; letter-spacing:-.03em; }
+.ui-card-head p { max-width:880px; font-size:12px; color:var(--muted); }
+.ui-card-body { padding:18px 20px; display:flex; flex-direction:column; gap:14px; }
+.ui-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+.ui-field { display:flex; flex-direction:column; gap:5px; color:var(--muted); font-size:12px; }
+.ui-field input, .ui-field select, .acq-filter-form input, .acq-filter-form select, .acq-protected-fields input { border:1px solid var(--line); border-radius:9px; background:#0b1014; color:var(--text); padding:8px 10px; font:inherit; }
+.ui-field small { color:var(--muted); font-size:10.5px; }
+.acq-protected-fields { border-top:1px solid #ffffff0c; padding-top:12px; }
+.acq-confirm { display:flex; align-items:flex-start; gap:9px; border:1px solid #31404c; border-radius:12px; padding:11px 12px; background:#10161b; color:#d9d4c7; font-size:12px; }
+.acq-confirm input { margin-top:2px; }
+.acq-actions { margin-top:2px; }
+.ui-button { appearance:none; border:1px solid var(--line); border-radius:999px; background:#172029; color:var(--text); padding:8px 13px; font:inherit; font-size:12px; font-weight:700; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
+.ui-button-primary { background:var(--accent); border-color:transparent; color:#062017; }
+.ui-button-danger { background:#33151a; border-color:#7a2e34; color:#ffb4ac; }
+.acq-inline-form { margin:0; display:inline-flex; }
+.acq-filter-form { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.acq-filter-form input[type=search] { flex:1; min-width:200px; }
+.ui-table { width:100%; border-collapse:collapse; font-size:12px; }
+.ui-table th, .ui-table td { text-align:left; padding:10px 9px; border-bottom:1px solid var(--line); vertical-align:top; }
+.ui-table th { color:var(--muted); font-size:9.5px; letter-spacing:.09em; text-transform:uppercase; }
+.acq-name-cell { display:flex; flex-direction:column; gap:4px; min-width:160px; }
+.acq-name-cell a { color:var(--text); font-weight:700; text-decoration:none; }
+.acq-hash { color:var(--muted); font:10px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+.acq-progress-cell { min-width:160px; display:flex; flex-direction:column; gap:5px; }
+.acq-progress-cell progress { width:100%; height:8px; accent-color:var(--accent); }
+.ui-progress { height:8px; border-radius:999px; background:#0a0e12; border:1px solid var(--line); overflow:hidden; }
+.ui-progress-fill { display:block; height:100%; background:var(--accent); border-radius:999px; }
+.ui-badge { display:inline-block; border-radius:999px; padding:3px 8px; font-size:9.5px; font-weight:800; letter-spacing:.04em; background:#253041; color:var(--text); }
+.ui-badge-good { background:#173b2b; color:#7ee2a8; }
+.ui-badge-warn { background:#3b2e17; color:#f5c542; }
+.ui-badge-bad { background:#3b1717; color:#ff8b8b; }
+.ui-badge-owned { background:#172b45; color:#a9caff; }
+.ui-empty, .ui-error-state { padding:22px; border:1px dashed var(--line); border-radius:12px; color:var(--muted); text-align:center; }
+.ui-empty strong, .ui-error-state strong { display:block; color:var(--text); margin-bottom:4px; }
+.ui-error-state { border-color:#6e2b2b; color:#ffb4b4; background:#1a1113; }
+.acq-footer { margin-top:26px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; line-height:1.6; }
+@media (max-width: 980px) { .acq-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media (max-width: 640px) { .acq-shell { padding:16px 12px 52px; } .acq-topbar { align-items:flex-start; flex-direction:column; } .acq-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ui-table { display:block; overflow-x:auto; } }
+
+</style>
+</head>
+<body>
+<div class="acq-shell" data-acquisition-surface="acquisition"><header class="acq-topbar"><span>Mycelium · Acquisition · Soil/Mu</span><span class="acq-topbar-links"><a href="/">Queue</a><a href="/api/acquisition/jobs">Live JSON</a></span></header><section class="acq-hero"><p class="acq-eyebrow">EXPLICIT TORRENT / MAGNET MANAGER</p><h1>Acquisition</h1><p class="acq-lede">One durable queue, bounded workers and verified VFS registration. Drop or paste only fills the source; nothing starts until explicit confirmation.</p><div class="acq-badges"><span class="ui-badge ui-badge-good">EXPLICIT ACTION ONLY</span><span class="ui-badge ui-badge-good">SIDECAR LIVE</span><span class="ui-badge">NO FAKE DATA</span><span class="ui-badge ui-badge-warn">FAIL-CLOSED PROFILES</span></div></section><div class="acq-stats"><div class="ui-stat"><span class="ui-stat-value">0</span><span class="ui-stat-label">JOBS</span><small class="ui-muted">live durable queue</small></div><div class="ui-stat"><span class="ui-stat-value">0</span><span class="ui-stat-label">ACTIVE</span><small class="ui-muted">bounded worker slots</small></div><div class="ui-stat"><span class="ui-stat-value">0</span><span class="ui-stat-label">QUEUED</span><small class="ui-muted">explicit start_pending</small></div><div class="ui-stat"><span class="ui-stat-value">0</span><span class="ui-stat-label">PAUSED</span><small class="ui-muted">verified pieces retained</small></div><div class="ui-stat"><span class="ui-stat-value">0</span><span class="ui-stat-label">COMPLETE</span><small class="ui-muted">VFS verified</small></div><div class="ui-stat"><span class="ui-stat-value">0</span><span class="ui-stat-label">FAILED</span><small class="ui-muted">detail retained</small></div></div><div class="ui-stack"><section class="ui-card"><header class="ui-card-head"><div><h2>Add acquisition</h2><p>Explicit confirmation is required. Drag/drop and paste only fill the source field; no automatic job is created from clipboard or dropped text.</p></div></header><div class="ui-card-body"><form id="acquisition-add-form" method="post" action="/acquisition/add" class="acq-form"><div id="acquisition-drop-target" class="acq-dropzone" data-drop-target="magnet-or-torrent"><label for="acquisition-magnet" class="acq-label">Magnet URI (paste or drop as text)</label><textarea id="acquisition-magnet" name="magnet_uri" rows="3" spellcheck="false" placeholder="magnet:?xt=urn:btih:…"></textarea><div class="acq-file-row"><label for="acquisition-torrent-file">Or local .torrent (staged to VFS, max 8 MiB)</label><input type="file" id="acquisition-torrent-file" accept=".torrent,application/x-bittorrent"><input type="hidden" id="acquisition-torrent-base64" name="torrent_base64"></div><p id="acquisition-source-summary" class="acq-small">No source selected. Supported targets: paste into the magnet field, drag a magnet URI or single .torrent file onto this panel.</p></div><p id="acquisition-form-error" class="acq-error" hidden></p><div class="ui-grid"><label class="ui-field"><span>Network profile</span><select name="profile" id="acquisition-profile"><option value="direct">Direct — host route</option><option value="protected">Protected — explicit tunnel interface + bind address (fail-closed)</option><option value="vpn">Managed VPN — unavailable / fail-closed</option></select><small>not configured</small></label><label class="ui-field"><span>Durability class</span><select name="durability" id="acquisition-durability"><option value="d0">D0 — regenerable; no durable copy promised</option><option value="d1" selected>D1 — readily recoverable from source</option><option value="d2">D2 — two or more independent failure domains</option><option value="d3">D3 — scarce or expensive to reacquire</option><option value="d4">D4 — irreplaceable or preservation-pinned</option></select><small>Caller-supplied provenance; no automatic availability claim.</small></label><label class="ui-field"><span>Destination VFS path</span><input type="text" name="output_path" id="acquisition-output-path" placeholder="library/&lt;name-or-infohash&gt;"><small>Relative to the acquisition VFS root; registered only after full verification.</small></label><label class="ui-field"><span>VPN profile id</span><select name="vpn_profile" id="acquisition-vpn-profile" disabled><option value="">No VPN profile configured</option></select><small>not configured</small></label></div><div class="acq-protected-fields"><p class="acq-small">Protected profile only (fail-closed when absent or moved; never falls back to direct):</p><div class="ui-row"><label class="ui-field"><span>Tunnel interface</span><input type="text" name="protected_interface" placeholder="wg0"></label><label class="ui-field"><span>Bind address</span><input type="text" name="protected_bind_address" placeholder="10.88.0.2"></label><label class="ui-field"><span>Label</span><input type="text" name="protected_label" placeholder="protected"></label></div></div><label class="acq-confirm" for="acquisition-confirm"><input type="checkbox" id="acquisition-confirm" name="confirm" value="1" required><span>I reviewed the source, network profile, durability class and destination, and confirm this explicit acquisition.</span></label><div class="acq-actions"><button type="submit" id="acquisition-submit" class="ui-button ui-button-primary">Add acquisition explicitly</button><span class="acq-small">No automatic job on drop or paste. Dedupe by infohash preserves an existing job.</span></div></form></div></section><section class="ui-card"><header class="ui-card-head"><div><h2>Queue</h2><p>Live durable queue from the canonical acquisition sidecar. 0 job(s). No fake rows, rates or ETA: rate is shown only when the host measures it.</p></div></header><div class="ui-card-body"><form method="get" action="/" class="acq-filter-form"><input type="search" name="q" value="" placeholder="Search name, id, infohash or phase"><select name="status"><option value="">All phases</option><option value="queued">Queued</option><option value="downloading">Downloading</option><option value="verifying">Verifying</option><option value="paused">Paused</option><option value="complete">Complete</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><button type="submit" class="ui-button">Filter</button></form><div class="ui-empty"><strong>No acquisitions match</strong><p>Paste or drop a magnet URI or choose a local .torrent above. Nothing is queued until you confirm explicitly.</p></div></div></section><footer class="acq-footer">Queue state lives in the canonical acquisition state root; bytes register only in the acquisition VFS after piece SHA-1 and whole-stream BLAKE3 verification. Protected/VPN profiles never fall back to direct. Credentials and live VPN rollout remain host-owned and deferred.<script src="/acquisition-bindings.js" defer></script></footer></div></div>
+</body>
+</html>
+

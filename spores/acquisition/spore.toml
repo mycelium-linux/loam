@@ -1,0 +1,218 @@
+schema = 1
+
+[spore]
+id = "dev.fungos.acquisition"
+name = "acquisition"
+version = "0.2.0"
+license = "Apache-2.0 OR MIT"
+summary = "Explicit torrent/magnet acquisition queue with Mu manager UI and verified VFS registration"
+description = "A Soil-first acquisition Spore: explicit typed add of a magnet or .torrent (bounded inline bytes or a VFS reference), persistent queue, bounded workers, pause/resume/cancel, verified VFS registration and one canonical MCP provider projection. Mere clipboard text or drag/drop never starts a job; confirmation, profile and durability D0-D4 are explicit."
+homepage = "https://github.com/mycelium-linux/loam"
+
+[docs]
+usage = ["acquisition", "acquisition --version"]
+man = "docs/man.md"
+
+[engine]
+soil = ">=0.1"
+target = "wasm32-wasip2"
+
+[module]
+path = "module.wasm"
+
+[plugin]
+sidecar = "bin/acquisition-sidecar"
+
+[launch]
+default = "web"
+surfaces = ["web"]
+
+[[surfaces]]
+name = "web"
+kind = "web"
+entry = "web/index.html"
+
+[web]
+vfs_root = "acquisition"
+template = "web/acquisition.soil"
+
+[anycast]
+name = "acquisition"
+kind = "acquisition"
+alpns = ["soil/http/1"]
+ttl_secs = 240
+
+[grants]
+"wasi:cli" = "Rust std diagnostics for the adapter entrypoint; no shell or host path access"
+"wasi:io" = "component-model stdio transport"
+"soil:vfs" = "read staged .torrent VFS references and verified acquisition entries"
+"soil:vfs-mut" = "stage dropped .torrent bytes in the acquisition VFS prefix"
+
+[denied]
+"wasi:filesystem" = ["the sidecar uses the granted VFS root, never a guest host path"]
+"soil:http" = ["network egress is owned by the bounded acquisition host, not the wasm view"]
+"soil:records" = ["queue state is a dedicated durable host journal, not a second records book"]
+
+[assets.mcp]
+path = "mcp/acquisition.provider.json"
+media_type = "application/json"
+
+[[actions]]
+id = "acquisition.add"
+title = "Add magnet explicitly"
+input = "soil:acquisition/acquisition/add-magnet@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.add_torrent"
+title = "Add .torrent explicitly"
+input = "soil:acquisition/acquisition/add-torrent@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.status"
+title = "Read acquisition status"
+input = "soil:acquisition/acquisition/status@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.list"
+title = "List acquisition queue"
+input = "soil:acquisition/acquisition/list@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = true
+
+[[actions]]
+id = "acquisition.pause"
+title = "Pause acquisition"
+input = "soil:acquisition/acquisition/job-ref@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[[actions]]
+id = "acquisition.resume"
+title = "Resume acquisition"
+input = "soil:acquisition/acquisition/job-ref@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[[actions]]
+id = "acquisition.cancel"
+title = "Cancel acquisition"
+input = "soil:acquisition/acquisition/job-ref@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[[actions]]
+id = "acquisition.start_pending"
+title = "Start queued acquisitions"
+input = "soil:acquisition/acquisition/start-pending@0.1.0"
+callers = ["human", "agent"]
+expose = ["mcp"]
+idempotent = false
+
+[[operations]]
+name = "acquisition.add"
+summary = "Explicitly add a magnet URI with profile and durability"
+input = "soil:acquisition/acquisition/add-magnet@0.1.0"
+output = "soil:acquisition/acquisition/add-result@0.1.0"
+effect = "write"
+risk = "medium"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = true
+action = "acquisition.add"
+
+[[operations]]
+name = "acquisition.add_torrent"
+summary = "Explicitly add a .torrent from bounded bytes or a VFS reference"
+input = "soil:acquisition/acquisition/add-torrent@0.1.0"
+output = "soil:acquisition/acquisition/add-result@0.1.0"
+effect = "write"
+risk = "medium"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = true
+action = "acquisition.add_torrent"
+
+[[operations]]
+name = "acquisition.status"
+summary = "Read one durable acquisition job status"
+input = "soil:acquisition/acquisition/status@0.1.0"
+output = "soil:acquisition/acquisition/status@0.1.0"
+effect = "read"
+risk = "low"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = true
+action = "acquisition.status"
+
+[[operations]]
+name = "acquisition.list"
+summary = "List durable acquisition jobs, newest first"
+input = "soil:acquisition/acquisition/list@0.1.0"
+output = "soil:acquisition/acquisition/list@0.1.0"
+effect = "read"
+risk = "low"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = true
+action = "acquisition.list"
+
+[[operations]]
+name = "acquisition.pause"
+summary = "Pause one acquisition while retaining verified pieces"
+input = "soil:acquisition/acquisition/job-ref@0.1.0"
+effect = "write"
+risk = "medium"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = false
+action = "acquisition.pause"
+
+[[operations]]
+name = "acquisition.resume"
+summary = "Resume one paused acquisition from verified pieces"
+input = "soil:acquisition/acquisition/job-ref@0.1.0"
+effect = "write"
+risk = "medium"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = false
+action = "acquisition.resume"
+
+[[operations]]
+name = "acquisition.cancel"
+summary = "Cancel one acquisition and remove partial staging"
+input = "soil:acquisition/acquisition/job-ref@0.1.0"
+effect = "write"
+risk = "medium"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = false
+action = "acquisition.cancel"
+
+[[operations]]
+name = "acquisition.start_pending"
+summary = "Explicitly drain queued jobs up to the bounded active-job limit"
+input = "soil:acquisition/acquisition/start-pending@0.1.0"
+effect = "write"
+risk = "medium"
+requires = ["soil:vfs"]
+expose = ["mcp"]
+idempotent = false
+action = "acquisition.start_pending"
+
+[presentation]
+badge = "Ac"
+color = "#4fb3a8"

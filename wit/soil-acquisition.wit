@@ -1,0 +1,133 @@
+// Typed acquisition contract: explicit torrent/magnet queue, bounded worker pool,
+// verified VFS ingest and fail-closed egress profiles. This is the single source
+// for the acquisition Spore UI/API and the outward MCP projection.
+package soil:acquisition@0.1.0;
+
+interface types {
+  type content-id = string;
+
+  enum error {
+    denied,
+    not-found,
+    invalid,
+    over-budget,
+    conflict,
+    unavailable,
+    unsupported,
+    io,
+  }
+
+  enum source-kind { torrent-file, magnet }
+
+  enum transport-profile { direct, protected, vpn }
+
+  enum durability { d0, d1, d2, d3, d4 }
+
+  enum phase {
+    queued,
+    fetching-metadata,
+    downloading,
+    verifying,
+    complete,
+    paused,
+    cancelled,
+    failed,
+  }
+
+  record protected-transport {
+    label: string,
+    network-interface: string,
+    bind-address: string,
+  }
+
+  record torrent-source {
+    /// Package-relative/staged VFS path to a .torrent file. Never a host path.
+    vfs-path: option<string>,
+    /// Bounded inline .torrent bytes (host cap: 8 MiB).
+    inline-bytes: option<list<u8>>,
+  }
+
+  record options {
+    output-path: string,
+    media-type: string,
+    expected-content-id: option<content-id>,
+    license: option<string>,
+    durability: durability,
+    independent-sources: u32,
+    seeders: option<u32>,
+    source-health: string,
+    peers: list<string>,
+    trackers: list<string>,
+    max-peers: u32,
+    transport: transport-profile,
+    /// Required when transport = protected; absence fails closed.
+    protected-transport: option<protected-transport>,
+    /// Required when transport = vpn; names a configured host proxy profile.
+    vpn-profile: option<string>,
+  }
+
+  record acquired-file {
+    path: string,
+    length: u64,
+    content-id: content-id,
+  }
+
+  record provenance {
+    source-kind: source-kind,
+    info-hash: string,
+    display-name: option<string>,
+    trackers: list<string>,
+    peers: list<string>,
+    license: option<string>,
+    durability: durability,
+    independent-sources: u32,
+    seeders: option<u32>,
+    source-health: string,
+    content-id: option<content-id>,
+    vfs-path: option<string>,
+    partial-state-path: option<string>,
+    transport-profile: string,
+    observed-at-ms: u64,
+  }
+
+  record acquisition-status {
+    id: string,
+    phase: phase,
+    info-hash: string,
+    name: string,
+    content-id: option<content-id>,
+    vfs-path: option<string>,
+    total-bytes: u64,
+    downloaded-bytes: u64,
+    verified-pieces: u32,
+    piece-count: u32,
+    peers-connected: u32,
+    detail: option<string>,
+    updated-at-ms: u64,
+    provenance: provenance,
+    files: list<acquired-file>,
+  }
+
+  record job-list {
+    jobs: list<acquisition-status>,
+    total: u32,
+    limit: u32,
+  }
+}
+
+interface acquisition {
+  use types.{error, job-list, options, torrent-source, acquisition-status};
+
+  /// Add a .torrent from bounded inline bytes or a VFS reference; never a host path.
+  add-torrent: func(source: torrent-source, options: options) -> result<string, error>;
+  add-magnet: func(uri: string, options: options) -> result<string, error>;
+  status: func(id: string) -> result<acquisition-status, error>;
+  list: func(limit: u32) -> result<job-list, error>;
+  pause: func(id: string) -> result<acquisition-status, error>;
+  resume: func(id: string) -> result<acquisition-status, error>;
+  cancel: func(id: string) -> result<acquisition-status, error>;
+  start-pending: func() -> result<u32, error>;
+}
+
+world host { import acquisition; }
+world guest { import acquisition; }

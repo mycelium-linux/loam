@@ -355,6 +355,31 @@ fn handle(
             &mut stream,
         );
     }
+    if path == "/api/acquisition" || path.starts_with("/api/acquisition/") {
+        if site.spore_id != "dev.fungos.acquisition" || !site.read_vfs || !site.writable {
+            return respond(
+                &mut stream,
+                403,
+                "application/json",
+                br#"{"error":"this surface is not the acquisition Spore or lacks soil:vfs grants"}"#,
+                origin,
+            );
+        }
+        let content_type = request
+            .headers
+            .get("content-type")
+            .map(String::as_str)
+            .unwrap_or("");
+        let (status, value) = crate::acquisition::api(
+            &site.package,
+            &request.method,
+            path,
+            query,
+            &request.body,
+            content_type,
+        );
+        return json_response(&mut stream, status, &value, origin);
+    }
     if path == "/api/arcade/library" || path.starts_with("/api/arcade/artwork/") {
         if !site.read_records || !site.read_vfs {
             return respond(
@@ -741,6 +766,25 @@ fn handle(
             origin,
         );
     }
+    if site.spore_id == "dev.fungos.acquisition"
+        && request.method == "POST"
+        && (path == "/acquisition/add"
+            || path == "/acquisition/torrent"
+            || path == "/acquisition/start_pending"
+            || path.starts_with("/acquisition/job/"))
+    {
+        if !site.read_vfs || !site.writable {
+            return respond(
+                &mut stream,
+                403,
+                "text/plain; charset=utf-8",
+                b"acquisition surface lacks soil:vfs grants\n",
+                origin,
+            );
+        }
+        let query = crate::acquisition::form_action(&site.package, path, &request.body);
+        return respond_redirect(&mut stream, &format!("/?{query}"), origin);
+    }
     if request.method == "OPTIONS" {
         return respond(&mut stream, 204, "text/plain", b"", origin);
     }
@@ -754,6 +798,38 @@ fn handle(
         );
     }
 
+    if site.spore_id == "dev.fungos.acquisition"
+        && (path == "/" || path == "/stream" || path.starts_with("/job/"))
+        && let Some(template) = site.web.as_ref().and_then(|web| web.template.as_deref())
+    {
+        let selected = path
+            .strip_prefix("/job/")
+            .map(|value| value.trim_matches('/').split('/').next().unwrap_or(""));
+        let projection = crate::acquisition::projection(&site.package, query, selected);
+        return match render_template(site, template, context, &projection) {
+            Ok(html) => respond_html(
+                &mut stream,
+                200,
+                if request.method == "HEAD" {
+                    b""
+                } else {
+                    html.as_bytes()
+                },
+                origin,
+                None,
+            ),
+            Err(error) => {
+                eprintln!("loamd: acquisition template {}: {error}", site.name);
+                respond(
+                    &mut stream,
+                    500,
+                    "text/plain; charset=utf-8",
+                    b"acquisition template unavailable\n",
+                    origin,
+                )
+            }
+        };
+    }
     if (path == "/" || path == "/stream" || path.starts_with("/title/"))
         && let Some(template) = site.web.as_ref().and_then(|web| web.template.as_deref())
     {
