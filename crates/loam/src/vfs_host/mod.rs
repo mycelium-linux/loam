@@ -1726,9 +1726,18 @@ mod tests {
         let mut vfs = Vfs::open(dir.path()).unwrap();
         // Fixture docs with known topics.
         for (name, body) in [
-            ("fixture/sailing.md", "---\ntags: [sailing]\n---\nSailing the harbor at dawn, checking tides and mooring lines on the boat."),
-            ("fixture/cooking.md", "Cooking dinner: a recipe with garlic, tomatoes and pasta for the kitchen."),
-            ("fixture/code.md", "Rust code compiles to wasm; the compiler checks types and ownership."),
+            (
+                "fixture/sailing.md",
+                "---\ntags: [sailing]\n---\nSailing the harbor at dawn, checking tides and mooring lines on the boat.",
+            ),
+            (
+                "fixture/cooking.md",
+                "Cooking dinner: a recipe with garlic, tomatoes and pasta for the kitchen.",
+            ),
+            (
+                "fixture/code.md",
+                "Rust code compiles to wasm; the compiler checks types and ownership.",
+            ),
         ] {
             vfs.put(name, body.as_bytes(), "text/markdown", Expect::Any)
                 .unwrap();
@@ -1782,7 +1791,11 @@ mod tests {
             state.entries, state.chunks, state.vectors, state.embedder, state.generation
         );
         assert!(state.vectors > 0 && state.vectors == state.chunks);
-        for query in ["sailing a boat in the harbor", "embedding provider and vector search", "cooking pasta recipe"] {
+        for query in [
+            "sailing a boat in the harbor",
+            "embedding provider and vector search",
+            "cooking pasta recipe",
+        ] {
             let page = host
                 .knn(index::KnnQuery {
                     text: query.into(),
@@ -1796,8 +1809,13 @@ mod tests {
             for hit in &page.hits {
                 eprintln!(
                     "  {} score={} chunk={:?} span={:?}..{:?} tags={:?} desktop={:?}",
-                    hit.path, hit.score, hit.chunk_id, hit.span_start, hit.span_end,
-                    hit.tags, hit.desktop
+                    hit.path,
+                    hit.score,
+                    hit.chunk_id,
+                    hit.span_start,
+                    hit.span_end,
+                    hit.tags,
+                    hit.desktop
                 );
                 assert!(hit.chunk_id.is_some() && hit.span_start.is_some());
                 assert_eq!(hit.desktop.as_deref(), Some("proof-desktop"));
