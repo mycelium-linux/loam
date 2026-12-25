@@ -1693,7 +1693,7 @@ mod tests {
             seed: 42,
             members_per_cluster: 2,
         };
-        let page = host.cluster(query.clone()).unwrap();
+        let page = host.cluster(query).unwrap();
         assert_eq!(page.clusters.len(), 2);
         assert_eq!(page.clusters.iter().map(|c| c.size).sum::<u64>(), 6);
         assert!(page.clusters.iter().all(|c| c.size == 3), "{page:?}");
@@ -1751,13 +1751,12 @@ mod tests {
                         .unwrap()
                         .to_string_lossy()
                         .replace('\\', "/");
-                    if let Ok(bytes) = std::fs::read(&path) {
-                        if vfs
+                    if let Ok(bytes) = std::fs::read(&path)
+                        && vfs
                             .put(&format!("corpus/{rel}"), &bytes, "text/plain", Expect::Any)
                             .is_ok()
-                        {
-                            files += 1;
-                        }
+                    {
+                        files += 1;
                     }
                 }
             }
