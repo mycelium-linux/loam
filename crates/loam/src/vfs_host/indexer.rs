@@ -295,8 +295,7 @@ impl SqliteIndex {
                     },
                     child_count: row.get::<_, i64>(9)?.max(0) as u64,
                     text: row.get(10)?,
-                    tags: serde_json::from_str(&row.get::<_, String>(11)?)
-                        .unwrap_or_default(),
+                    tags: serde_json::from_str(&row.get::<_, String>(11)?).unwrap_or_default(),
                 },
             ))
         })?;
@@ -555,9 +554,7 @@ impl SqliteIndex {
                 index::Mode::Substring | index::Mode::FullText => path
                     .contains(&needle)
                     .then_some((1, index::MatchSource::Path))
-                    .or_else(|| {
-                        text_offset.map(|_| (2, index::MatchSource::Text))
-                    }),
+                    .or_else(|| text_offset.map(|_| (2, index::MatchSource::Text))),
                 index::Mode::Fuzzy => fuzzy_score(&path, &needle)
                     .map(|score| (score, index::MatchSource::Path))
                     .or_else(|| {
@@ -1587,9 +1584,18 @@ mod tests {
 
     #[test]
     fn chunk_ids_are_stable_and_path_scoped() {
-        assert_eq!(chunk_id("a.txt", "blake3:x", 0), chunk_id("a.txt", "blake3:x", 0));
-        assert_ne!(chunk_id("a.txt", "blake3:x", 0), chunk_id("b.txt", "blake3:x", 0));
-        assert_ne!(chunk_id("a.txt", "blake3:x", 0), chunk_id("a.txt", "blake3:y", 0));
+        assert_eq!(
+            chunk_id("a.txt", "blake3:x", 0),
+            chunk_id("a.txt", "blake3:x", 0)
+        );
+        assert_ne!(
+            chunk_id("a.txt", "blake3:x", 0),
+            chunk_id("b.txt", "blake3:x", 0)
+        );
+        assert_ne!(
+            chunk_id("a.txt", "blake3:x", 0),
+            chunk_id("a.txt", "blake3:y", 0)
+        );
     }
 
     #[test]

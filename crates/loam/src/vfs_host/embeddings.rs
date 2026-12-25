@@ -214,8 +214,7 @@ mod tests {
 /// Resolve the host-configured embedding provider from `LOAM_INDEX_*` env.
 /// `Ok(None)` = semantic search not configured. `Err(reason)` = configured
 /// but unavailable (typed unavailable; caller keeps the host up).
-pub fn provider_from_env(
-) -> Result<Option<std::sync::Arc<dyn EmbeddingProvider>>, String> {
+pub fn provider_from_env() -> Result<Option<std::sync::Arc<dyn EmbeddingProvider>>, String> {
     let mode = std::env::var("LOAM_INDEX_EMBEDDER").unwrap_or_default();
     let model_path = std::env::var_os("LOAM_INDEX_MODEL_PATH")
         .map(std::path::PathBuf::from)

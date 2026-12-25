@@ -272,10 +272,7 @@ impl VfsHost {
         Ok(self)
     }
 
-    fn attach_embeddings(
-        &mut self,
-        embeddings: Arc<dyn EmbeddingProvider>,
-    ) -> anyhow::Result<()> {
+    fn attach_embeddings(&mut self, embeddings: Arc<dyn EmbeddingProvider>) -> anyhow::Result<()> {
         self.embeddings = Some(embeddings);
         self.embeddings_unavailable = None;
         self.refresh_embeddings()
@@ -814,10 +811,7 @@ impl index::Host for VfsHost {
         )
     }
 
-    fn cluster(
-        &mut self,
-        query: index::ClusterQuery,
-    ) -> Result<index::ClusterPage, index::Error> {
+    fn cluster(&mut self, query: index::ClusterQuery) -> Result<index::ClusterPage, index::Error> {
         self.cluster_search(&query)
     }
 
@@ -1654,8 +1648,13 @@ mod tests {
         assert_eq!(embedded.load(std::sync::atomic::Ordering::SeqCst), 2);
         // Change only b.txt; a.txt's chunk (and vector) must survive.
         let mut vfs = Vfs::open(dir.path()).unwrap();
-        vfs.put("b.txt", b"cook a different recipe", "text/plain", Expect::Any)
-            .unwrap();
+        vfs.put(
+            "b.txt",
+            b"cook a different recipe",
+            "text/plain",
+            Expect::Any,
+        )
+        .unwrap();
         drop(vfs);
         let state = host.refresh_index().unwrap();
         assert_eq!(
@@ -1711,6 +1710,122 @@ mod tests {
         let state = host.state().unwrap();
         assert_eq!(state.vectors, 6);
         assert_eq!(state.embedder.as_deref(), Some("fake:topics"));
+    }
+
+    /// Headless proof with a real vendored Model2Vec model over a real
+    /// corpus slice. Run on a build host:
+    /// `LOAM_INDEX_PROOF_MODEL=~/models/potion-base-8M
+    ///  LOAM_INDEX_PROOF_CORPUS=<dir> cargo test -p loam --lib
+    ///  proof_real_model -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs LOAM_INDEX_PROOF_MODEL + LOAM_INDEX_PROOF_CORPUS"]
+    fn proof_real_model_knn_and_cluster() {
+        let model = std::env::var("LOAM_INDEX_PROOF_MODEL").expect("model path");
+        let corpus = std::env::var("LOAM_INDEX_PROOF_CORPUS").expect("corpus dir");
+        let dir = tempfile::tempdir().unwrap();
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        // Fixture docs with known topics.
+        for (name, body) in [
+            ("fixture/sailing.md", "---\ntags: [sailing]\n---\nSailing the harbor at dawn, checking tides and mooring lines on the boat."),
+            ("fixture/cooking.md", "Cooking dinner: a recipe with garlic, tomatoes and pasta for the kitchen."),
+            ("fixture/code.md", "Rust code compiles to wasm; the compiler checks types and ownership."),
+        ] {
+            vfs.put(name, body.as_bytes(), "text/markdown", Expect::Any)
+                .unwrap();
+        }
+        // Real corpus slice: text files under the given directory.
+        let mut stack = vec![std::path::PathBuf::from(&corpus)];
+        let mut files = 0usize;
+        while let Some(path) = stack.pop() {
+            for entry in std::fs::read_dir(&path).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("md" | "txt" | "wit" | "rs" | "toml")
+                ) && files < 400
+                {
+                    let rel = path
+                        .strip_prefix(&corpus)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        if vfs
+                            .put(&format!("corpus/{rel}"), &bytes, "text/plain", Expect::Any)
+                            .is_ok()
+                        {
+                            files += 1;
+                        }
+                    }
+                }
+            }
+        }
+        drop(vfs);
+        eprintln!("proof corpus files: {files}");
+        // Production composition path: env-configured provider.
+        // SAFETY: single-threaded proof test; env is process-local here.
+        unsafe {
+            std::env::set_var("LOAM_INDEX_EMBEDDER", "model2vec");
+            std::env::set_var("LOAM_INDEX_MODEL_PATH", &model);
+            std::env::set_var("LOAM_INDEX_DESKTOP", "proof-desktop");
+        }
+        let mut host = VfsHost::open_configured(dir.path()).unwrap();
+        assert!(
+            host.embeddings_unavailable().is_none(),
+            "embedder unavailable: {:?}",
+            host.embeddings_unavailable()
+        );
+        let state = host.state().unwrap();
+        eprintln!(
+            "state: entries={} chunks={} vectors={} embedder={:?} generation={}",
+            state.entries, state.chunks, state.vectors, state.embedder, state.generation
+        );
+        assert!(state.vectors > 0 && state.vectors == state.chunks);
+        for query in ["sailing a boat in the harbor", "embedding provider and vector search", "cooking pasta recipe"] {
+            let page = host
+                .knn(index::KnnQuery {
+                    text: query.into(),
+                    parent: None,
+                    media_type_prefix: None,
+                    offset: 0,
+                    limit: 5,
+                })
+                .unwrap();
+            eprintln!("knn {query:?}:");
+            for hit in &page.hits {
+                eprintln!(
+                    "  {} score={} chunk={:?} span={:?}..{:?} tags={:?} desktop={:?}",
+                    hit.path, hit.score, hit.chunk_id, hit.span_start, hit.span_end,
+                    hit.tags, hit.desktop
+                );
+                assert!(hit.chunk_id.is_some() && hit.span_start.is_some());
+                assert_eq!(hit.desktop.as_deref(), Some("proof-desktop"));
+            }
+            assert!(!page.hits.is_empty());
+        }
+        let page = host
+            .cluster(index::ClusterQuery {
+                k: 4,
+                seed: 42,
+                members_per_cluster: 3,
+            })
+            .unwrap();
+        eprintln!("clusters k=4 seed=42 iterations={}:", page.iterations);
+        for cluster in &page.clusters {
+            eprintln!("  cluster {} size={}", cluster.id, cluster.size);
+            for member in &cluster.members {
+                eprintln!(
+                    "    {} score={} span={:?}..{:?}",
+                    member.path, member.score, member.span_start, member.span_end
+                );
+            }
+        }
+        assert_eq!(
+            page.clusters.iter().map(|c| c.size).sum::<u64>(),
+            state.vectors
+        );
     }
 
     #[test]
