@@ -1,0 +1,330 @@
+; SPDX-License-Identifier: Apache-2.0 OR MIT
+;;; check.soil — plain-Soil deterministic factory checks.
+;;; Rules are Soil data; host supplies diff manifest as data, Soil decides.
+;;; Load order: core/prelude.soil then this file. No host verbs required:
+;;; glob + regex-lite are implemented here over string-chars.
+;;; Capability: soil:check@0.1.0 (exports declared: check/run, check/verdict,
+;;; check/glob?, check/regex?, check/license-verdict)
+
+(defun check/version () "0.1.0")
+(defun check/provider () "soil:check@0.1.0")
+(defun check/capabilities ()
+  (list "glob" "regex-lite" "no-new-python-js" "license-spdx"
+        "license-deps" "wit-exports" "secrets" "dry-clone"
+        "generated-files" "prior-art-receipt" "waivers"))
+
+;;; ---- string helpers (prelude only) ----
+(defun check/chars (s) (string-chars s))
+(defun check/len (xs) (if (nil? xs) 0 (length xs)))
+(defun check/cat (a b) (string-join (list a b) ""))
+(defun check/starts? (s prefix)
+  (check/prefix? (check/chars s) (check/chars prefix)))
+(defun check/prefix? (xs ys)
+  (if (nil? ys) #t
+      (if (nil? xs) #f
+          (if (= (car xs) (car ys)) (check/prefix? (cdr xs) (cdr ys)) #f))))
+(defun check/contains? (s sub)
+  (check/contains-chars? (check/chars s) (check/chars sub)))
+(defun check/contains-chars? (xs ys)
+  (if (check/prefix? xs ys) #t
+      (if (nil? xs) #f (check/contains-chars? (cdr xs) ys))))
+(defun check/ends? (s suffix)
+  (let ((xs (check/chars s)) (ys (check/chars suffix)))
+    (if (< (check/len xs) (check/len ys)) #f
+        (check/prefix? (drop (- (check/len xs) (check/len ys)) xs) ys))))
+(defun check/ext (path)
+  (check/ext-chars (reverse (check/chars path)) (list)))
+(defun check/ext-chars (xs acc)
+  (if (nil? xs) ""
+      (if (= (car xs) "/") ""
+          (if (= (car xs) ".")
+              (string-join (cons "." acc) "")
+              (check/ext-chars (cdr xs) (cons (car xs) acc))))))
+(defun check/trim-space (s)
+  (string-join (filter (lambda (c) (not (= c " "))) (check/chars s)) ""))
+
+;;; ---- glob: * any run (incl /), ? one char, literal else ----
+(defun check/glob? (pattern s)
+  (check/glob-chars? (check/chars pattern) (check/chars s)))
+(defun check/glob-chars? (p xs)
+  (if (nil? p) (nil? xs)
+      (if (= (car p) "*")
+          (if (check/glob-chars? (cdr p) xs) #t
+              (if (nil? xs) #f (check/glob-chars? p (cdr xs))))
+          (if (nil? xs) #f
+              (if (or (= (car p) "?") (= (car p) (car xs)))
+                  (check/glob-chars? (cdr p) (cdr xs)) #f)))))
+
+;;; ---- regex-lite: . ^ $ [abc] [^a-z] \d \w \s, quantifiers * + ? ----
+;;; Search semantics (unanchored) unless ^ present. Backtracking, bounded
+;;; by input length; patterns are rule data, keep them small.
+(defun check/digit? (c) (check/contains? "0123456789" c))
+(defun check/word? (c)
+  (or (check/digit? c)
+      (check/contains? "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_" c)))
+(defun check/space? (c) (or (= c " ") (= c "\t")))
+(defun check/class? (spec c)
+  ;; spec chars inside [], leading ^ negates, a-z ranges
+  (if (and (not (nil? spec)) (= (car spec) "^"))
+      (not (check/class-pos? (cdr spec) c))
+      (check/class-pos? spec c)))
+(defun check/class-pos? (spec c)
+  (if (nil? spec) #f
+      (if (and (>= (check/len spec) 3) (= (nth 1 spec) "-"))
+          (if (and (check/char<=? (nth 0 spec) c) (check/char<=? c (nth 2 spec)))
+              #t (check/class-pos? (drop 3 spec) c))
+          (if (= (car spec) c) #t (check/class-pos? (cdr spec) c)))))
+(defun check/char<=? (a b)
+  ;; single-char strings: compare via alphabet position, fallback equality
+  (let ((alpha "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"))
+    (if (= a b) #t
+        (let ((ia (check/index-of a (check/chars alpha) 0))
+              (ib (check/index-of b (check/chars alpha) 0)))
+          (if (or (< ia 0) (< ib 0)) #f (<= ia ib))))))
+(defun check/index-of (c xs i)
+  (if (nil? xs) -1 (if (= (car xs) c) i (check/index-of c (cdr xs) (+ i 1)))))
+(defun check/atom (p)
+  ;; returns (list matcher-kind data rest-pattern)
+  (if (= (car p) "\\")
+      (list :escape (nth 1 p) (drop 2 p))
+      (if (= (car p) "[")
+          (let ((close (check/index-of "]" p 0)))
+            (list :class (take (- close 1) (drop 1 p)) (drop (+ close 1) p)))
+          (if (= (car p) ".") (list :any "" (cdr p))
+              (list :lit (car p) (cdr p))))))
+(defun check/atom? (kind data c)
+  (cond ((= kind :any) #t)
+        ((= kind :lit) (= data c))
+        ((= kind :class) (check/class? data c))
+        ((= data "d") (check/digit? c))
+        ((= data "w") (check/word? c))
+        ((= data "s") (check/space? c))
+        (else (= data c))))
+(defun check/re-match (p xs)
+  ;; match pattern chars p against prefix of xs; #t if whole pattern consumed
+  (if (nil? p) #t
+      (if (and (= (car p) "$") (nil? (cdr p))) (nil? xs)
+          (let ((a (check/atom p)))
+            (let ((kind (nth 0 a)) (data (nth 1 a)) (rest (nth 2 a)))
+              (if (and (not (nil? rest))
+                       (or (= (car rest) "*") (= (car rest) "+") (= (car rest) "?")))
+                  (check/re-quant kind data (car rest) (cdr rest) xs)
+                  (if (nil? xs) #f
+                      (if (check/atom? kind data (car xs))
+                          (check/re-match rest (cdr xs)) #f))))))))
+(defun check/re-quant (kind data q rest xs)
+  (if (= q "?")
+      (if (check/re-match rest xs) #t
+          (if (and (not (nil? xs)) (check/atom? kind data (car xs)))
+              (check/re-match rest (cdr xs)) #f))
+      ;; * or + : greedy with backtrack
+      (check/re-star kind data rest xs (if (= q "+") 1 0))))
+(defun check/re-star (kind data rest xs min-left)
+  (if (and (<= min-left 0) (check/re-match rest xs)) #t
+      (if (and (not (nil? xs)) (check/atom? kind data (car xs)))
+          (check/re-star kind data rest (cdr xs) (- min-left 1)) #f)))
+(defun check/regex? (pattern s)
+  (let ((p (check/chars pattern)) (xs (check/chars s)))
+    (if (and (not (nil? p)) (= (car p) "^"))
+        (check/re-match (cdr p) xs)
+        (check/re-search p xs))))
+(defun check/re-search (p xs)
+  (if (check/re-match p xs) #t
+      (if (nil? xs) #f (check/re-search p (cdr xs)))))
+
+;;; ---- rules as data ----
+(defun check/blocked-exts () (list ".py" ".js" ".ts" ".tsx" ".jsx" ".mjs"))
+(defun check/shim-globs ()
+  (list "*/shim/*" "shim/*" "*/blender/*" "*/host-shim/*" "*/migrations/*" ".githooks/*" "*/.githooks/*"))
+(defun check/license-allow ()
+  (list "MIT" "Apache-2.0" "BSD-2-Clause" "BSD-3-Clause" "ISC"
+        "MPL-2.0" "Zlib" "Unlicense" "CC0-1.0" "Unicode-DFS-2016"))
+(defun check/secret-patterns ()
+  ;; Boundary-anchored: unanchored "sk-" false-positived on disk-missing-/
+  ;; disk-prune- in mycelium FP measurement Dec 25. Require quote/space/
+  ;; =/:/ ( before token, or line start.
+  (list "[\"' =:(]AKIA[0-9A-Z]+"
+        "^AKIA[0-9A-Z]+"
+        "-----BEGIN [A-Z ]*PRIVATE KEY-----"
+        "[\"' =:(]ghp_[A-Za-z0-9]+"
+        "^ghp_[A-Za-z0-9]+"
+        "[\"' =:(]sk-[A-Za-z0-9]+"
+        "^sk-[A-Za-z0-9]+"
+        "[\"' =:(]xox[bap]-[A-Za-z0-9-]+"
+        "^xox[bap]-[A-Za-z0-9-]+"))
+(defun check/secret-line? (line)
+  ;; Cheap substring prefilter before regex-lite search (interpreter perf:
+  ;; 5 regex searches x 2000 added lines timed out at 30s in FP run).
+  (and (or (check/contains? line "AKIA")
+           (check/contains? line "PRIVATE KEY")
+           (check/contains? line "ghp_")
+           (check/contains? line "sk-")
+           (check/contains? line "xox"))
+       (any? (lambda (p) (check/regex? p line)) (check/secret-patterns))))
+(defun check/license-verdict (spdx)
+  ;; catalog.toml policy: GPL/AGPL excluded, LGPL review, permissive allow,
+  ;; unknown fails loud. Returns :allow :review :block :unknown
+  (cond ((check/contains? spdx "AGPL") :block)
+        ((check/contains? spdx "LGPL") :review)
+        ((check/contains? spdx "GPL") :block)
+        ((any? (lambda (ok) (check/contains? spdx ok)) (check/license-allow)) :allow)
+        (else :unknown)))
+
+;;; ---- findings ----
+;; finding = (list severity rule path message) severity :block :warn
+(defun check/finding (sev rule path msg) (list sev rule path msg))
+(defun check/new? (entry)
+  (or (= (nth 0 entry) "A")
+      (and (= (nth 0 entry) "R")
+           (not (= (check/ext (nth 1 entry)) (check/ext (nth 2 entry)))))))
+(defun check/added-for (path added)
+  (filter (lambda (a) (= (nth 0 a) path)) added))
+(defun check/entry-findings (entry added prior?)
+  (let ((status (nth 0 entry)) (path (nth 1 entry)) (is-new (check/new? entry)))
+    (append
+     (if (and is-new (any? (lambda (e) (= e (check/ext path))) (check/blocked-exts)))
+         (if (any? (lambda (g) (check/glob? g path)) (check/shim-globs))
+             (list (check/finding :warn "language-exception" path
+                     "allowlisted shim path; name exit path in PR (tenet 14)"))
+             (list (check/finding :block "no-new-python-js" path
+                     "new file in blocked language; Rust host + Soil control, edit existing or Avery waiver")))
+         (list))
+     (append
+      (if (and is-new (check/ends? path "spore.toml")
+               (not (any? (lambda (a) (check/contains? (nth 1 a) "exports"))
+                          (check/added-for path added))))
+          (list (check/finding :warn "wit-exports" path
+                  "declare [wit] exports, not only consumes"))
+          (list))
+      (append
+       (if (and is-new (or (= (check/ext path) ".rs") (= (check/ext path) ".soil"))
+                (not prior?))
+           (list (check/finding :warn "prior-art" path
+                   "new code without PRIOR-ART.md receipt; soil:index+inventory+directors before dispatch"))
+           (list))
+       (append
+        (if (and (= status "M") (check/contains? path ".generated."))
+            (list (check/finding :block "generated-files" path
+                    "hand-edit of generated file; regenerate instead"))
+            (list))
+        (check/header-findings entry added)))))))
+(defun check/header-findings (entry added)
+  (let ((path (nth 1 entry)))
+    (if (and (check/new? entry)
+             (or (= (check/ext path) ".rs") (= (check/ext path) ".soil")))
+        (let ((spdx (find (lambda (a) (check/contains? (nth 1 a) "SPDX-License-Identifier:"))
+                          (check/added-for path added))))
+          (if (nil? spdx)
+              (list (check/finding :warn "license-header" path
+                      "missing SPDX-License-Identifier header"))
+              (let ((v (check/license-verdict (nth 1 spdx))))
+                (cond ((= v :block)
+                       (list (check/finding :block "license-header" path
+                               "GPL/AGPL header excluded by standards catalog")))
+                      ((= v :review)
+                       (list (check/finding :warn "license-header" path
+                               "LGPL header needs license review")))
+                      ((= v :unknown)
+                       (list (check/finding :block "license-header" path
+                               "unknown SPDX license; fail loud, use allowlist or Avery waiver")))
+                      (else (list))))))
+        (list))))
+(defun check/line-findings (added existing)
+  (append (check/secret-findings added) (check/clone-findings added existing 0 "" #f)))
+(defun check/secret-findings (added)
+  (filter (lambda (f) (not (nil? f)))
+    (map (lambda (a)
+           (if (check/secret-line? (nth 1 a))
+               (check/finding :block "secrets" (nth 0 a)
+                 "secret-shaped added line; remove and rotate")
+               nil))
+         added)))
+(defun check/clone-findings (added existing run path reported?)
+  (if (nil? added) (list)
+      (let ((a (car added)))
+        (if (and (> (length (nth 1 a)) 12)
+                 (any? (lambda (e) (= e (nth 1 a))) existing))
+            (let ((run2 (if (= (nth 0 a) path) (+ run 1) 1)))
+              (if (and (>= run2 6) (not reported?))
+                  (cons (check/finding :block "dry-clone" (nth 0 a)
+                          ">=6 consecutive added lines duplicate existing code; reuse/extend canonical (prior-art gate)")
+                        (check/clone-findings (cdr added) existing run2 (nth 0 a) #t))
+                  (check/clone-findings (cdr added) existing run2 (nth 0 a) reported?)))
+            (check/clone-findings (cdr added) existing 0 (nth 0 a) #f)))))
+(defun check/dep-findings (deps)
+  ;; deps = (list (list "name" "SPDX") ...)
+  (filter (lambda (f) (not (nil? f)))
+    (map (lambda (d)
+           (let ((v (check/license-verdict (nth 1 d))))
+             (cond ((= v :block)
+                    (check/finding :block "license-deps" (nth 0 d)
+                      (check/cat "dependency license excluded by catalog: " (nth 1 d))))
+                   ((= v :review)
+                    (check/finding :warn "license-deps" (nth 0 d)
+                      (check/cat "LGPL dependency needs license review: " (nth 1 d))))
+                   ((= v :unknown)
+                    (check/finding :block "license-deps" (nth 0 d)
+                      (check/cat "unknown dependency license, fail loud: " (nth 1 d))))
+                   (else nil))))
+         deps)))
+
+;;; ---- waivers: (list rule glob expiry signer), expiry >= today downgrades ----
+(defun check/apply-waivers (findings waivers today)
+  (map (lambda (f)
+         (let ((w (find (lambda (w) (and (= (nth 0 w) (nth 1 f))
+                                         (check/glob? (nth 1 w) (nth 2 f))))
+                        waivers)))
+           (if (and (= (nth 0 f) :block) (not (nil? w)))
+               (if (check/date<=? today (nth 2 w))
+                   (list :waived (nth 1 f) (nth 2 f)
+                         (check/cat (nth 3 f) (check/cat " [waiver " (check/cat (nth 3 w)
+                           (check/cat " exp " (check/cat (nth 2 w) "]"))))))
+                   (list :block (nth 1 f) (nth 2 f)
+                         (check/cat (nth 3 f) (check/cat " [waiver EXPIRED " (check/cat (nth 2 w) "]")))))
+               f)))
+       findings))
+(defun check/date<=? (a b)
+  ;; ISO dates compare lexicographically via char codes in alpha order trick:
+  ;; digits and - only; compare char by char with digit index
+  (check/date-chars<=? (check/chars a) (check/chars b)))
+(defun check/date-chars<=? (xs ys)
+  (if (nil? xs) #t
+      (if (= (car xs) (car ys)) (check/date-chars<=? (cdr xs) (cdr ys))
+          (check/char<=? (car xs) (car ys)))))
+
+;;; ---- top level ----
+;; entries: (list (list status path oldpath) ...) status A M D R
+;; added:   (list (list path text) ...)
+;; waivers: (list (list rule glob expiry signer) ...)
+;; deps:    (list (list name spdx) ...)
+(defun check/run (entries added waivers prior? existing today deps)
+  (check/apply-waivers
+    (append (reduce (lambda (acc e) (append acc (check/entry-findings e added prior?)))
+                    (list) entries)
+            (append (check/line-findings added existing)
+                    (check/dep-findings deps)))
+    waivers today))
+(defun check/blocks (findings)
+  (check/len (filter (lambda (f) (= (nth 0 f) :block)) findings)))
+(defun check/sev-name (sev)
+  (cond ((= sev :block) "BLOCK") ((= sev :warn) "WARN") (else "WAIVED")))
+(defun check/verdict (findings added-count deleted-count)
+  (string-join
+    (append (map (lambda (f)
+                   (string-join (list (check/sev-name (nth 0 f)) (nth 1 f)
+                                      (check/cat (nth 2 f) ":") (nth 3 f)) " "))
+                 findings)
+            (list (string-join
+                    (list "SUMMARY"
+                          (check/cat "added-lines=" (check/num added-count))
+                          (check/cat "deleted-files=" (check/num deleted-count))
+                          (check/cat "removal-credit=" (check/num deleted-count))
+                          (check/cat "blocks=" (check/num (check/blocks findings))))
+                    " ")))
+    "\n"))
+(defun check/num (n)
+  ;; small non-negative ints only (counts)
+  (if (< n 10) (nth n (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
+      (check/cat (check/num (int (/ n 10)))
+                 (nth (- n (* 10 (int (/ n 10))))
+                      (list "0" "1" "2" "3" "4" "5" "6" "7" "8" "9")))))
