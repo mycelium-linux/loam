@@ -85,7 +85,7 @@ For a package with a compiled module, `loamd image start` now uses an in-process
 `LiveImage` store by default. It builds the same `WasiHost` used by commands and
 HTTP services, links the granted Records host, and keeps one `Store` for the
 image lifetime. `--image-runtime native` selects it explicitly;
-`--image-runtime /path/to/soil-image` keeps the external runtime for an image
+`--image-runtime /path/to/loam-image` keeps the external runtime for an image
 that needs a source interpreter.
 
 The generic `loam:image/handler` seam lets a provider select an implementation
@@ -134,3 +134,18 @@ transport. See [`live-image.md`](live-image.md). A source image may also use the
 external command runtime; both paths evaluate in the image module/command, not
 in Loam. `snapshot/restore` is explicit checkpoint/restore on the source
 interface, not an implicit replay on attach.
+
+## loam-image (default external runtime)
+
+`loam-image` (crates/loam/src/bin/loam-image.rs) is the default external
+runtime: when a source-image Spore has no compiled module and no
+`--image-runtime` is configured, loamd spawns `loam-image` from PATH.
+It is a transport, not a second evaluator: it owns one canonical
+`soil-lang --repl` child, preloads every `*.soil` file in the Spore
+directory, and speaks the JSON-line protocol above
+(`start`/`attach`, `eval`, `load`, `status`, `detach`/`stop`;
+one `{"ok":...}` response line per request). Environment from loamd:
+`LOAM_IMAGE_SPORE`, `LOAM_IMAGE_PLAN`, `LOAM_IMAGE_WORKSPACE`,
+`LOAM_IMAGE_RECORDS`, `LOAM_IMAGE_BOOK`, `LOAM_IMAGE_CONTEXT`,
+`LOAM_IMAGE_PRINCIPAL[_KIND]`. `LOAM_IMAGE_SOIL_LANG` overrides the
+soil-lang path (legacy `SOIL_IMAGE_SOIL_LANG` still honoured).

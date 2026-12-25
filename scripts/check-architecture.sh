@@ -23,7 +23,7 @@ allowed = {
     "soil-gitmyc",
     "fungos-content",
 }
-allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-vpn-netns", "loam-solidcraft", "gitmycd", "gitmyc-askpass"}
+allowed_bins = {"loam", "loam-ble-host", "loam-mcp", "loamd", "loam-vpn-netns", "loam-solidcraft", "loam-image", "gitmycd", "gitmyc-askpass"}
 forbidden = (
     "soil-lang", "soil-abi", "soil-ui", "soil-layout", "soil-scene",
     "soil-canvas", "soil-terminal", "soil-marbles", "soil-crm",

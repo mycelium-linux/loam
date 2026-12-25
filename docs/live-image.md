@@ -1,7 +1,7 @@
 # Native live image
 
 Status: first executable slice, 2026-12-05. This is the in-process image path
-used when a package has a compiled module. It does not start `soil-image` and it
+used when a package has a compiled module. It does not start `loam-image` and it
 does not add a second evaluator.
 
 ## What it is

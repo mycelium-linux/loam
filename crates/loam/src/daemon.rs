@@ -216,7 +216,7 @@ pub struct Options {
     pub records: Option<RecordsBinding>,
     pub bus: Option<Arc<dyn Bus>>,
     pub max_instances: usize,
-    /// The live Soil image runtime. `None` means use `soil-image` on PATH.
+    /// The live Soil image runtime. `None` means use `loam-image` on PATH.
     pub image_runtime: Option<PathBuf>,
     /// The native webview host. `None` means use `loam-window` on PATH.
     pub window_runtime: Option<PathBuf>,
@@ -1220,7 +1220,7 @@ struct ImageRecord {
     id: String,
     spore: String,
     plan: Value,
-    /// External `soil-image` child, when this is the legacy path.
+    /// External `loam-image` child, when this is the legacy path.
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stdout: Option<BufReader<ChildStdout>>,
@@ -2110,7 +2110,7 @@ impl Daemon {
             return ok(json!({"id": id, "view": images[&id].view()}));
         }
 
-        let runtime = explicit_runtime.unwrap_or_else(|| PathBuf::from("soil-image"));
+        let runtime = explicit_runtime.unwrap_or_else(|| PathBuf::from("loam-image"));
         let mut command = Command::new(&runtime);
         command
             .env("LOAM_IMAGE_SPORE", &spore)

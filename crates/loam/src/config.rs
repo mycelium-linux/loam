@@ -362,7 +362,7 @@ mod tests {
                 (socket "/tmp/loamd.sock")
                 (max-instances 4)
                 (roots ("/a" "/b"))
-                (image-runtime "/bin/soil-image")
+                (image-runtime "/bin/loam-image")
                 (window-runtime "/bin/loam-window")
                 (log (dir "/var/log/loam") (max-bytes 4096) (keep 2))
                 (web (listen "127.0.0.1:9000")))
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(config.roots, [PathBuf::from("/a"), PathBuf::from("/b")]);
         assert_eq!(
             config.image_runtime.as_deref(),
-            Some(Path::new("/bin/soil-image"))
+            Some(Path::new("/bin/loam-image"))
         );
         assert_eq!(
             config.window_runtime.as_deref(),
