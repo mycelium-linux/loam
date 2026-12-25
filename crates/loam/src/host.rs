@@ -496,6 +496,12 @@ impl index::Host for WasiHost {
         self.vfs.as_mut().ok_or(index::Error::Denied)?.knn(query)
     }
 
+    fn cluster(
+        &mut self,
+        query: index::ClusterQuery,
+    ) -> std::result::Result<index::ClusterPage, index::Error> {
+        self.vfs.as_mut().ok_or(index::Error::Denied)?.cluster(query)
+    }
     fn state(&mut self) -> std::result::Result<index::IndexState, index::Error> {
         self.vfs.as_mut().ok_or(index::Error::Denied)?.state()
     }

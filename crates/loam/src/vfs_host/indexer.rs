@@ -1294,7 +1294,7 @@ fn chunk_id(path: &str, content_id: &str, ordinal: usize) -> String {
 /// Never derived from the path — a citation must not invent metadata.
 fn extract_tags(text: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
-    let mut push = |raw: &str, tags: &mut Vec<String>| {
+    let push = |raw: &str, tags: &mut Vec<String>| {
         let tag = raw
             .trim()
             .trim_matches(|c| matches!(c, '[' | ']' | '"' | '\'' | '#'))
