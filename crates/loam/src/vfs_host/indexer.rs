@@ -1049,7 +1049,7 @@ impl IndexBackend for SqliteIndex {
                         ))
                     })
                     .collect();
-                index::Cluster {
+                index::ClusterGroup {
                     id: cluster_id as u32,
                     size: sizes[cluster_id],
                     members: hits,

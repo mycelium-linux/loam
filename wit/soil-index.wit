@@ -141,7 +141,7 @@ interface index {
     members-per-cluster: u32,
   }
 
-  record cluster {
+  record cluster-group {
     id: u32,
     /// Total chunks assigned to this cluster.
     size: u64,
@@ -151,7 +151,7 @@ interface index {
   }
 
   record cluster-page {
-    clusters: list<cluster>,
+    clusters: list<cluster-group>,
     /// Index generation the clusters were computed over.
     generation: u64,
     /// Lloyd iterations actually run until assignments stabilized (bounded).
