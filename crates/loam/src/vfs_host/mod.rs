@@ -79,6 +79,11 @@ pub struct VfsHost {
     hydrator: Option<Arc<dyn ContentHydrator>>,
     index: Arc<Mutex<Box<dyn IndexBackend>>>,
     embeddings: Option<Arc<dyn EmbeddingProvider>>,
+    /// Why semantic search is unavailable, when a provider was configured
+    /// but could not be loaded/reached. `knn`/`cluster` answer the typed
+    /// `unsupported` error either way; this is for operator logs/state.
+    embeddings_unavailable: Option<String>,
+    desktop: Option<String>,
     staging: PathBuf,
 }
 
@@ -103,6 +108,36 @@ pub struct VfsWriter {
 impl VfsHost {
     pub fn open(root: impl AsRef<std::path::Path>) -> anyhow::Result<Self> {
         Self::open_with_role(root, NodeRole::Full)
+    }
+
+    /// Production composition: open, then attach the host-configured
+    /// embedding provider (see `embeddings::provider_from_env` for the
+    /// `LOAM_INDEX_*` contract). A configured-but-unavailable provider
+    /// never fails the host: lexical index stays up and `knn`/`cluster`
+    /// answer typed `unsupported` until the provider is fixed.
+    pub fn open_configured(root: impl AsRef<std::path::Path>) -> anyhow::Result<Self> {
+        let mut host = Self::open(root)?;
+        match embeddings::provider_from_env() {
+            Ok(Some(provider)) => {
+                let model = provider.model_id().to_string();
+                if let Err(error) = host.attach_embeddings(provider) {
+                    eprintln!("soil index: embedder {model} unavailable: {error:#}");
+                    host.embeddings = None;
+                    host.embeddings_unavailable = Some(format!("{error:#}"));
+                }
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                eprintln!("soil index: embedder unavailable: {reason}");
+                host.embeddings_unavailable = Some(reason);
+            }
+        }
+        Ok(host)
+    }
+
+    /// Why semantic search is unavailable, when a provider was configured.
+    pub fn embeddings_unavailable(&self) -> Option<&str> {
+        self.embeddings_unavailable.as_deref()
     }
 
     /// Open with the default derived index at `<root>/.fungos/soil-index.sqlite3`.
@@ -168,11 +203,20 @@ impl VfsHost {
         }
         let staging = root.join(".fungos/staging");
         std::fs::create_dir_all(&staging).context("create VFS staging")?;
+        // The desktop citation label: explicit host label wins, else the
+        // root directory name (one index per desktop root).
+        let desktop = std::env::var("LOAM_INDEX_DESKTOP").ok().or_else(|| {
+            root.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        index.set_desktop(desktop.clone());
         Ok(Self {
             vfs: Arc::new(Mutex::new(vfs)),
             hydrator: None,
             index: Arc::new(Mutex::new(Box::new(index))),
             embeddings: None,
+            embeddings_unavailable: None,
+            desktop,
             staging,
         })
     }
@@ -224,15 +268,36 @@ impl VfsHost {
         mut self,
         embeddings: Arc<dyn EmbeddingProvider>,
     ) -> anyhow::Result<Self> {
-        self.embeddings = Some(embeddings);
-        self.refresh_embeddings()?;
+        self.attach_embeddings(embeddings)?;
         Ok(self)
+    }
+
+    fn attach_embeddings(
+        &mut self,
+        embeddings: Arc<dyn EmbeddingProvider>,
+    ) -> anyhow::Result<()> {
+        self.embeddings = Some(embeddings);
+        self.embeddings_unavailable = None;
+        self.refresh_embeddings()
     }
 
     pub fn refresh_index(&self) -> anyhow::Result<index::IndexState> {
         self.refresh_view()?;
-        self.refresh_embeddings()?;
-        Ok(self.index_read().state())
+        // A provider outage must not fail refresh (or, via mutation hooks,
+        // writes): degrade to typed `unsupported` for knn/cluster instead.
+        if let Err(error) = self.refresh_embeddings() {
+            eprintln!("soil index: embedder unavailable on refresh: {error:#}");
+        }
+        Ok(self.state_with_embedder())
+    }
+
+    fn state_with_embedder(&self) -> index::IndexState {
+        let mut state = self.index_read().state();
+        state.embedder = self
+            .embeddings
+            .as_ref()
+            .map(|provider| provider.model_id().to_string());
+        state
     }
 
     /// Refresh the namespace cache without paying for semantic embeddings.
@@ -310,7 +375,8 @@ impl VfsHost {
             .semantic_search(provider.model_id(), &vector, wanted)
             .map_err(index_error)?;
         let mut hits = Vec::new();
-        for (path, score) in raw {
+        for chunk in raw {
+            let path = chunk.path.clone();
             let Some(node) = index.entry(&path) else {
                 continue;
             };
@@ -334,9 +400,14 @@ impl VfsHost {
             hits.push(index::Hit {
                 path,
                 content_id: Some(node.entry.content_id.to_string()),
-                score: (score.max(0.0) * 1_000_000.0) as u32,
-                snippet: Some(node.text.chars().take(160).collect()),
+                score: (chunk.score.max(0.0) * 1_000_000.0) as u32,
+                snippet: Some(chunk.text.chars().take(160).collect()),
                 matched_by: Some(index::MatchSource::Embedding),
+                chunk_id: Some(chunk.chunk_id),
+                span_start: Some(chunk.span_start),
+                span_end: Some(chunk.span_end),
+                tags: node.tags.clone(),
+                desktop: self.desktop.clone(),
             });
         }
         hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
@@ -349,6 +420,28 @@ impl VfsHost {
             next: (consumed < total).then_some(consumed),
             generation: index.state().generation,
         })
+    }
+
+    fn cluster_search(
+        &self,
+        query: &index::ClusterQuery,
+    ) -> Result<index::ClusterPage, index::Error> {
+        let Some(provider) = &self.embeddings else {
+            return Err(index::Error::Unsupported);
+        };
+        if query.k == 0 || query.k > MAX_PAGE || query.members_per_cluster > MAX_PAGE {
+            return Err(index::Error::Invalid);
+        }
+        let mut index = self.index.lock().expect("index poisoned");
+        index
+            .cluster(
+                provider.model_id(),
+                query.k as usize,
+                query.seed,
+                query.members_per_cluster.max(1) as usize,
+            )
+            .map_err(index_error)?
+            .ok_or(index::Error::Unsupported)
     }
 
     fn index_read(&self) -> std::sync::MutexGuard<'_, Box<dyn IndexBackend>> {
@@ -721,8 +814,15 @@ impl index::Host for VfsHost {
         )
     }
 
+    fn cluster(
+        &mut self,
+        query: index::ClusterQuery,
+    ) -> Result<index::ClusterPage, index::Error> {
+        self.cluster_search(&query)
+    }
+
     fn state(&mut self) -> Result<index::IndexState, index::Error> {
-        Ok(self.index_read().state())
+        Ok(self.state_with_embedder())
     }
 
     fn refresh(&mut self) -> Result<index::IndexState, index::Error> {
@@ -1471,6 +1571,148 @@ mod tests {
         assert_eq!(page.hits[0].matched_by, Some(index::MatchSource::Embedding));
     }
 
+    struct TopicEmbeddings {
+        embedded_texts: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl EmbeddingProvider for TopicEmbeddings {
+        fn model_id(&self) -> &str {
+            "fake:topics"
+        }
+        fn dimension(&self) -> usize {
+            3
+        }
+        fn embed(&self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+            self.embedded_texts
+                .fetch_add(texts.len(), std::sync::atomic::Ordering::SeqCst);
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    let text = text.to_lowercase();
+                    if text.contains("sail") || text.contains("harbor") {
+                        vec![1.0, 0.0, 0.0]
+                    } else if text.contains("cook") || text.contains("recipe") {
+                        vec![0.0, 1.0, 0.0]
+                    } else {
+                        vec![0.0, 0.0, 1.0]
+                    }
+                })
+                .collect())
+        }
+    }
+
+    #[test]
+    fn large_documents_chunk_whole_and_hits_cite_the_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        let mut body = String::from("---\ntags: [sailing, refit]\n---\n");
+        body.push_str(&"filler words for the index ".repeat(8000)); // >200 KiB
+        body.push_str("the needleword lives past sixty four kibibytes #harbor");
+        assert!(body.len() > 200 * 1024);
+        vfs.put("big.md", body.as_bytes(), "text/markdown", Expect::Any)
+            .unwrap();
+        drop(vfs);
+        let mut host = VfsHost::open(dir.path()).unwrap();
+        let state = host.state().unwrap();
+        assert!(state.chunks > 16, "chunks {}", state.chunks);
+        let page = host
+            .search(index::Query {
+                text: "needleword".into(),
+                mode: Some(index::Mode::FullText),
+                parent: None,
+                media_type_prefix: None,
+                offset: 0,
+                limit: 10,
+            })
+            .unwrap();
+        assert_eq!(page.hits.len(), 1);
+        let hit = &page.hits[0];
+        assert!(hit.chunk_id.is_some(), "{hit:?}");
+        assert!(hit.span_start.unwrap() > 64 * 1024, "{hit:?}");
+        assert!(hit.span_end.unwrap() > hit.span_start.unwrap());
+        assert!(hit.tags.contains(&"sailing".to_string()), "{hit:?}");
+        assert!(hit.tags.contains(&"harbor".to_string()), "{hit:?}");
+        assert!(hit.desktop.is_some(), "{hit:?}");
+    }
+
+    #[test]
+    fn refresh_preserves_vectors_for_unchanged_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        vfs.put("a.txt", b"sail the harbor", "text/plain", Expect::Any)
+            .unwrap();
+        vfs.put("b.txt", b"cook the recipe", "text/plain", Expect::Any)
+            .unwrap();
+        drop(vfs);
+        let embedded = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let host = VfsHost::open(dir.path())
+            .unwrap()
+            .with_embeddings(Arc::new(TopicEmbeddings {
+                embedded_texts: embedded.clone(),
+            }))
+            .unwrap();
+        assert_eq!(embedded.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // Change only b.txt; a.txt's chunk (and vector) must survive.
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        vfs.put("b.txt", b"cook a different recipe", "text/plain", Expect::Any)
+            .unwrap();
+        drop(vfs);
+        let state = host.refresh_index().unwrap();
+        assert_eq!(
+            embedded.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "only the changed chunk re-embeds"
+        );
+        assert_eq!(state.vectors, 2);
+        assert_eq!(state.embedder.as_deref(), Some("fake:topics"));
+    }
+
+    #[test]
+    fn cluster_is_deterministic_and_members_cite_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vfs = Vfs::open(dir.path()).unwrap();
+        for (name, body) in [
+            ("s1.txt", "sail out of the harbor"),
+            ("s2.txt", "sailing the harbor again"),
+            ("s3.txt", "harbor sail plan"),
+            ("c1.txt", "cook the recipe"),
+            ("c2.txt", "recipe to cook tonight"),
+            ("c3.txt", "cook cook recipe"),
+        ] {
+            vfs.put(name, body.as_bytes(), "text/plain", Expect::Any)
+                .unwrap();
+        }
+        drop(vfs);
+        let mut host = VfsHost::open(dir.path())
+            .unwrap()
+            .with_embeddings(Arc::new(TopicEmbeddings {
+                embedded_texts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            }))
+            .unwrap();
+        let query = index::ClusterQuery {
+            k: 2,
+            seed: 42,
+            members_per_cluster: 2,
+        };
+        let page = host.cluster(query.clone()).unwrap();
+        assert_eq!(page.clusters.len(), 2);
+        assert_eq!(page.clusters.iter().map(|c| c.size).sum::<u64>(), 6);
+        assert!(page.clusters.iter().all(|c| c.size == 3), "{page:?}");
+        for cluster in &page.clusters {
+            assert_eq!(cluster.members.len(), 2);
+            for member in &cluster.members {
+                assert!(member.chunk_id.is_some(), "{member:?}");
+                assert!(member.span_start.is_some(), "{member:?}");
+            }
+        }
+        // Same seed + generation => identical clustering.
+        let again = host.cluster(query).unwrap();
+        assert_eq!(format!("{page:?}"), format!("{again:?}"));
+        let state = host.state().unwrap();
+        assert_eq!(state.vectors, 6);
+        assert_eq!(state.embedder.as_deref(), Some("fake:topics"));
+    }
+
     #[test]
     fn semantic_search_is_an_explicit_unsupported_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -1487,5 +1729,14 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(error, index::Error::Unsupported);
+        let error = host
+            .cluster(index::ClusterQuery {
+                k: 2,
+                seed: 1,
+                members_per_cluster: 2,
+            })
+            .unwrap_err();
+        assert_eq!(error, index::Error::Unsupported);
+        assert!(host.state().unwrap().embedder.is_none());
     }
 }

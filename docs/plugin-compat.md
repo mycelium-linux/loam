@@ -47,7 +47,7 @@ before CI accepts a change.
 | `soil:vfs` | `1.0.0` | `wit/soil-vfs.wit` | `7d1b230c845d08f0537e167adfdc60683180092f38a83a9abe63020c4849ecaa` |
 | `soil:vfs-mut` | `0.1.0` | `wit/soil-vfs-mut.wit` | `af8525f1c59b69371c06e3b5f63c9af426601d1ae90ca610351efb1d3ca4acbb` |
 | `soil:vfs-cid` | `0.2.0` | `crates/loam/wit/vfs/deps/soil-vfs-cid/package.wit` | `755f3525ea582ff4810fe1e6bd2cef4ec865591d35ee5804bd865d112239d925` |
-| `soil:index` | `1.2.0` | `wit/soil-index.wit` | `38128fa15223674d125b97688c1cd2c92aa35115cd2467b88c4d3187be29e365` |
+| `soil:index` | `1.3.0` | `wit/soil-index.wit` | `ec2cf9b2b457c6505473c9f7d2dc055c7305419b5593fdaf6bc87e8d03cb16dc` |
 | `soil:records` | `0.1.0` | `wit/soil-records.wit` | `ad83cacc68fa4e0416519d92ee11b2659070851c66ed9a9a1a14e856ced569f3` |
 | `soil:inference` | `0.3.0` | `wit/soil-inference.wit` | `a80aec12420af690191e2dc0e266115776184c5d366b5667f8df77e52a2d916f` |
 | `soil:http` | `0.2.0` | `crates/loam/wit/http/soil-http.wit` | `deebce0875195c08b0cbe2316b75adae9db6aa928692b2531f84f44aa4248d37` |
@@ -65,3 +65,9 @@ requested identity, and never treats a path as authority for a CID. It does not
 add a registry, URI scheme, or durable handle. `find` and `read` remain
 read-only and require the same linked `soil:vfs` grant. A command that declares
 only `soil:vfs-cid` still opens the same VFS root and is refused without it.
+
+`soil:index@1.3.0` is additive over `1.2.0`: hit citations
+(`chunk-id`/`span-start`/`span-end`/`tags`/`desktop`), `index-state`
+`chunks`/`vectors`/`embedder`, and the `cluster` verb (Lloyd k-means).
+Guests compiled against `1.2.0` do not match a `1.3.0` host import by
+package version; rebuild them against the new contract.

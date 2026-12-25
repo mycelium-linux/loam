@@ -154,6 +154,7 @@ pub const RUNNER_CAPABILITIES: &[&str] = &[
     "soil:vfs",
     "soil:vfs-mut",
     "soil:vfs-cid",
+    "soil:index",
     "soil:http",
     "soil:time",
     "soil:unibus",
@@ -464,15 +465,17 @@ fn make_executable(_path: &Path) -> Result<()> {
 
 /// Whether a command needs the VFS host linked.
 ///
-/// `soil:vfs-cid` is a separate WIT package but not a separate authority: it
-/// reads entries the caller can already see through `soil:vfs`. A command that
-/// declares only the CID interface still needs the same workspace root and the
-/// same `soil:vfs` grant, so it opens the same host.
+/// `soil:vfs-cid` and `soil:index` are separate WIT packages but not separate
+/// authorities: both read entries the caller can already see through
+/// `soil:vfs` (the index is a derived, rebuildable view over the same root).
+/// A command that declares only the CID or index interface still needs the
+/// same workspace root and the same `soil:vfs` grant, so it opens the same
+/// host.
 fn needs_vfs(requires: &[String]) -> bool {
     requires.iter().any(|capability| {
         matches!(
             capability.as_str(),
-            "soil:vfs" | "soil:vfs-mut" | "soil:vfs-cid"
+            "soil:vfs" | "soil:vfs-mut" | "soil:vfs-cid" | "soil:index"
         )
     })
 }
@@ -942,10 +945,10 @@ impl CommandRunner {
         let vfs = if needs_vfs {
             let root = self.vfs_root.as_ref().ok_or_else(|| {
                 anyhow::anyhow!(
-                    "command requires soil:vfs, soil:vfs-mut or soil:vfs-cid but no --vfs-root was supplied"
+                    "command requires soil:vfs, soil:vfs-mut, soil:vfs-cid or soil:index but no --vfs-root was supplied"
                 )
             })?;
-            let host = VfsHost::open(root).context("open VFS for command")?;
+            let host = VfsHost::open_configured(root).context("open VFS for command")?;
             crate::vfs_host::add_to_linker::<Host>(&mut linker).context("link soil:vfs")?;
             if entry.requires.iter().any(|cap| cap == "soil:vfs-mut") {
                 crate::vfs_host::add_mutation_to_linker::<Host>(&mut linker)
@@ -2300,9 +2303,15 @@ module = "bin/sfx.wasm"
 #[cfg(test)]
 mod vfs_profile_tests {
     #[test]
-    fn a_cid_only_command_opens_the_same_vfs_host() {
-        let requires = vec!["soil:vfs-cid".to_owned()];
-        assert!(super::needs_vfs(&requires));
+    fn a_cid_or_index_only_command_opens_the_same_vfs_host() {
+        for capability in ["soil:vfs-cid", "soil:index"] {
+            let requires = vec![capability.to_owned()];
+            assert!(super::needs_vfs(&requires), "{capability}");
+            assert!(
+                super::unsupported(&requires).is_none(),
+                "{capability} must be in RUNNER_CAPABILITIES"
+            );
+        }
         assert!(!super::needs_vfs(&["soil:records".to_owned()]));
     }
 }

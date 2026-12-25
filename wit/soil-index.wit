@@ -4,7 +4,7 @@
 // answers browse/search queries and returns paths. The Spore then calls
 // `soil:vfs.stat`/`read` for the authoritative entry and bytes. A host may
 // rebuild the index at any time and bump `generation`.
-package soil:index@1.2.0;
+package soil:index@1.3.0;
 
 interface index {
   enum order {
@@ -70,6 +70,21 @@ interface index {
     snippet: option<string>,
     /// What produced this hit, when the backend can say.
     matched-by: option<match-source>,
+    /// Citation: the indexed chunk that produced this hit, when the hit is
+    /// chunk-backed (full-text, semantic/KNN, cluster member, or a text match
+    /// the host can locate). Browse/path-only hits leave this none.
+    chunk-id: option<string>,
+    /// Citation: byte span of `chunk-id` within the document text at `path`
+    /// (UTF-8 byte offsets, end exclusive). None iff `chunk-id` is none.
+    span-start: option<u64>,
+    span-end: option<u64>,
+    /// Document tags the host extracted (frontmatter `tags:` and inline
+    /// `#tag` markers), bounded and deduplicated. Empty when none are known;
+    /// never invented from the path.
+    tags: list<string>,
+    /// The desktop (VFS root) this index serves, when the host labels it.
+    /// Isolation is per-root; this is a citation label, not an ACL grant.
+    desktop: option<string>,
   }
 
   record page {
@@ -107,6 +122,40 @@ interface index {
     generation: u64,
     entries: u64,
     rebuilt-at-ms: u64,
+    /// Indexed text chunks in the current generation.
+    chunks: u64,
+    /// Stored embedding vectors (all models) in the current generation.
+    vectors: u64,
+    /// Host-selected embedding model id, or none when semantic search is
+    /// unavailable on this host (`knn`/`cluster` return `unsupported`).
+    embedder: option<string>,
+  }
+
+  record cluster-query {
+    /// Number of clusters (k). Must be >= 1 and <= stored vectors.
+    k: u32,
+    /// Deterministic seed for centroid initialization. Same seed, same
+    /// vectors, same generation => same clusters.
+    seed: u64,
+    /// Representative members returned per cluster (nearest to centroid).
+    members-per-cluster: u32,
+  }
+
+  record cluster {
+    id: u32,
+    /// Total chunks assigned to this cluster.
+    size: u64,
+    /// Representative members, nearest-to-centroid first, each a full hit
+    /// citation (chunk-id/span/tags/desktop).
+    members: list<hit>,
+  }
+
+  record cluster-page {
+    clusters: list<cluster>,
+    /// Index generation the clusters were computed over.
+    generation: u64,
+    /// Lloyd iterations actually run until assignments stabilized (bounded).
+    iterations: u32,
   }
 
   /// Browse direct children in the requested order.
@@ -119,6 +168,12 @@ interface index {
   /// Exact KNN over the host embedding index. Returns `unsupported` when the
   /// host has no embedding provider; guests never choose a model.
   knn: func(query: knn-query) -> result<page, error>;
+
+  /// Lloyd k-means over the stored embedding vectors (exact cosine
+  /// assignment, deterministic seeded initialization). Centroids are
+  /// persisted per (model, k, seed, generation). Returns `unsupported`
+  /// when the host has no embedding provider or no vectors.
+  cluster: func(query: cluster-query) -> result<cluster-page, error>;
 
   /// Inspect index readiness and generation.
   state: func() -> result<index-state, error>;

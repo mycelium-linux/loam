@@ -13,7 +13,7 @@ soil:unibus           bounded host event bus
 soil:surface          surface handoff
 soil:principal        host-attested identity
 soil:creds            host-held signing and verification
-soil:index            derived VFS index
+soil:index            derived VFS index (1.3.0: chunk citations, knn, Lloyd cluster)
 ```
 
 ## First-party plugins

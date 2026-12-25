@@ -1,8 +1,25 @@
 //! Host-selected embedding providers for `soil:index` semantic search.
 //!
-//! Local Model2Vec is the default. A remote provider can be used only when the
-//! host operator supplies an endpoint explicitly; a Spore never chooses a
-//! model, endpoint, token, or network route.
+//! Local Model2Vec is the bootstrap default. A remote provider can be used
+//! only when the host operator supplies an endpoint explicitly; a Spore
+//! never chooses a model, endpoint, token, or network route.
+//!
+//! Production composition (`VfsHost::open_configured`) reads:
+//!
+//! - `LOAM_INDEX_EMBEDDER`: `model2vec` | `remote` | `none`. Unset means:
+//!   Model2Vec when a vendored model directory exists (below), else none.
+//! - `LOAM_INDEX_MODEL_PATH`: vendored Model2Vec model directory, loaded
+//!   with `from_path` — no network at runtime. Acquire once, out of band:
+//!   `hf download minishlab/potion-base-8M --local-dir ~/.local/share/loam/models/potion-base-8M`
+//!   (that default path is picked up automatically when present).
+//! - `LOAM_INDEX_EMBED_ENDPOINT` / `LOAM_INDEX_EMBED_MODEL` /
+//!   `LOAM_INDEX_EMBED_DIM` / `LOAM_INDEX_EMBED_API_KEY`: OpenAI-compatible
+//!   remote provider (`remote` feature, in the default profile).
+//!
+//! A configured provider that fails to load is a typed unavailable:
+//! the host stays up, `knn`/`cluster` return `unsupported`, and
+//! `index-state.embedder` is none. It never silently falls back to a
+//! different model — vectors from two models must not mix.
 
 #[cfg(feature = "model2vec")]
 use std::sync::Mutex;
@@ -192,4 +209,79 @@ mod tests {
         let norm = vectors[0].iter().map(|v| v * v).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-3, "norm {norm}");
     }
+}
+
+/// Resolve the host-configured embedding provider from `LOAM_INDEX_*` env.
+/// `Ok(None)` = semantic search not configured. `Err(reason)` = configured
+/// but unavailable (typed unavailable; caller keeps the host up).
+pub fn provider_from_env(
+) -> Result<Option<std::sync::Arc<dyn EmbeddingProvider>>, String> {
+    let mode = std::env::var("LOAM_INDEX_EMBEDDER").unwrap_or_default();
+    let model_path = std::env::var_os("LOAM_INDEX_MODEL_PATH")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            let data = std::env::var_os("XDG_DATA_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .map(|home| std::path::PathBuf::from(home).join(".local/share"))
+                })?;
+            let candidate = data.join("loam/models/potion-base-8M");
+            candidate.is_dir().then_some(candidate)
+        });
+    match mode.as_str() {
+        "none" | "off" => Ok(None),
+        "remote" => remote_from_env().map(Some),
+        "model2vec" => model2vec_from(model_path).map(Some),
+        "" => match model_path {
+            Some(path) => model2vec_from(Some(path)).map(Some),
+            None => Ok(None),
+        },
+        other => Err(format!(
+            "LOAM_INDEX_EMBEDDER={other:?} is not model2vec|remote|none"
+        )),
+    }
+}
+
+#[cfg(feature = "model2vec")]
+fn model2vec_from(
+    path: Option<std::path::PathBuf>,
+) -> Result<std::sync::Arc<dyn EmbeddingProvider>, String> {
+    let embedder = match path {
+        Some(path) => Model2VecEmbedder::from_path(&path)
+            .map_err(|error| format!("load vendored Model2Vec {}: {error:#}", path.display()))?,
+        // Explicit opt-in with no vendored path: one-time HF pull, then the
+        // hf-hub cache serves it locally. Prefer vendoring for fleet hosts.
+        None => Model2VecEmbedder::potion_base_8m()
+            .map_err(|error| format!("load Model2Vec potion-base-8M: {error:#}"))?,
+    };
+    Ok(std::sync::Arc::new(embedder))
+}
+
+#[cfg(not(feature = "model2vec"))]
+fn model2vec_from(
+    _path: Option<std::path::PathBuf>,
+) -> Result<std::sync::Arc<dyn EmbeddingProvider>, String> {
+    Err("this loam was built without the model2vec feature".into())
+}
+
+#[cfg(feature = "remote")]
+fn remote_from_env() -> Result<std::sync::Arc<dyn EmbeddingProvider>, String> {
+    let endpoint = std::env::var("LOAM_INDEX_EMBED_ENDPOINT")
+        .map_err(|_| "LOAM_INDEX_EMBED_ENDPOINT is required for remote".to_string())?;
+    let model = std::env::var("LOAM_INDEX_EMBED_MODEL")
+        .map_err(|_| "LOAM_INDEX_EMBED_MODEL is required for remote".to_string())?;
+    let dimension: usize = std::env::var("LOAM_INDEX_EMBED_DIM")
+        .map_err(|_| "LOAM_INDEX_EMBED_DIM is required for remote".to_string())?
+        .parse()
+        .map_err(|_| "LOAM_INDEX_EMBED_DIM must be a positive integer".to_string())?;
+    let api_key = std::env::var("LOAM_INDEX_EMBED_API_KEY").ok();
+    let provider = RemoteEmbeddingProvider::new(endpoint, model, api_key, dimension)
+        .map_err(|error| format!("{error:#}"))?;
+    Ok(std::sync::Arc::new(provider))
+}
+
+#[cfg(not(feature = "remote"))]
+fn remote_from_env() -> Result<std::sync::Arc<dyn EmbeddingProvider>, String> {
+    Err("this loam was built without the remote feature".into())
 }

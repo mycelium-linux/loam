@@ -44,7 +44,7 @@ done
 check_wit_package crates/loam/wit/vfs soil:vfs@1.0.0
 check_wit_package crates/loam/wit/vfs soil:vfs-mut@0.1.0
 check_wit_package crates/loam/wit/vfs soil:vfs-cid@0.2.0
-check_wit_package crates/loam/wit/vfs soil:index@1.2.0
+check_wit_package crates/loam/wit/vfs soil:index@1.3.0
 check_wit_package wit/soil-records.wit soil:records@0.1.0
 check_wit_package wit/soil-vpn.wit soil:vpn@0.1.0
 check_wit_package wit/soil-inference.wit soil:inference@0.3.0

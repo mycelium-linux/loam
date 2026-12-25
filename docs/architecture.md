@@ -52,6 +52,36 @@ wasi:http
 
 `wasi:filesystem` is only reachable through host-granted preopens. The workspace capability is `soil:vfs`, not ambient filesystem access.
 
+### soil:index@1.3.0
+
+Derived, rebuildable index over one VFS root (one desktop): SQLite entries,
+4 KiB text chunks (no document size cap — large documents chunk whole),
+FTS5, and an embedding-vector cache keyed by chunk id. Chunk ids are a pure
+function of (path, content-id, ordinal), so refresh is incremental: unchanged
+chunks keep their vectors, only new/changed chunks are re-embedded, and
+vectors for vanished chunks are pruned. Hits carry citations — `chunk-id`,
+byte `span-start`/`span-end`, document-declared `tags` (frontmatter/inline
+`#tag`, never path-invented), and the `desktop` label (`LOAM_INDEX_DESKTOP`,
+else the root directory name). `knn` is exact cosine over stored vectors;
+`cluster` is Lloyd k-means (seeded k-means++ init, deterministic for a given
+seed/generation) with centroids and assignments persisted per
+(model, k, seed, generation) and invalidated by the next generation.
+
+The embedding provider is host-selected, never guest-selected. Production
+composition (`VfsHost::open_configured`, used by the command runner and
+`loam spore run`) reads `LOAM_INDEX_EMBEDDER=model2vec|remote|none`.
+Model2Vec bootstrap: vendor the model once out of band
+(`hf download minishlab/potion-base-8M --local-dir ~/.local/share/loam/models/potion-base-8M`,
+picked up automatically, or set `LOAM_INDEX_MODEL_PATH`) and it loads via
+`from_path` with no runtime network. Remote is an OpenAI-compatible endpoint
+from `LOAM_INDEX_EMBED_ENDPOINT`/`_MODEL`/`_DIM`/`_API_KEY`. A configured
+provider that cannot load is a typed unavailable: the host stays up, lexical
+search works, `knn`/`cluster` return `unsupported`, and
+`index-state.embedder` is none — never a silent fallback to another model.
+`soil:index` is in the runner capability profile; declaring only
+`soil:index` opens the same VFS host as `soil:vfs` (derived view, same root,
+same grant).
+
 ## First-party plugins
 
 Bundled with `loam`, loaded through the same plugin path as third-party capabilities:

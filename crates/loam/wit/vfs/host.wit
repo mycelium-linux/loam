@@ -2,7 +2,7 @@ package soil:vfs-host@0.1.0;
 
 world host {
   import soil:vfs/vfs@1.0.0;
-  import soil:index/index@1.2.0;
+  import soil:index/index@1.3.0;
   import soil:vfs-mut/vfs-mut@0.1.0;
   import soil:vfs-cid/cid@0.2.0;
 }

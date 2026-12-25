@@ -271,7 +271,10 @@ fn spore_cli(args: &[String]) -> Result<()> {
     }
 
     #[cfg(feature = "vfs")]
-    if manifest.grants.contains_key("soil:vfs") || manifest.grants.contains_key("soil:vfs-mut") {
+    if manifest.grants.contains_key("soil:vfs")
+        || manifest.grants.contains_key("soil:vfs-mut")
+        || manifest.grants.contains_key("soil:index")
+    {
         let vfs_root = vfs_root
             .or_else(|| std::env::var_os("FUNGOS_VFS_ROOT").map(std::path::PathBuf::from))
             .unwrap_or_else(|| {
@@ -282,7 +285,7 @@ fn spore_cli(args: &[String]) -> Result<()> {
             });
         std::fs::create_dir_all(&vfs_root)
             .with_context(|| format!("create {}", vfs_root.display()))?;
-        builder = builder.vfs(soil::VfsHost::open(&vfs_root)?);
+        builder = builder.vfs(soil::VfsHost::open_configured(&vfs_root)?);
     }
 
     if manifest.grants.contains_key("soil:http") {
