@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+# agent-finish hook — factory checks, warn-only rollout (tier 1).
+# Mode: $FACTORY_MODE, else .factory/mode, else warn.
+# warn: findings printed, receipt written, exit 0 always (never blocks push).
+# block: BLOCK findings exit 1 (future promotion after FP measurement).
+# Host shim (labelled): git diff -> manifest data only. Verdict logic is
+# plain Soil in .githooks/factory/check.soil (soil:check@0.1.0).
+# Enable: git config core.hooksPath .githooks
+set -u
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+cd "$ROOT" || exit 0
+MODE=${FACTORY_MODE:-}
+[ -z "$MODE" ] && [ -f .factory/mode ] && MODE=$(cat .factory/mode)
+[ -z "$MODE" ] && MODE=warn
+BASE=${FACTORY_BASE:-}
+if [ -z "$BASE" ]; then
+  for b in origin/main origin/master; do
+    git rev-parse --verify "$b" >/dev/null 2>&1 && BASE=$b && break
+  done
+fi
+[ -z "$BASE" ] && BASE=HEAD~1
+MANIFEST=$(mktemp)
+trap 'rm -f "$MANIFEST"' EXIT
+git diff --name-status -M "$BASE"...HEAD 2>/dev/null | while IFS="$(printf '\t')" read -r st a b; do
+  case "$st" in
+    R*) printf 'R\t%s\t%s\n' "$b" "$a" ;;
+    *)  printf '%s\t%s\t\n' "$(printf %s "$st" | cut -c1)" "$a" ;;
+  esac
+done >> "$MANIFEST"
+# Cap added lines: interpreter checker is O(lines x patterns); FP run
+# Dec 25 timed out 30s on large manifests. 400-line cap (evaluator OOB ~800, 400 lines ~4s measured), warn-only.
+git diff -U0 "$BASE"...HEAD 2>/dev/null | awk '
+  /^\+\+\+ b\// { path=substr($0,7); next }
+  /^\+/ && !/^\+\+\+/ { printf "+\t%s\t%s\n", path, substr($0,2) }
+' | head -400 >> "$MANIFEST"
+[ -f PRIOR-ART.md ] && printf 'P\tprior-art-md\tsee-file\n' >> "$MANIFEST"
+[ -f .factory/waivers ] && cat .factory/waivers >> "$MANIFEST"
+[ -f .factory/deps.tsv ] && sed 's/^/DEP\t/' .factory/deps.tsv >> "$MANIFEST"
+VERDICT=$(node .githooks/factory/run-check.mjs "$MANIFEST" 2>&1)
+CODE=$?
+printf '%s\n' "$VERDICT"
+HEAD_SHA=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+ESC=$(printf '%s' "$VERDICT" | awk 'BEGIN{ORS=""} {gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); if(NR>1)printf "\\n"; printf "%s",$0}')
+printf '{"schema":"factory/receipt@0.1.0","mode":"%s","head":"%s","base":"%s","exit":%s,"verdict":"%s"}\n' \
+  "$MODE" "$HEAD_SHA" "$BASE" "$CODE" "$ESC" > .factory-receipt.json
+if [ "$MODE" = "block" ] && [ "$CODE" -eq 1 ]; then
+  echo "FACTORY BLOCK: fix findings above before push/PR. Agent owns this PR until merged or closed with reason — do not abandon." >&2
+  exit 1
+fi
+echo "FACTORY $MODE: receipt .factory-receipt.json — attach to PR body; task stays open until merged SHA or closed reason."
+exit 0
