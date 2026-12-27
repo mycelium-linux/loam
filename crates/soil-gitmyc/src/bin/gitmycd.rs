@@ -432,6 +432,21 @@ enum Command {
         #[arg(long, default_value = "~/.geode/geode.sock")]
         geode_socket: String,
     },
+    /// Trigger the downstream pull-mirror sync for a repo just pushed
+    /// (sync-on-forge-push): policy-authorizes, leases nothing, runs the
+    /// configured `mirror_sync` hook. Kills the mirror interval lag.
+    ForgeMirrorSync {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+    },
 }
 
 #[tokio::main]
@@ -1089,6 +1104,18 @@ async fn main() -> Result<()> {
                 .with_context(|| format!("read {}", body_file.display()))?;
             let receipt =
                 forge.create_pull(&desktop, &repo, &endpoint, &head, &base, &title, &body)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Command::ForgeMirrorSync {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            geode_socket,
+        } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let receipt = forge.sync_mirror(&desktop, &repo, &endpoint)?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }

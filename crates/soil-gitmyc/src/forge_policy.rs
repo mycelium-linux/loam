@@ -43,6 +43,14 @@ pub struct ForgeConfig {
     /// a per-host config decision (pris forge seat), never code default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lazy_fork_enroll: Option<LazyForkEnroll>,
+    /// Sync-on-forge-push hook: after a forge operation that follows a push
+    /// (PR create, or the explicit `forge-mirror-sync` verb a push script
+    /// runs), invoke `command + [owner/repo]` to trigger the downstream
+    /// pull-mirror sync immediately instead of waiting out its interval
+    /// (8h on pris). Same argv/timeout shape as `lazy_fork_enroll`, but no
+    /// dedupe: every push syncs. Absent = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror_sync: Option<LazyForkEnroll>,
 }
 
 /// First-access mirror enrollment for allowlisted repos (forks especially):
@@ -297,7 +305,11 @@ impl ForgeConfig {
             reject_secret_material(&endpoint.api_url)?;
         }
 
-        if let Some(hook) = &self.lazy_fork_enroll {
+        for (field, hook) in [
+            ("lazy_fork_enroll", &self.lazy_fork_enroll),
+            ("mirror_sync", &self.mirror_sync),
+        ] {
+            let Some(hook) = hook else { continue };
             if hook.command.is_empty()
                 || !hook.command[0].starts_with('/')
                 || hook
@@ -305,20 +317,19 @@ impl ForgeConfig {
                     .iter()
                     .any(|a| a.is_empty() || a.contains('\0'))
             {
-                return Err(Denied::InvalidConfig(
-                    "lazy_fork_enroll.command must be non-empty argv with absolute program path"
-                        .into(),
-                ));
+                return Err(Denied::InvalidConfig(format!(
+                    "{field}.command must be non-empty argv with absolute program path"
+                )));
             }
             if hook.timeout_ms == 0 || hook.timeout_ms > MAX_LAZY_FORK_TIMEOUT_MS {
                 return Err(Denied::InvalidConfig(format!(
-                    "lazy_fork_enroll.timeout_ms must be 1..={MAX_LAZY_FORK_TIMEOUT_MS}"
+                    "{field}.timeout_ms must be 1..={MAX_LAZY_FORK_TIMEOUT_MS}"
                 )));
             }
             if let Some(dir) = &hook.state_dir {
                 if !dir.starts_with('/') {
                     return Err(Denied::InvalidConfig(
-                        "lazy_fork_enroll.state_dir must be absolute".into(),
+                        format!("{field}.state_dir must be absolute"),
                     ));
                 }
                 reject_secret_material(dir)?;
@@ -740,6 +751,7 @@ mod tests {
                 },
             }],
             lazy_fork_enroll: None,
+            mirror_sync: None,
             repositories: vec![RepositoryPolicy {
                 project: project.into(),
                 endpoint: "main".into(),

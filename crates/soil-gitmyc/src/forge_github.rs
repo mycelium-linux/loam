@@ -52,6 +52,11 @@ pub struct ForgeReceipt {
     /// Lazy-fork mirror enrollment hook outcome, when configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lazy_fork_enroll: Option<LazyForkReceipt>,
+    /// Sync-on-forge-push hook outcome, when configured. `status` is
+    /// `synced`, `already_mirrored`, or `warning` (hook failed; the forge
+    /// operation proceeded and the pull mirror will catch up on interval).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror_sync: Option<LazyForkReceipt>,
 }
 
 /// Secret-free lazy-fork enroll hook receipt. `status` is one of
@@ -127,6 +132,7 @@ impl ForgeGithub {
             credential_reference: Some(authorized.credential.reference.clone()),
             lease_purpose: Some(FORGE_PR_LIST_PURPOSE.into()),
             lazy_fork_enroll: lazy,
+            mirror_sync: None,
         })
     }
 
@@ -165,6 +171,7 @@ impl ForgeGithub {
                 credential_reference: Some(authorized.credential.reference.clone()),
                 lease_purpose: Some(authorized.credential.purpose.clone()),
                 lazy_fork_enroll: lazy.clone(),
+                mirror_sync: self.mirror_sync(project),
             });
         }
 
@@ -208,6 +215,7 @@ impl ForgeGithub {
             credential_reference: Some(authorized.credential.reference.clone()),
             lease_purpose: Some(authorized.credential.purpose.clone()),
             lazy_fork_enroll: lazy,
+            mirror_sync: self.mirror_sync(project),
         })
     }
 
@@ -216,7 +224,50 @@ impl ForgeGithub {
     /// the hook. Bounded wait; any failure is a `warning` receipt.
     fn lazy_fork_enroll(&self, project: &str) -> Option<LazyForkReceipt> {
         let hook = self.config.lazy_fork_enroll.as_ref()?;
-        Some(run_lazy_fork_hook(hook, project))
+        Some(run_hook(hook, project, "enrolled"))
+    }
+
+    /// Invoke the configured mirror-sync hook for an authorized repo.
+    /// Called only after policy authorization and a successful forge
+    /// operation that follows a push, so denied repos never reach it and
+    /// the downstream pull mirror syncs now instead of on its interval.
+    fn mirror_sync(&self, project: &str) -> Option<LazyForkReceipt> {
+        let hook = self.config.mirror_sync.as_ref()?;
+        Some(run_hook(hook, project, "synced"))
+    }
+
+    /// Explicit post-push trigger (`forge-mirror-sync` verb): authorize the
+    /// repo against policy (allowlist + desktop; no credential is leased),
+    /// then run the mirror-sync hook. Push scripts call this immediately
+    /// after `git push` so the mirror lag is seconds, not the interval.
+    pub fn sync_mirror(
+        &self,
+        desktop: &str,
+        project: &str,
+        endpoint: &str,
+    ) -> Result<ForgeReceipt> {
+        let request = PolicyRequest {
+            desktop: desktop.into(),
+            project: project.into(),
+            endpoint: endpoint.into(),
+            operation: Operation::PullRequestList,
+            reference: None,
+            force: false,
+        };
+        let authorized = self.authorize(&request)?;
+        let lazy = self.lazy_fork_enroll(project);
+        let sync = self.mirror_sync(project);
+        Ok(ForgeReceipt {
+            schema: RECEIPT_SCHEMA.into(),
+            policy: self.config.receipt(&request, &Ok(authorized)),
+            outcome: "mirror_synced".into(),
+            pull_request: None,
+            pull_requests: vec![],
+            credential_reference: None,
+            lease_purpose: None,
+            lazy_fork_enroll: lazy,
+            mirror_sync: sync,
+        })
     }
 
     fn authorize(&self, request: &PolicyRequest) -> Result<crate::forge_policy::Authorized> {
@@ -232,6 +283,7 @@ impl ForgeGithub {
                     credential_reference: None,
                     lease_purpose: None,
                     lazy_fork_enroll: None,
+                    mirror_sync: None,
                 };
                 // Denial receipt goes to stderr as JSON; the error carries
                 // the same reason. No lease was requested.
@@ -279,6 +331,16 @@ impl ForgeGithub {
 /// re-invoking it; a failed run removes its marker so the next access
 /// retries. Output detail is first-line, truncated, printable-only.
 pub fn run_lazy_fork_hook(hook: &LazyForkEnroll, project: &str) -> LazyForkReceipt {
+    run_hook(hook, project, "enrolled")
+}
+
+/// Shared bounded hook runner. `success_status` distinguishes enroll
+/// (`enrolled`) from mirror-sync (`synced`) receipts.
+pub fn run_hook(
+    hook: &LazyForkEnroll,
+    project: &str,
+    success_status: &str,
+) -> LazyForkReceipt {
     let receipt = |status: &str, exit_code: Option<i32>, detail: String| LazyForkReceipt {
         status: status.into(),
         project: project.into(),
@@ -361,7 +423,7 @@ pub fn run_lazy_fork_hook(hook: &LazyForkEnroll, project: &str) -> LazyForkRecei
                 let status = if detail.contains("already mirrored") {
                     "already_mirrored"
                 } else {
-                    "enrolled"
+                    success_status
                 };
                 receipt(status, code, detail)
             } else {
@@ -494,6 +556,7 @@ mod tests {
                 api_url: "https://api.github.com".into(),
             }],
             lazy_fork_enroll: None,
+            mirror_sync: None,
             repositories: vec![RepositoryPolicy {
                 project: "mycelium-linux/loam-mcp".into(),
                 endpoint: "github".into(),
@@ -590,6 +653,7 @@ mod tests {
         let state = temp_state("denied");
         let mut cfg = config();
         cfg.lazy_fork_enroll = Some(hook(vec!["/bin/true"], &state));
+        cfg.mirror_sync = None;
         let forge = ForgeGithub::new(cfg, PathBuf::from("/nonexistent/geode.sock")).unwrap();
         assert!(
             forge
@@ -615,5 +679,33 @@ mod tests {
             state_dir: None,
         });
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn mirror_sync_hook_fires_after_authorize_and_denied_never_reaches_it() {
+        let mut cfg = config();
+        cfg.mirror_sync = Some(LazyForkEnroll {
+            command: vec!["/bin/echo".into(), "mirror-sync advanced".into()],
+            timeout_ms: 5_000,
+            state_dir: None,
+        });
+        let forge = ForgeGithub::new(cfg, PathBuf::from("/nonexistent/geode.sock")).unwrap();
+        let receipt = forge
+            .sync_mirror("fpl", "mycelium-linux/loam-mcp", "github")
+            .unwrap();
+        assert_eq!(receipt.outcome, "mirror_synced");
+        assert_eq!(receipt.mirror_sync.unwrap().status, "synced");
+        // No dedupe: a second push syncs again.
+        let again = forge
+            .sync_mirror("fpl", "mycelium-linux/loam-mcp", "github")
+            .unwrap();
+        assert_eq!(again.mirror_sync.unwrap().status, "synced");
+        // Denied repo / wrong desktop never reach the hook.
+        assert!(forge.sync_mirror("fpl", "evil/repo", "github").is_err());
+        assert!(
+            forge
+                .sync_mirror("personal", "mycelium-linux/loam-mcp", "github")
+                .is_err()
+        );
     }
 }

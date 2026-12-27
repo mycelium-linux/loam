@@ -988,6 +988,7 @@ mod tests {
                 },
             ],
             lazy_fork_enroll: None,
+            mirror_sync: None,
             repositories: vec![
                 crate::forge_policy::RepositoryPolicy {
                     project: "mycelium-linux/loam".into(),
