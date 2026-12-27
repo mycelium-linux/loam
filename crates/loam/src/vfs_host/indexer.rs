@@ -82,10 +82,24 @@ impl SqliteIndex {
         }
         let db =
             Connection::open(path).with_context(|| format!("open index {}", path.display()))?;
-        db.execute_batch(
-            "PRAGMA journal_mode=WAL;
+        // busy_timeout first, and long: a second host opening the shared
+        // derived index must wait for the first host's rebuild rather than
+        // fail the request with `database is locked` (10s was too short;
+        // the index WAL reached 10GB under rebuild churn). Bounded WAL:
+        // checkpoint every 1000 pages and truncate back to 64MiB instead
+        // of keeping the high-water size forever.
+        let busy_ms = std::env::var("SOIL_INDEX_BUSY_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .map(|value| value.min(120_000))
+            .unwrap_or(30_000);
+        db.execute_batch(&format!(
+            "PRAGMA busy_timeout={busy_ms};
+             PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
-             PRAGMA busy_timeout=10000;
+             PRAGMA wal_autocheckpoint=1000;
+             PRAGMA journal_size_limit=67108864;
              CREATE TABLE IF NOT EXISTS meta(
                key TEXT PRIMARY KEY,
                value TEXT NOT NULL
@@ -124,8 +138,8 @@ impl SqliteIndex {
                vector BLOB NOT NULL,
                norm REAL NOT NULL,
                PRIMARY KEY(chunk_id, model)
-             );",
-        )?;
+             );"
+        ))?;
         let mut index = Self {
             db,
             nodes: BTreeMap::new(),
@@ -597,6 +611,20 @@ impl IndexBackend for SqliteIndex {
         let directories = vfs.directories("")?;
         let source_hash = source_hash(&entries, &directories);
         if self.ready && self.source_hash.as_deref() == Some(&source_hash) {
+            return Ok(());
+        }
+        // Bound rebuild churn: any VFS write changes source_hash, and a
+        // rebuild rewrites index rows under the write lock (WAL reached
+        // 10GB). The index is a derived cache; serve it stale for a
+        // bounded interval. SOIL_INDEX_REBUILD_MIN_INTERVAL_MS=0 disables.
+        let min_interval_ms = std::env::var("SOIL_INDEX_REBUILD_MIN_INTERVAL_MS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(300_000);
+        if self.ready
+            && min_interval_ms > 0
+            && now_ms().saturating_sub(self.rebuilt_at_ms) < min_interval_ms
+        {
             return Ok(());
         }
         self.rebuild(vfs, &entries, &directories, &source_hash)

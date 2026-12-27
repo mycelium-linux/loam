@@ -30,9 +30,6 @@ use crate::records_host::soil::records::records;
 /// query does not need — see the records-backend follow-ups.
 const MAX_PAGE: u32 = 4096;
 
-/// How many store batches one `scan` may walk while looking for its own
-/// collection. Bounded so a large book cannot make one call unbounded.
-const MAX_SCAN_BATCHES: usize = 32;
 
 /// One named book grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,46 +215,48 @@ impl records::Host for NamespacedRecordsHost {
             return Err(records::Error::OverBudget);
         }
         // Empty means the book is the collection: everything in it is visible.
+        // A collection is an entity_id prefix (`collection:id`), so scan that
+        // range on the primary key and fetch one extra row to know whether a
+        // next page exists. Walking the whole book and filtering in memory
+        // made a small collection behind a large one pay for every body in
+        // between, on every inspect.
         let prefix = if namespace.collection.is_empty() {
             String::new()
         } else {
             format!("{}:", namespace.collection)
         };
+        // Cursor is the scoped entity_id last returned; accept the unscoped
+        // id as well so older callers keep paging.
+        let scoped_cursor = cursor
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                if prefix.is_empty() || value.starts_with(&prefix) {
+                    value.to_string()
+                } else {
+                    Self::scoped(&namespace, value)
+                }
+            });
         let store = self.store.lock().expect("records store poisoned");
-        let mut entries = Vec::new();
-        let mut cursor = cursor;
-        // The book may hold several collections; walk it until this one has a
-        // full page or the book ends.
-        for _ in 0..MAX_SCAN_BATCHES {
-            let batch = store
-                .scan_records(&namespace.book, cursor.as_deref(), MAX_PAGE as usize)
-                .map_err(|_| records::Error::Io)?;
-            let batch_len = batch.len();
-            let mut last = None;
-            for record in batch {
-                let entity_id = record.entity_id.clone();
-                last = Some(entity_id.clone());
-                if !entity_id.starts_with(&prefix) {
-                    continue;
-                }
-                entries.push(Self::entry(&namespace, record));
-                if entries.len() > limit as usize {
-                    entries.truncate(limit as usize);
-                    return Ok(records::Page {
-                        entries,
-                        next: last,
-                    });
-                }
-            }
-            cursor = last;
-            if batch_len < MAX_PAGE as usize || cursor.is_none() {
-                return Ok(records::Page {
-                    entries,
-                    next: None,
-                });
-            }
-        }
-        Err(records::Error::OverBudget)
+        let mut records = store
+            .scan_records_prefix(
+                &namespace.book,
+                &prefix,
+                scoped_cursor.as_deref(),
+                limit as usize + 1,
+            )
+            .map_err(|_| records::Error::Io)?;
+        let next = if records.len() > limit as usize {
+            records.truncate(limit as usize);
+            records.last().map(|record| record.entity_id.clone())
+        } else {
+            None
+        };
+        let entries = records
+            .into_iter()
+            .map(|record| Self::entry(&namespace, record))
+            .collect();
+        Ok(records::Page { entries, next })
     }
 
     fn query(&mut self, spec: records::QuerySpec) -> Result<records::Page, records::Error> {
@@ -638,5 +637,31 @@ mod tests {
             host.changes(None, 10).unwrap_err(),
             records::Error::Unsupported
         );
+    }
+
+    #[test]
+    fn scan_pages_through_its_collection_without_skipping() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = NamespacedRecordsHost::open(
+            dir.path(),
+            vec![
+                Namespace::write("lanes", "test/book", "lanes"),
+                Namespace::write("events", "test/book", "events"),
+            ],
+        )
+        .unwrap();
+        for id in ["e1", "e2", "e3"] {
+            host.upsert(entry("events", id)).unwrap();
+        }
+        for id in ["a", "b", "c"] {
+            host.upsert(entry("lanes", id)).unwrap();
+        }
+        let page = host.scan("lanes".into(), None, 2).unwrap();
+        let ids: Vec<_> = page.entries.iter().map(|e| e.key.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        let page2 = host.scan("lanes".into(), page.next, 2).unwrap();
+        let ids2: Vec<_> = page2.entries.iter().map(|e| e.key.id.as_str()).collect();
+        assert_eq!(ids2, ["c"]);
+        assert_eq!(page2.next, None);
     }
 }
