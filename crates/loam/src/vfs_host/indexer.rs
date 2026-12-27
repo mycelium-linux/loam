@@ -613,14 +613,18 @@ impl IndexBackend for SqliteIndex {
         if self.ready && self.source_hash.as_deref() == Some(&source_hash) {
             return Ok(());
         }
-        // Bound rebuild churn: any VFS write changes source_hash, and a
-        // rebuild rewrites index rows under the write lock (WAL reached
-        // 10GB). The index is a derived cache; serve it stale for a
-        // bounded interval. SOIL_INDEX_REBUILD_MIN_INTERVAL_MS=0 disables.
+        // Bound rebuild churn on hosts that opt in: any VFS write changes
+        // source_hash, and a rebuild rewrites every index row under the
+        // write lock (on agora-one the WAL reached 10GB). Serving the
+        // derived cache stale for a bounded interval trades freshness for
+        // lock time, so it is off by default -- ls/search/write refresh
+        // here and callers expect read-your-write. A contended host sets
+        // SOIL_INDEX_REBUILD_MIN_INTERVAL_MS=300000 to reproduce the
+        // deployed agora-one bound.
         let min_interval_ms = std::env::var("SOIL_INDEX_REBUILD_MIN_INTERVAL_MS")
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(300_000);
+            .unwrap_or(0);
         if self.ready
             && min_interval_ms > 0
             && now_ms().saturating_sub(self.rebuilt_at_ms) < min_interval_ms
