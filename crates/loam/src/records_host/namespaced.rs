@@ -30,7 +30,6 @@ use crate::records_host::soil::records::records;
 /// query does not need — see the records-backend follow-ups.
 const MAX_PAGE: u32 = 4096;
 
-
 /// One named book grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Namespace {

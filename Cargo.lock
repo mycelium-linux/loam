@@ -2160,7 +2160,7 @@ dependencies = [
 [[package]]
 name = "fungos-records"
 version = "0.1.0"
-source = "git+https://github.com/mycelium-linux/records.git?rev=0fec1ec1fd9ce8960a22eeda0b267fe343c07d99#0fec1ec1fd9ce8960a22eeda0b267fe343c07d99"
+source = "git+https://github.com/mycelium-linux/records.git?rev=ffcabc38b3cda266ce95372def7f2ecd45e81c51#ffcabc38b3cda266ce95372def7f2ecd45e81c51"
 dependencies = [
  "anyhow",
  "blake3",
