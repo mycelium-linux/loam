@@ -1118,7 +1118,7 @@ struct Daemon {
     /// transport. A Spore `accept`s by protocol, not by transport.
     streams: crate::stream::StreamHub,
     instances: Mutex<BTreeMap<String, InstanceRecord>>,
-    images: Mutex<BTreeMap<String, ImageRecord>>,
+    images: Mutex<BTreeMap<String, ImageHandle>>,
     windows: Mutex<BTreeMap<String, WindowRecord>>,
     shutdown: AtomicBool,
 }
@@ -1233,6 +1233,62 @@ struct ImageRecord {
     records_book: Option<String>,
     principal_actor: Option<String>,
     principal_kind: Option<String>,
+}
+
+/// Per-image handle: the global `images` lock is only held to clone/insert/
+/// remove/drain handles, never across eval/status/start/stop IPC, so one
+/// blocked image cannot wedge list/status/eval of the others.
+type ImageHandle = Arc<Mutex<ImageRecord>>;
+
+fn lookup_image(images: &Mutex<BTreeMap<String, ImageHandle>>, id: &str) -> Option<ImageHandle> {
+    images.lock().expect("image lock poisoned").get(id).cloned()
+}
+
+fn collect_image_views(images: &Mutex<BTreeMap<String, ImageHandle>>) -> Vec<ImageView> {
+    let handles: Vec<(String, ImageHandle)> = images
+        .lock()
+        .expect("image lock poisoned")
+        .iter()
+        .map(|(id, handle)| (id.clone(), handle.clone()))
+        .collect();
+    handles
+        .into_iter()
+        .map(|(id, handle)| match handle.try_lock() {
+            Ok(record) => record.view(),
+            Err(std::sync::TryLockError::WouldBlock) => ImageView::busy(id),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().view(),
+        })
+        .collect()
+}
+
+fn eval_image_handle(
+    handle: &ImageHandle,
+    source: &str,
+    actor: Option<&str>,
+    expected_generation: Option<u64>,
+) -> Result<Value> {
+    let mut image = handle.lock().expect("image lock poisoned");
+    if let Some(native) = image.native.as_mut() {
+        native.repl(source, actor, expected_generation)
+    } else {
+        image.request(json!({"op": "eval", "source": source}))
+    }
+}
+
+fn stop_image_record(image: &mut ImageRecord) -> std::result::Result<Value, String> {
+    if image.native.is_some() {
+        image.native = None;
+        return Ok(json!({"id": image.id, "state": "stopped", "mode": "native"}));
+    }
+    let response = image.request(json!({"op": "stop"}));
+    if let Some(child) = image.child.as_mut() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    match response {
+        Ok(response) => Ok(json!({"id": image.id, "response": response})),
+        Err(failure) => Err(format!("{failure:#}")),
+    }
 }
 
 /// A host-owned, opaque execution context. Loam does not know higher-level
@@ -1448,6 +1504,33 @@ struct ImageView {
     records_book: Option<String>,
     principal_actor: Option<String>,
     principal_kind: Option<String>,
+    /// True when the image is mid-eval/IPC and its per-image lock is held;
+    /// list reports it busy instead of blocking behind it.
+    busy: bool,
+}
+
+impl ImageView {
+    fn busy(id: String) -> Self {
+        Self {
+            id,
+            spore: String::new(),
+            started_ms: 0,
+            mode: "busy".to_string(),
+            pid: None,
+            generation: None,
+            module_sha256: None,
+            handler: None,
+            imports: Vec::new(),
+            refused: Vec::new(),
+            context: None,
+            vfs_root: None,
+            records_root: None,
+            records_book: None,
+            principal_actor: None,
+            principal_kind: None,
+            busy: true,
+        }
+    }
 }
 
 impl ImageRecord {
@@ -1506,6 +1589,7 @@ impl ImageRecord {
             records_book: self.records_book.clone(),
             principal_actor: self.principal_actor.clone(),
             principal_kind: self.principal_kind.clone(),
+            busy: false,
         }
     }
 
@@ -1946,9 +2030,8 @@ impl Daemon {
     }
 
     fn image_list(&self) -> Value {
-        let images = self.images.lock().expect("image lock poisoned");
         ok(json!({
-            "images": images.values().map(ImageRecord::view).collect::<Vec<_>>(),
+            "images": collect_image_views(&self.images),
         }))
     }
 
@@ -2044,8 +2127,12 @@ impl Daemon {
             .is_some_and(|runtime| runtime == Path::new("native"))
             || (explicit_runtime.is_none() && manifest.module.is_some());
 
-        let mut images = self.images.lock().expect("image lock poisoned");
-        if images.contains_key(&id) {
+        if self
+            .images
+            .lock()
+            .expect("image lock poisoned")
+            .contains_key(&id)
+        {
             return error(format!("image {id:?} already exists"));
         }
         let started_ms = SystemTime::now()
@@ -2106,8 +2193,15 @@ impl Daemon {
                     .as_ref()
                     .and_then(|execution| execution.principal_kind.clone()),
             };
-            images.insert(id.clone(), record);
-            return ok(json!({"id": id, "view": images[&id].view()}));
+            let view = record.view();
+            let mut images = self.images.lock().expect("image lock poisoned");
+            if images.contains_key(&id) {
+                drop(images);
+                drop(record);
+                return error(format!("image {id:?} already exists"));
+            }
+            images.insert(id.clone(), Arc::new(Mutex::new(record)));
+            return ok(json!({"id": id, "view": view}));
         }
 
         let runtime = explicit_runtime.unwrap_or_else(|| PathBuf::from("soil-image"));
@@ -2186,8 +2280,18 @@ impl Daemon {
         }));
         match response {
             Ok(response) => {
-                images.insert(id.clone(), record);
-                ok(json!({"id": id, "response": response, "view": images[&id].view()}))
+                let view = record.view();
+                let mut images = self.images.lock().expect("image lock poisoned");
+                if images.contains_key(&id) {
+                    drop(images);
+                    if let Some(child) = record.child.as_mut() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                    return error(format!("image {id:?} already exists"));
+                }
+                images.insert(id.clone(), Arc::new(Mutex::new(record)));
+                ok(json!({"id": id, "response": response, "view": view}))
             }
             Err(failure) => {
                 if let Some(child) = record.child.as_mut() {
@@ -2206,15 +2310,10 @@ impl Daemon {
         expected_generation: Option<u64>,
         request_id: Option<String>,
     ) -> Value {
-        let mut images = self.images.lock().expect("image lock poisoned");
-        let Some(image) = images.get_mut(id) else {
+        let Some(handle) = lookup_image(&self.images, id) else {
             return error(format!("unknown image {id:?}"));
         };
-        let response = if let Some(native) = image.native.as_mut() {
-            native.repl(source, actor, expected_generation)
-        } else {
-            image.request(json!({"op": "eval", "source": source}))
-        };
+        let response = eval_image_handle(&handle, source, actor, expected_generation);
         match response {
             Ok(mut response) => {
                 if let Some(request_id) = request_id
@@ -2229,10 +2328,10 @@ impl Daemon {
     }
 
     fn image_status(&self, id: &str) -> Value {
-        let mut images = self.images.lock().expect("image lock poisoned");
-        let Some(image) = images.get_mut(id) else {
+        let Some(handle) = lookup_image(&self.images, id) else {
             return error(format!("unknown image {id:?}"));
         };
+        let mut image = handle.lock().expect("image lock poisoned");
         if let Some(native) = image.native.as_ref() {
             let runtime = native.status();
             return ok(json!({"view": image.view(), "runtime": runtime}));
@@ -2244,22 +2343,19 @@ impl Daemon {
     }
 
     fn image_stop(&self, id: &str) -> Value {
-        let mut images = self.images.lock().expect("image lock poisoned");
-        let Some(mut image) = images.remove(id) else {
+        // Remove first (unlisted immediately), then wait only on this
+        // image's lock; other images stay responsive meanwhile.
+        let handle = {
+            let mut images = self.images.lock().expect("image lock poisoned");
+            images.remove(id)
+        };
+        let Some(handle) = handle else {
             return error(format!("unknown image {id:?}"));
         };
-        if image.native.is_some() {
-            image.native = None;
-            return ok(json!({"id": id, "state": "stopped", "mode": "native"}));
-        }
-        let response = image.request(json!({"op": "stop"}));
-        if let Some(child) = image.child.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        match response {
-            Ok(response) => ok(json!({"id": id, "response": response})),
-            Err(failure) => error(format!("{failure:#}")),
+        let mut image = handle.lock().expect("image lock poisoned");
+        match stop_image_record(&mut image) {
+            Ok(data) => ok(data),
+            Err(failure) => error(failure),
         }
     }
 
@@ -2908,19 +3004,14 @@ impl Daemon {
         for engine in engines {
             engine.increment_epoch();
         }
-        let mut images = self.images.lock().expect("image lock poisoned");
-        for image in images.values_mut() {
-            if image.native.is_some() {
-                image.native = None;
-                continue;
-            }
-            let _ = image.request(json!({"op": "stop"}));
-            if let Some(child) = image.child.as_mut() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+        let drained: Vec<ImageHandle> = {
+            let mut images = self.images.lock().expect("image lock poisoned");
+            std::mem::take(&mut *images).into_values().collect()
+        };
+        for handle in drained {
+            let mut image = handle.lock().expect("image lock poisoned");
+            let _ = stop_image_record(&mut image);
         }
-        images.clear();
         let mut windows = self.windows.lock().expect("window lock poisoned");
         for window in windows.values_mut() {
             let _ = window.child.kill();
@@ -2956,6 +3047,63 @@ mod tests {
     fn default_socket_is_per_user() {
         let socket = default_socket();
         assert!(socket.ends_with("loam/loamd.sock"));
+    }
+
+    fn test_image(id: &str) -> ImageHandle {
+        Arc::new(Mutex::new(ImageRecord {
+            id: id.to_string(),
+            spore: "test".to_string(),
+            plan: json!({}),
+            child: None,
+            stdin: None,
+            stdout: None,
+            native: None,
+            started_ms: 1,
+            context: None,
+            vfs_root: None,
+            records_root: None,
+            records_book: None,
+            principal_actor: None,
+            principal_kind: None,
+        }))
+    }
+
+    #[test]
+    fn blocked_eval_does_not_wedge_other_images() {
+        let a = test_image("a");
+        let b = test_image("b");
+        let images: Mutex<BTreeMap<String, ImageHandle>> = Mutex::new(BTreeMap::from([
+            ("a".to_string(), a.clone()),
+            ("b".to_string(), b.clone()),
+        ]));
+        // Hold A's per-image lock, simulating a blocked eval IPC.
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let blocker = thread::spawn(move || {
+            let _guard = a.lock().expect("image lock poisoned");
+            held_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        held_rx.recv().unwrap();
+
+        // List returns promptly: A busy, B full view.
+        let views = collect_image_views(&images);
+        let view_a = views.iter().find(|view| view.id == "a").unwrap();
+        let view_b = views.iter().find(|view| view.id == "b").unwrap();
+        assert!(view_a.busy);
+        assert_eq!(view_a.mode, "busy");
+        assert!(!view_b.busy);
+        assert_eq!(view_b.spore, "test");
+
+        // Eval on B returns promptly (error: no stdin) instead of blocking.
+        let handle_b = lookup_image(&images, "b").unwrap();
+        let result = eval_image_handle(&handle_b, "(+ 40 2)", None, None);
+        assert!(result.is_err());
+
+        release_tx.send(()).unwrap();
+        blocker.join().unwrap();
+        let views = collect_image_views(&images);
+        assert!(views.iter().all(|view| !view.busy));
     }
 
     #[test]
