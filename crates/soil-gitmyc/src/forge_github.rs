@@ -397,7 +397,13 @@ impl ForgeGithub {
                 &probe,
             );
             zeroize(&mut probe);
-            let count = refs?.as_array().map(|a| a.len()).unwrap_or(0);
+            // GitHub answers 409 "Git Repository is empty" for matching-refs
+            // on a repo with zero refs: that is the emptiness proof.
+            let count = match refs {
+                Ok(v) => v.as_array().map(|a| a.len()).unwrap_or(0),
+                Err(e) if e.to_string().contains("409") => 0,
+                Err(e) => return Err(e),
+            };
             if count > 0 {
                 bail!("initial push refused: {project} already has {count} branch(es); land via topic branch + PR");
             }
