@@ -447,6 +447,64 @@ enum Command {
         #[arg(long, default_value = "~/.geode/geode.sock")]
         geode_socket: String,
     },
+    /// Create a GitHub repo via the FPL-auth Geode bridge (private by
+    /// default, duplicate-guarded, allowlist-scoped).
+    ForgeRepoCreate {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long)]
+        description: Option<String>,
+        /// Create public instead of private (explicit opt-in).
+        #[arg(long)]
+        public: bool,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+    },
+    /// Fetch from the forge into a local checkout via a git.fetch lease.
+    ForgeFetch {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long)]
+        local: PathBuf,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+        refspecs: Vec<String>,
+    },
+    /// Push one branch via a git.push lease. Main/master only as the
+    /// initial push into an empty repo; never force.
+    ForgePush {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long)]
+        local: PathBuf,
+        #[arg(long, default_value = "main")]
+        branch: String,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+    },
+    /// Internal: git credential helper reading the lease from fd 3.
+    #[command(hide = true)]
+    ForgeCredHelper {
+        action: String,
+    },
 }
 
 #[tokio::main]
@@ -1118,6 +1176,28 @@ async fn main() -> Result<()> {
             let receipt = forge.sync_mirror(&desktop, &repo, &endpoint)?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
+        }
+
+        Command::ForgeRepoCreate { config, desktop, repo, endpoint, description, public, geode_socket } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let receipt = forge.create_repo(&desktop, &repo, &endpoint, description.as_deref(), public)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Command::ForgeFetch { config, desktop, repo, endpoint, local, geode_socket, refspecs } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let receipt = forge.git_fetch(&desktop, &repo, &endpoint, &expand_path(&local), &refspecs)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Command::ForgePush { config, desktop, repo, endpoint, local, branch, geode_socket } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let receipt = forge.git_push(&desktop, &repo, &endpoint, &expand_path(&local), &branch)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Command::ForgeCredHelper { action } => {
+            soil_gitmyc::forge_github::cred_helper(&action)
         }
         Command::Join {
             repo,
