@@ -22,7 +22,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::forge_policy::{
-    FORGE_PR_LIST_PURPOSE, ForgeConfig, LazyForkEnroll, Operation, PolicyReceipt, PolicyRequest,
+    FORGE_PR_LIST_PURPOSE, FORGE_REPO_CREATE_PURPOSE, GIT_FETCH_PURPOSE, GIT_PUSH_PURPOSE,
+    ForgeConfig, LazyForkEnroll, Operation, PolicyReceipt, PolicyRequest,
 };
 
 pub const RECEIPT_SCHEMA: &str = "soil.git.forge-github-receipt.v1";
@@ -57,6 +58,18 @@ pub struct ForgeReceipt {
     /// operation proceeded and the pull mirror will catch up on interval).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mirror_sync: Option<LazyForkReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositoryInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepositoryInfo {
+    pub full_name: String,
+    pub html_url: String,
+    pub private: bool,
+    pub default_branch: Option<String>,
 }
 
 /// Secret-free lazy-fork enroll hook receipt. `status` is one of
@@ -133,6 +146,8 @@ impl ForgeGithub {
             lease_purpose: Some(FORGE_PR_LIST_PURPOSE.into()),
             lazy_fork_enroll: lazy,
             mirror_sync: None,
+            repository: None,
+            git_detail: None,
         })
     }
 
@@ -172,6 +187,8 @@ impl ForgeGithub {
                 lease_purpose: Some(authorized.credential.purpose.clone()),
                 lazy_fork_enroll: lazy.clone(),
                 mirror_sync: self.mirror_sync(project),
+                repository: None,
+                git_detail: None,
             });
         }
 
@@ -216,7 +233,204 @@ impl ForgeGithub {
             lease_purpose: Some(authorized.credential.purpose.clone()),
             lazy_fork_enroll: lazy,
             mirror_sync: self.mirror_sync(project),
+            repository: None,
+            git_detail: None,
         })
+    }
+
+
+    /// Create a repository (private unless `public`), duplicate-guarded:
+    /// an existing repo returns `existing` untouched. Owner must match the
+    /// allowlist via policy; creation goes to /user/repos when the owner is
+    /// the authenticated login, else /orgs/{owner}/repos.
+    pub fn create_repo(
+        &self,
+        desktop: &str,
+        project: &str,
+        endpoint: &str,
+        description: Option<&str>,
+        public: bool,
+    ) -> Result<ForgeReceipt> {
+        let request = PolicyRequest {
+            desktop: desktop.into(),
+            project: project.into(),
+            endpoint: endpoint.into(),
+            operation: Operation::RepoCreate,
+            reference: None,
+            force: false,
+        };
+        let authorized = self.authorize(&request)?;
+        let mut token = self.lease(
+            &authorized.credential.reference,
+            FORGE_REPO_CREATE_PURPOSE,
+            authorized.credential.max_lease_ms,
+        )?;
+        let result = (|| -> Result<(String, RepositoryInfo)> {
+            if let Ok(existing) = self.api_get(&format!("{}/repos/{project}", self.api_base), &token) {
+                if let Some(info) = map_repo(&existing) {
+                    return Ok(("existing".into(), info));
+                }
+            }
+            let (owner, name) = project.split_once('/').context("repo must be owner/name")?;
+            let me = self.api_get(&format!("{}/user", self.api_base), &token)?;
+            let login = me.get("login").and_then(|v| v.as_str()).unwrap_or_default();
+            let url = if login.eq_ignore_ascii_case(owner) {
+                format!("{}/user/repos", self.api_base)
+            } else {
+                format!("{}/orgs/{owner}/repos", self.api_base)
+            };
+            let payload = serde_json::json!({
+                "name": name,
+                "private": !public,
+                "description": description.unwrap_or_default(),
+                "auto_init": false,
+            });
+            let created = self.api_post(&url, &token, &payload)?;
+            let info = map_repo(&created).context("GitHub create response missing repository")?;
+            // Readback verify.
+            let readback = self.api_get(&format!("{}/repos/{project}", self.api_base), &token)?;
+            let verified = map_repo(&readback).unwrap_or(info);
+            if !public && !verified.private {
+                bail!("created repository is not private; refusing to report success");
+            }
+            Ok(("created".into(), verified))
+        })();
+        zeroize(&mut token);
+        let (outcome, info) = result?;
+        let receipt = ForgeReceipt {
+            schema: RECEIPT_SCHEMA.into(),
+            policy: self.config.receipt(&request, &Ok(authorized.clone())),
+            outcome,
+            pull_request: None,
+            pull_requests: vec![],
+            credential_reference: Some(authorized.credential.reference.clone()),
+            lease_purpose: Some(FORGE_REPO_CREATE_PURPOSE.into()),
+            lazy_fork_enroll: self.lazy_fork_enroll(project),
+            mirror_sync: None,
+            repository: Some(info),
+            git_detail: None,
+        };
+        audit(&receipt);
+        Ok(receipt)
+    }
+
+    /// `git fetch` from the forge into a local checkout, credential leased
+    /// under git.fetch and handed to git via an inherited pipe fd — never
+    /// argv, env, or a file.
+    pub fn git_fetch(
+        &self,
+        desktop: &str,
+        project: &str,
+        endpoint: &str,
+        local: &Path,
+        refspecs: &[String],
+    ) -> Result<ForgeReceipt> {
+        let request = PolicyRequest {
+            desktop: desktop.into(),
+            project: project.into(),
+            endpoint: endpoint.into(),
+            operation: Operation::Fetch,
+            reference: None,
+            force: false,
+        };
+        let authorized = self.authorize(&request)?;
+        let mut token = self.lease(
+            &authorized.credential.reference,
+            GIT_FETCH_PURPOSE,
+            authorized.credential.max_lease_ms,
+        )?;
+        let url = format!("https://github.com/{project}.git");
+        let mut args = vec!["fetch".to_string(), url];
+        args.extend(refspecs.iter().cloned());
+        let result = run_git_with_lease(local, &args, &token);
+        zeroize(&mut token);
+        let detail = result?;
+        let receipt = ForgeReceipt {
+            schema: RECEIPT_SCHEMA.into(),
+            policy: self.config.receipt(&request, &Ok(authorized.clone())),
+            outcome: "fetched".into(),
+            pull_request: None,
+            pull_requests: vec![],
+            credential_reference: Some(authorized.credential.reference.clone()),
+            lease_purpose: Some(GIT_FETCH_PURPOSE.into()),
+            lazy_fork_enroll: self.lazy_fork_enroll(project),
+            mirror_sync: None,
+            repository: None,
+            git_detail: Some(detail),
+        };
+        audit(&receipt);
+        Ok(receipt)
+    }
+
+    /// `git push` one branch. Topic branches go through PushTopic policy
+    /// (protected refs denied). Pushing main/master is allowed only as
+    /// PushInitial into a repo the forge reports as having zero refs —
+    /// verified via API before the push lease is requested. Never force.
+    pub fn git_push(
+        &self,
+        desktop: &str,
+        project: &str,
+        endpoint: &str,
+        local: &Path,
+        branch: &str,
+    ) -> Result<ForgeReceipt> {
+        let reference = format!("refs/heads/{branch}");
+        let initial = branch == "main" || branch == "master";
+        let request = PolicyRequest {
+            desktop: desktop.into(),
+            project: project.into(),
+            endpoint: endpoint.into(),
+            operation: if initial { Operation::PushInitial } else { Operation::PushTopic },
+            reference: Some(reference.clone()),
+            force: false,
+        };
+        let authorized = self.authorize(&request)?;
+        if initial {
+            // Emptiness proof under the list purpose before any push lease.
+            let mut probe = self.lease(
+                &authorized.credential.reference,
+                FORGE_PR_LIST_PURPOSE,
+                authorized.credential.max_lease_ms,
+            )?;
+            let refs = self.api_get(
+                &format!("{}/repos/{project}/git/matching-refs/heads", self.api_base),
+                &probe,
+            );
+            zeroize(&mut probe);
+            let count = refs?.as_array().map(|a| a.len()).unwrap_or(0);
+            if count > 0 {
+                bail!("initial push refused: {project} already has {count} branch(es); land via topic branch + PR");
+            }
+        }
+        let mut token = self.lease(
+            &authorized.credential.reference,
+            GIT_PUSH_PURPOSE,
+            authorized.credential.max_lease_ms,
+        )?;
+        let url = format!("https://github.com/{project}.git");
+        let args = vec![
+            "push".to_string(),
+            url,
+            format!("{reference}:{reference}"),
+        ];
+        let result = run_git_with_lease(local, &args, &token);
+        zeroize(&mut token);
+        let detail = result?;
+        let receipt = ForgeReceipt {
+            schema: RECEIPT_SCHEMA.into(),
+            policy: self.config.receipt(&request, &Ok(authorized.clone())),
+            outcome: if initial { "pushed_initial".into() } else { "pushed".into() },
+            pull_request: None,
+            pull_requests: vec![],
+            credential_reference: Some(authorized.credential.reference.clone()),
+            lease_purpose: Some(GIT_PUSH_PURPOSE.into()),
+            lazy_fork_enroll: self.lazy_fork_enroll(project),
+            mirror_sync: self.mirror_sync(project),
+            repository: None,
+            git_detail: Some(detail),
+        };
+        audit(&receipt);
+        Ok(receipt)
     }
 
     /// Invoke the configured lazy-fork enroll hook for an authorized repo.
@@ -267,6 +481,8 @@ impl ForgeGithub {
             lease_purpose: None,
             lazy_fork_enroll: lazy,
             mirror_sync: sync,
+            repository: None,
+            git_detail: None,
         })
     }
 
@@ -284,6 +500,8 @@ impl ForgeGithub {
                     lease_purpose: None,
                     lazy_fork_enroll: None,
                     mirror_sync: None,
+                    repository: None,
+                    git_detail: None,
                 };
                 // Denial receipt goes to stderr as JSON; the error carries
                 // the same reason. No lease was requested.
@@ -487,6 +705,104 @@ fn map_pull(value: &serde_json::Value) -> Option<PullRequest> {
         head_ref: value.get("head")?.get("ref")?.as_str()?.to_owned(),
         base_ref: value.get("base")?.get("ref")?.as_str()?.to_owned(),
     })
+}
+
+
+fn map_repo(value: &serde_json::Value) -> Option<RepositoryInfo> {
+    Some(RepositoryInfo {
+        full_name: value.get("full_name")?.as_str()?.to_owned(),
+        html_url: value.get("html_url")?.as_str()?.to_owned(),
+        private: value.get("private")?.as_bool()?,
+        default_branch: value.get("default_branch").and_then(|v| v.as_str()).map(str::to_owned),
+    })
+}
+
+/// Append the secret-free receipt to the forge audit log (best effort).
+fn audit(receipt: &ForgeReceipt) {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let dir = Path::new(&home).join(".local/state/gitmyc");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("forge-audit.jsonl")) {
+        let _ = writeln!(file, "{}", serde_json::to_string(receipt).unwrap_or_default());
+    }
+}
+
+/// Run git with the leased token delivered over an inherited pipe (fd 3)
+/// to `gitmycd forge-cred-helper`. Token never touches argv/env/files.
+fn run_git_with_lease(local: &Path, args: &[String], token: &[u8]) -> Result<String> {
+    use std::os::unix::process::CommandExt;
+    let mut fds = [0i32; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        bail!("pipe for credential handoff failed");
+    }
+    let (read_fd, write_fd) = (fds[0], fds[1]);
+    let exe = std::env::current_exe().context("current exe for cred helper")?;
+    let helper = format!("!{} forge-cred-helper", exe.display());
+    let mut command = Command::new("git");
+    command
+        .arg("-C").arg(local)
+        .arg("-c").arg(format!("credential.helper={helper}"))
+        .arg("-c").arg("credential.useHttpPath=false")
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(read_fd, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::close(read_fd);
+            libc::close(write_fd);
+            Ok(())
+        });
+    }
+    let child = command.spawn().context("spawn git")?;
+    unsafe { libc::close(read_fd) };
+    // Write token into pipe buffer, then close so helper sees EOF.
+    let mut written = 0;
+    while written < token.len() {
+        let n = unsafe {
+            libc::write(write_fd, token[written..].as_ptr() as *const libc::c_void, token.len() - written)
+        };
+        if n <= 0 { break; }
+        written += n as usize;
+    }
+    unsafe { libc::close(write_fd) };
+    let output = child.wait_with_output().context("wait git")?;
+    let detail = sanitize_detail(&output.stdout, &output.stderr);
+    if output.status.success() {
+        Ok(detail)
+    } else {
+        bail!("git {} failed ({}): {}", args.first().cloned().unwrap_or_default(), output.status, detail)
+    }
+}
+
+/// Credential-helper half: read the leased token from fd 3, answer git's
+/// `get` with x-access-token. `store`/`erase` are no-ops.
+pub fn cred_helper(action: &str) -> Result<()> {
+    use std::io::Read;
+    if action != "get" {
+        return Ok(());
+    }
+    let mut token = String::new();
+    std::fs::File::from_raw_fd_dup(3)?.read_to_string(&mut token)?;
+    println!("username=x-access-token");
+    println!("password={}", token.trim());
+    Ok(())
+}
+
+trait FromRawFdDup {
+    fn from_raw_fd_dup(fd: i32) -> Result<std::fs::File>;
+}
+impl FromRawFdDup for std::fs::File {
+    fn from_raw_fd_dup(fd: i32) -> Result<std::fs::File> {
+        use std::os::unix::io::FromRawFd;
+        let dup = unsafe { libc::dup(fd) };
+        if dup < 0 { bail!("dup credential fd"); }
+        Ok(unsafe { std::fs::File::from_raw_fd(dup) })
+    }
 }
 
 pub fn lease_from_geoded(

@@ -27,6 +27,7 @@ pub const GIT_FETCH_PURPOSE: &str = "git.fetch";
 pub const GIT_PUSH_PURPOSE: &str = "git.push";
 pub const FORGE_PR_CREATE_PURPOSE: &str = "forge.pr.create";
 pub const FORGE_PR_LIST_PURPOSE: &str = "forge.pr.list";
+pub const FORGE_REPO_CREATE_PURPOSE: &str = "forge.repo.create";
 pub const MAX_FETCH_LEASE_MS: u64 = 60 * 60 * 1000;
 pub const MAX_PUSH_LEASE_MS: u64 = 15 * 60 * 1000;
 pub const PROTECTED_REFS: &[&str] = &["refs/heads/main", "refs/heads/master"];
@@ -151,6 +152,8 @@ pub enum Operation {
     PushTopic,
     PullRequestCreate,
     PullRequestList,
+    RepoCreate,
+    PushInitial,
     ForcePush,
     Merge,
     DeleteBranch,
@@ -457,6 +460,27 @@ impl ForgeConfig {
                 }
                 (credential, request.reference.clone())
             }
+            Operation::RepoCreate => {
+                let credential = repo.forge_credential.as_ref().ok_or_else(|| {
+                    Denied::WrongCredentialPurpose(
+                        "repository has no forge credential configured".into(),
+                    )
+                })?;
+                (credential, None)
+            }
+            Operation::PushInitial => {
+                // Initial push into a just-created empty repo: only the
+                // default branch, and the caller must verify emptiness
+                // against the forge before leasing (forge_github does).
+                let reference = request
+                    .reference
+                    .clone()
+                    .ok_or_else(|| Denied::InvalidRef("push requires a ref".into()))?;
+                if !PROTECTED_REFS.contains(&reference.as_str()) {
+                    return Err(Denied::InvalidRef(reference));
+                }
+                (&repo.push_credential, Some(reference))
+            }
             Operation::ForcePush | Operation::Merge | Operation::DeleteBranch => unreachable!(),
         };
         if credential.purpose != expected_purpose(request.operation) {
@@ -545,6 +569,10 @@ fn expected_purpose(operation: Operation) -> &'static str {
         Operation::PullRequestCreate => FORGE_PR_CREATE_PURPOSE,
         // List leases the same bridge credential; purpose checked at lease.
         Operation::PullRequestList => FORGE_PR_CREATE_PURPOSE,
+        // Repo-create leases the same bridge credential under its own
+        // purpose; purpose checked at lease time against the bridge map.
+        Operation::RepoCreate => FORGE_PR_CREATE_PURPOSE,
+        Operation::PushInitial => GIT_PUSH_PURPOSE,
         Operation::ForcePush | Operation::Merge | Operation::DeleteBranch => "",
     }
 }
@@ -552,6 +580,8 @@ fn expected_purpose(operation: Operation) -> &'static str {
 fn max_lease(operation: Operation) -> u64 {
     match operation {
         Operation::PushTopic
+        | Operation::PushInitial
+        | Operation::RepoCreate
         | Operation::PullRequestCreate
         | Operation::PullRequestList
         | Operation::ForcePush
@@ -975,5 +1005,27 @@ mod tests {
                 "{project} must be invalid"
             );
         }
+    }
+
+    #[test]
+    fn repo_create_and_push_initial_scoped() {
+        let config = make_config(ForgeKind::GitHub, "ajmwagar/*", "github.com");
+        let created = config.authorize(&request(Operation::RepoCreate)).unwrap();
+        assert_eq!(created.credential.purpose, FORGE_PR_CREATE_PURPOSE);
+        let mut initial = request(Operation::PushInitial);
+        initial.reference = Some("refs/heads/main".into());
+        let auth = config.authorize(&initial).unwrap();
+        assert_eq!(auth.credential.purpose, GIT_PUSH_PURPOSE);
+        // Topic ref via PushInitial denied; main via PushTopic still denied.
+        let mut bad = request(Operation::PushInitial);
+        bad.reference = Some("refs/heads/topic".into());
+        assert!(config.authorize(&bad).is_err());
+        let mut main_topic = request(Operation::PushTopic);
+        main_topic.reference = Some("refs/heads/main".into());
+        assert!(matches!(config.authorize(&main_topic), Err(Denied::ProtectedRef(_))));
+        // Outside allowlist denied for repo create.
+        let mut outside = request(Operation::RepoCreate);
+        outside.project = "evil/repo".into();
+        assert!(config.authorize(&outside).is_err());
     }
 }
