@@ -28,6 +28,7 @@ pub const GIT_PUSH_PURPOSE: &str = "git.push";
 pub const FORGE_PR_CREATE_PURPOSE: &str = "forge.pr.create";
 pub const FORGE_PR_LIST_PURPOSE: &str = "forge.pr.list";
 pub const FORGE_REPO_CREATE_PURPOSE: &str = "forge.repo.create";
+pub const FORGE_PR_MERGE_PURPOSE: &str = "forge.pr.merge";
 pub const MAX_FETCH_LEASE_MS: u64 = 60 * 60 * 1000;
 pub const MAX_PUSH_LEASE_MS: u64 = 15 * 60 * 1000;
 pub const PROTECTED_REFS: &[&str] = &["refs/heads/main", "refs/heads/master"];
@@ -152,6 +153,7 @@ pub enum Operation {
     PushTopic,
     PullRequestCreate,
     PullRequestList,
+    PullRequestMerge,
     RepoCreate,
     PushInitial,
     ForcePush,
@@ -468,6 +470,28 @@ impl ForgeConfig {
                 })?;
                 (credential, None)
             }
+            Operation::PullRequestMerge => {
+                // The ONLY path that may land on a protected base: merging
+                // an existing, reviewable PR through the forge API. The
+                // reference is the PR base ref; protected bases are allowed
+                // here and nowhere else. Direct Operation::Merge (no PR)
+                // stays denied above. Caller must verify the PR is open
+                // and head/base tips match expectations before leasing
+                // (forge_github does, under the list purpose).
+                let credential = repo.forge_credential.as_ref().ok_or_else(|| {
+                    Denied::WrongCredentialPurpose(
+                        "repository has no forge credential configured".into(),
+                    )
+                })?;
+                let reference = request
+                    .reference
+                    .clone()
+                    .ok_or_else(|| Denied::InvalidRef("pr merge requires a base ref".into()))?;
+                if !valid_ref(&reference) || !reference.starts_with("refs/heads/") {
+                    return Err(Denied::InvalidRef(reference));
+                }
+                (credential, Some(reference))
+            }
             Operation::PushInitial => {
                 // Initial push into a just-created empty repo: only the
                 // default branch, and the caller must verify emptiness
@@ -572,6 +596,9 @@ fn expected_purpose(operation: Operation) -> &'static str {
         // Repo-create leases the same bridge credential under its own
         // purpose; purpose checked at lease time against the bridge map.
         Operation::RepoCreate => FORGE_PR_CREATE_PURPOSE,
+        // PR merge leases the same bridge credential under its own
+        // purpose; purpose checked at lease time against the bridge map.
+        Operation::PullRequestMerge => FORGE_PR_CREATE_PURPOSE,
         Operation::PushInitial => GIT_PUSH_PURPOSE,
         Operation::ForcePush | Operation::Merge | Operation::DeleteBranch => "",
     }
@@ -584,6 +611,7 @@ fn max_lease(operation: Operation) -> u64 {
         | Operation::RepoCreate
         | Operation::PullRequestCreate
         | Operation::PullRequestList
+        | Operation::PullRequestMerge
         | Operation::ForcePush
         | Operation::Merge
         | Operation::DeleteBranch => MAX_PUSH_LEASE_MS,
@@ -1027,5 +1055,47 @@ mod tests {
         let mut outside = request(Operation::RepoCreate);
         outside.project = "evil/repo".into();
         assert!(config.authorize(&outside).is_err());
+    }
+
+    #[test]
+    fn pr_merge_scoped_to_allowlist_and_protected_base_only_via_pr() {
+        let config = make_config(ForgeKind::GitHub, "ajmwagar/*", "github.com");
+        let mut merge = request(Operation::PullRequestMerge);
+        merge.reference = Some("refs/heads/main".into());
+        let auth = config.authorize(&merge).unwrap();
+        assert_eq!(auth.credential.purpose, FORGE_PR_CREATE_PURPOSE);
+        assert_eq!(auth.reference.as_deref(), Some("refs/heads/main"));
+        // Receipt marks the protected base honestly.
+        let receipt = config.receipt(&merge, &Ok(auth));
+        assert!(receipt.protected);
+        // Outside allowlist denied.
+        let mut outside = merge.clone();
+        outside.project = "evil/repo".into();
+        assert!(matches!(
+            config.authorize(&outside),
+            Err(Denied::UnauthorizedRepository(_))
+        ));
+        // Wrong desktop denied.
+        let mut wrong = merge.clone();
+        wrong.desktop = "personal".into();
+        assert!(matches!(
+            config.authorize(&wrong),
+            Err(Denied::CrossDesktop { .. })
+        ));
+        // Force denied even via PR merge; missing/invalid base ref denied.
+        let mut forced = merge.clone();
+        forced.force = true;
+        assert!(matches!(config.authorize(&forced), Err(Denied::ForcePush)));
+        let mut no_ref = merge.clone();
+        no_ref.reference = None;
+        assert!(config.authorize(&no_ref).is_err());
+        let mut bad_ref = merge;
+        bad_ref.reference = Some("refs/tags/v1".into());
+        assert!(config.authorize(&bad_ref).is_err());
+        // Direct merge (no PR) and main via topic push stay denied.
+        assert!(matches!(
+            config.authorize(&request(Operation::Merge)),
+            Err(Denied::Merge)
+        ));
     }
 }

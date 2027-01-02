@@ -432,6 +432,31 @@ enum Command {
         #[arg(long, default_value = "~/.geode/geode.sock")]
         geode_socket: String,
     },
+    /// Merge an existing GitHub PR via the FPL-auth Geode bridge
+    /// (forge.pr.merge). The only verb that may land on a protected
+    /// base; PR must be open, expected tips verified when given,
+    /// already-merged returns state. Head branch is never deleted.
+    ForgePrMerge {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long, default_value = "fpl")]
+        desktop: String,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "github")]
+        endpoint: String,
+        #[arg(long)]
+        pr: u64,
+        /// rebase (default, ff-preserving) | merge | squash
+        #[arg(long, default_value = "rebase")]
+        method: String,
+        #[arg(long)]
+        expected_head: Option<String>,
+        #[arg(long)]
+        expected_base: Option<String>,
+        #[arg(long, default_value = "~/.geode/geode.sock")]
+        geode_socket: String,
+    },
     /// Trigger the downstream pull-mirror sync for a repo just pushed
     /// (sync-on-forge-push): policy-authorizes, leases nothing, runs the
     /// configured `mirror_sync` hook. Kills the mirror interval lag.
@@ -1162,6 +1187,12 @@ async fn main() -> Result<()> {
                 .with_context(|| format!("read {}", body_file.display()))?;
             let receipt =
                 forge.create_pull(&desktop, &repo, &endpoint, &head, &base, &title, &body)?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Command::ForgePrMerge { config, desktop, repo, endpoint, pr, method, expected_head, expected_base, geode_socket } => {
+            let forge = load_forge(&config, &geode_socket)?;
+            let receipt = forge.merge_pull(&desktop, &repo, &endpoint, pr, &method, expected_head.as_deref(), expected_base.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }
