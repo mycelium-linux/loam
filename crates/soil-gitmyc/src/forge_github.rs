@@ -22,7 +22,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::forge_policy::{
-    FORGE_PR_LIST_PURPOSE, FORGE_REPO_CREATE_PURPOSE, GIT_FETCH_PURPOSE, GIT_PUSH_PURPOSE,
+    FORGE_PR_LIST_PURPOSE, FORGE_PR_MERGE_PURPOSE, FORGE_REPO_CREATE_PURPOSE, GIT_FETCH_PURPOSE,
+    GIT_PUSH_PURPOSE,
     ForgeConfig, LazyForkEnroll, Operation, PolicyReceipt, PolicyRequest,
 };
 
@@ -36,6 +37,14 @@ pub struct PullRequest {
     pub state: String,
     pub head_ref: String,
     pub base_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_sha: Option<String>,
+    #[serde(default)]
+    pub merged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_commit_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +247,161 @@ impl ForgeGithub {
         })
     }
 
+
+    /// Merge an existing PR — the only verb that may land on a protected
+    /// base. Verification order is fail-closed: policy allowlist/desktop
+    /// first (list purpose), fetch the PR, refuse closed-unmerged, return
+    /// `already_merged` idempotently, check expected head/base tips when
+    /// provided, then authorize PullRequestMerge against the actual base
+    /// ref and lease under forge.pr.merge. The merge call pins `sha` to
+    /// the verified head tip so a head that moved mid-flight is refused
+    /// by the forge (409), never merged blind. No force, head branch is
+    /// never deleted. Readback verifies merged state + base tip.
+    #[allow(clippy::too_many_arguments)]
+    pub fn merge_pull(
+        &self,
+        desktop: &str,
+        project: &str,
+        endpoint: &str,
+        number: u64,
+        method: &str,
+        expected_head_sha: Option<&str>,
+        expected_base_sha: Option<&str>,
+    ) -> Result<ForgeReceipt> {
+        if !matches!(method, "rebase" | "merge" | "squash") {
+            bail!("merge method must be rebase|merge|squash, got {method:?}");
+        }
+        // Gate 1: allowlist + desktop, before any lease.
+        let list_request = PolicyRequest {
+            desktop: desktop.into(),
+            project: project.into(),
+            endpoint: endpoint.into(),
+            operation: Operation::PullRequestList,
+            reference: None,
+            force: false,
+        };
+        let list_authorized = self.authorize(&list_request)?;
+        let lazy = self.lazy_fork_enroll(project);
+        let mut probe = self.lease(
+            &list_authorized.credential.reference,
+            FORGE_PR_LIST_PURPOSE,
+            list_authorized.credential.max_lease_ms,
+        )?;
+        let fetched = self.api_get(
+            &format!("{}/repos/{project}/pulls/{number}", self.api_base),
+            &probe,
+        );
+        zeroize(&mut probe);
+        let pull = fetched
+            .ok()
+            .and_then(|v| map_pull(&v))
+            .with_context(|| format!("pull request #{number} not found in {project}"))?;
+        // Gate 2: state + expected tips, still no merge lease requested.
+        let verdict = check_mergeable(&pull, expected_head_sha, expected_base_sha)?;
+        // Gate 3: merge policy against the actual base ref (protected
+        // bases allowed only here).
+        let request = PolicyRequest {
+            desktop: desktop.into(),
+            project: project.into(),
+            endpoint: endpoint.into(),
+            operation: Operation::PullRequestMerge,
+            reference: Some(format!("refs/heads/{}", pull.base_ref)),
+            force: false,
+        };
+        let authorized = self.authorize(&request)?;
+        if verdict == MergeVerdict::AlreadyMerged {
+            let receipt = ForgeReceipt {
+                schema: RECEIPT_SCHEMA.into(),
+                policy: self.config.receipt(&request, &Ok(authorized.clone())),
+                outcome: "already_merged".into(),
+                pull_request: Some(pull),
+                pull_requests: vec![],
+                credential_reference: Some(authorized.credential.reference.clone()),
+                lease_purpose: Some(FORGE_PR_LIST_PURPOSE.into()),
+                lazy_fork_enroll: lazy,
+                mirror_sync: None,
+                repository: None,
+                git_detail: Some(format!("method={method}")),
+            };
+            audit(&receipt);
+            return Ok(receipt);
+        }
+        let head_sha = pull
+            .head_sha
+            .clone()
+            .context("pull request head sha missing; refusing to merge unpinned")?;
+        let mut token = self.lease(
+            &authorized.credential.reference,
+            FORGE_PR_MERGE_PURPOSE,
+            authorized.credential.max_lease_ms,
+        )?;
+        let payload = serde_json::json!({
+            "sha": head_sha,
+            "merge_method": method,
+        });
+        let merged = self.api_put(
+            &format!("{}/repos/{project}/pulls/{number}/merge", self.api_base),
+            &token,
+            &payload,
+        );
+        let merge_sha = match merged {
+            Ok(value) => value
+                .get("sha")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+            Err(error) => {
+                zeroize(&mut token);
+                return Err(error);
+            }
+        };
+        // Readback: PR merged state + base branch tip, same lease.
+        let readback = self
+            .api_get(
+                &format!("{}/repos/{project}/pulls/{number}", self.api_base),
+                &token,
+            )
+            .ok()
+            .and_then(|v| map_pull(&v));
+        let base_tip = self
+            .api_get(
+                &format!(
+                    "{}/repos/{project}/git/ref/heads/{}",
+                    self.api_base, pull.base_ref
+                ),
+                &token,
+            )
+            .ok()
+            .and_then(|v| {
+                v.get("object")
+                    .and_then(|o| o.get("sha"))
+                    .and_then(|s| s.as_str())
+                    .map(str::to_owned)
+            });
+        zeroize(&mut token);
+        let verified = readback.unwrap_or(pull);
+        if !verified.merged {
+            bail!("merge readback does not show PR #{number} merged; refusing to report success");
+        }
+        let receipt = ForgeReceipt {
+            schema: RECEIPT_SCHEMA.into(),
+            policy: self.config.receipt(&request, &Ok(authorized.clone())),
+            outcome: "merged".into(),
+            pull_request: Some(verified),
+            pull_requests: vec![],
+            credential_reference: Some(authorized.credential.reference.clone()),
+            lease_purpose: Some(FORGE_PR_MERGE_PURPOSE.into()),
+            lazy_fork_enroll: lazy,
+            mirror_sync: self.mirror_sync(project),
+            repository: None,
+            git_detail: Some(format!(
+                "method={method} merge_sha={} base_tip={}",
+                merge_sha.as_deref().unwrap_or("unknown"),
+                base_tip.as_deref().unwrap_or("unknown")
+            )),
+        };
+        audit(&receipt);
+        Ok(receipt)
+    }
 
     /// Create a repository (private unless `public`), duplicate-guarded:
     /// an existing repo returns `existing` untouched. Owner must match the
@@ -547,6 +711,21 @@ impl ForgeGithub {
             .send_json(payload.clone());
         read_response(response)
     }
+
+    fn api_put(
+        &self,
+        url: &str,
+        token: &[u8],
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let response = ureq::put(url)
+            .set("Authorization", &bearer(token)?)
+            .set("Accept", "application/vnd.github+json")
+            .set("X-GitHub-Api-Version", "2022-11-28")
+            .set("User-Agent", "gitmycd")
+            .send_json(payload.clone());
+        read_response(response)
+    }
 }
 
 /// Run `hook.command + [project]` with dedupe markers and a bounded wait.
@@ -702,6 +881,42 @@ fn read_response(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MergeVerdict {
+    Mergeable,
+    AlreadyMerged,
+}
+
+/// Pure pre-merge gate: open PR, expected tips match (prefix match so a
+/// short sha the operator verified is accepted, minimum 7 chars).
+fn check_mergeable(
+    pull: &PullRequest,
+    expected_head_sha: Option<&str>,
+    expected_base_sha: Option<&str>,
+) -> Result<MergeVerdict> {
+    if pull.merged {
+        return Ok(MergeVerdict::AlreadyMerged);
+    }
+    if pull.state != "open" {
+        bail!(
+            "pull request #{} is {} and unmerged; refusing to merge",
+            pull.number, pull.state
+        );
+    }
+    for (label, expected, actual) in [
+        ("head", expected_head_sha, pull.head_sha.as_deref()),
+        ("base", expected_base_sha, pull.base_sha.as_deref()),
+    ] {
+        if let Some(expected) = expected {
+            let actual = actual.with_context(|| format!("PR {label} sha missing"))?;
+            if expected.len() < 7 || !actual.starts_with(expected) {
+                bail!("{label} tip mismatch: expected {expected}, PR {label} is {actual}");
+            }
+        }
+    }
+    Ok(MergeVerdict::Mergeable)
+}
+
 fn map_pull(value: &serde_json::Value) -> Option<PullRequest> {
     Some(PullRequest {
         number: value.get("number")?.as_u64()?,
@@ -710,6 +925,11 @@ fn map_pull(value: &serde_json::Value) -> Option<PullRequest> {
         state: value.get("state")?.as_str()?.to_owned(),
         head_ref: value.get("head")?.get("ref")?.as_str()?.to_owned(),
         base_ref: value.get("base")?.get("ref")?.as_str()?.to_owned(),
+        head_sha: value.get("head").and_then(|h| h.get("sha")).and_then(|v| v.as_str()).map(str::to_owned),
+        base_sha: value.get("base").and_then(|b| b.get("sha")).and_then(|v| v.as_str()).map(str::to_owned),
+        merged: value.get("merged").and_then(|v| v.as_bool()).unwrap_or(false)
+            || value.get("merged_at").is_some_and(|v| !v.is_null()),
+        merge_commit_sha: value.get("merge_commit_sha").and_then(|v| v.as_str()).map(str::to_owned),
     })
 }
 
@@ -1027,6 +1247,76 @@ mod tests {
         assert!(
             forge
                 .sync_mirror("personal", "mycelium-linux/loam-mcp", "github")
+                .is_err()
+        );
+    }
+
+    fn pull(state: &str, merged: bool) -> PullRequest {
+        PullRequest {
+            number: 1,
+            html_url: "https://github.com/ajmwagar/meta-muse-2way-chat/pull/1".into(),
+            title: "strip".into(),
+            state: state.into(),
+            head_ref: "strip-approval-automation".into(),
+            base_ref: "main".into(),
+            head_sha: Some("6574525aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+            base_sha: Some("478f4bb1111111111111111111111111111111111".into()),
+            merged,
+            merge_commit_sha: None,
+        }
+    }
+
+    #[test]
+    fn merge_gate_open_closed_merged_and_tip_mismatch() {
+        assert_eq!(
+            check_mergeable(&pull("open", false), Some("6574525"), Some("478f4bb")).unwrap(),
+            MergeVerdict::Mergeable
+        );
+        assert_eq!(
+            check_mergeable(&pull("closed", true), None, None).unwrap(),
+            MergeVerdict::AlreadyMerged
+        );
+        // Closed-unmerged refused; head/base mismatch refused; short
+        // expected sha refused.
+        assert!(check_mergeable(&pull("closed", false), None, None).is_err());
+        assert!(check_mergeable(&pull("open", false), Some("deadbee"), None).is_err());
+        assert!(check_mergeable(&pull("open", false), None, Some("deadbee")).is_err());
+        assert!(check_mergeable(&pull("open", false), Some("6574"), None).is_err());
+    }
+
+    #[test]
+    fn merge_denied_before_lease_for_unallowlisted_and_wrong_desktop() {
+        let forge = ForgeGithub::new(config(), PathBuf::from("/nonexistent/geode.sock")).unwrap();
+        assert!(
+            forge
+                .merge_pull("fpl", "evil/repo", "github", 1, "rebase", None, None)
+                .is_err()
+        );
+        assert!(
+            forge
+                .merge_pull(
+                    "personal",
+                    "mycelium-linux/loam-mcp",
+                    "github",
+                    1,
+                    "rebase",
+                    None,
+                    None
+                )
+                .is_err()
+        );
+        // Bad method refused before policy/lease.
+        assert!(
+            forge
+                .merge_pull(
+                    "fpl",
+                    "mycelium-linux/loam-mcp",
+                    "github",
+                    1,
+                    "fast-forward",
+                    None,
+                    None
+                )
                 .is_err()
         );
     }
