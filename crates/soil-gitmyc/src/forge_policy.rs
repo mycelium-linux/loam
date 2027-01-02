@@ -333,9 +333,9 @@ impl ForgeConfig {
             }
             if let Some(dir) = &hook.state_dir {
                 if !dir.starts_with('/') {
-                    return Err(Denied::InvalidConfig(
-                        format!("{field}.state_dir must be absolute"),
-                    ));
+                    return Err(Denied::InvalidConfig(format!(
+                        "{field}.state_dir must be absolute"
+                    )));
                 }
                 reject_secret_material(dir)?;
             }
@@ -1050,7 +1050,10 @@ mod tests {
         assert!(config.authorize(&bad).is_err());
         let mut main_topic = request(Operation::PushTopic);
         main_topic.reference = Some("refs/heads/main".into());
-        assert!(matches!(config.authorize(&main_topic), Err(Denied::ProtectedRef(_))));
+        assert!(matches!(
+            config.authorize(&main_topic),
+            Err(Denied::ProtectedRef(_))
+        ));
         // Outside allowlist denied for repo create.
         let mut outside = request(Operation::RepoCreate);
         outside.project = "evil/repo".into();

@@ -22,9 +22,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::forge_policy::{
-    FORGE_PR_LIST_PURPOSE, FORGE_PR_MERGE_PURPOSE, FORGE_REPO_CREATE_PURPOSE, GIT_FETCH_PURPOSE,
-    GIT_PUSH_PURPOSE,
-    ForgeConfig, LazyForkEnroll, Operation, PolicyReceipt, PolicyRequest,
+    FORGE_PR_LIST_PURPOSE, FORGE_PR_MERGE_PURPOSE, FORGE_REPO_CREATE_PURPOSE, ForgeConfig,
+    GIT_FETCH_PURPOSE, GIT_PUSH_PURPOSE, LazyForkEnroll, Operation, PolicyReceipt, PolicyRequest,
 };
 
 pub const RECEIPT_SCHEMA: &str = "soil.git.forge-github-receipt.v1";
@@ -247,7 +246,6 @@ impl ForgeGithub {
         })
     }
 
-
     /// Merge an existing PR — the only verb that may land on a protected
     /// base. Verification order is fail-closed: policy allowlist/desktop
     /// first (list purpose), fetch the PR, refuse closed-unmerged, return
@@ -345,10 +343,7 @@ impl ForgeGithub {
             &payload,
         );
         let merge_sha = match merged {
-            Ok(value) => value
-                .get("sha")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned),
+            Ok(value) => value.get("sha").and_then(|v| v.as_str()).map(str::to_owned),
             Err(error) => {
                 zeroize(&mut token);
                 return Err(error);
@@ -430,7 +425,9 @@ impl ForgeGithub {
             authorized.credential.max_lease_ms,
         )?;
         let result = (|| -> Result<(String, RepositoryInfo)> {
-            if let Ok(existing) = self.api_get(&format!("{}/repos/{project}", self.api_base), &token) {
+            if let Ok(existing) =
+                self.api_get(&format!("{}/repos/{project}", self.api_base), &token)
+            {
                 if let Some(info) = map_repo(&existing) {
                     return Ok(("existing".into(), info));
                 }
@@ -544,7 +541,11 @@ impl ForgeGithub {
             desktop: desktop.into(),
             project: project.into(),
             endpoint: endpoint.into(),
-            operation: if initial { Operation::PushInitial } else { Operation::PushTopic },
+            operation: if initial {
+                Operation::PushInitial
+            } else {
+                Operation::PushTopic
+            },
             reference: Some(reference.clone()),
             force: false,
         };
@@ -569,7 +570,9 @@ impl ForgeGithub {
                 Err(e) => return Err(e),
             };
             if count > 0 {
-                bail!("initial push refused: {project} already has {count} branch(es); land via topic branch + PR");
+                bail!(
+                    "initial push refused: {project} already has {count} branch(es); land via topic branch + PR"
+                );
             }
         }
         let mut token = self.lease(
@@ -578,18 +581,18 @@ impl ForgeGithub {
             authorized.credential.max_lease_ms,
         )?;
         let url = format!("https://github.com/{project}.git");
-        let args = vec![
-            "push".to_string(),
-            url,
-            format!("{reference}:{reference}"),
-        ];
+        let args = vec!["push".to_string(), url, format!("{reference}:{reference}")];
         let result = run_git_with_lease(local, &args, &token);
         zeroize(&mut token);
         let detail = result?;
         let receipt = ForgeReceipt {
             schema: RECEIPT_SCHEMA.into(),
             policy: self.config.receipt(&request, &Ok(authorized.clone())),
-            outcome: if initial { "pushed_initial".into() } else { "pushed".into() },
+            outcome: if initial {
+                "pushed_initial".into()
+            } else {
+                "pushed".into()
+            },
             pull_request: None,
             pull_requests: vec![],
             credential_reference: Some(authorized.credential.reference.clone()),
@@ -739,11 +742,7 @@ pub fn run_lazy_fork_hook(hook: &LazyForkEnroll, project: &str) -> LazyForkRecei
 
 /// Shared bounded hook runner. `success_status` distinguishes enroll
 /// (`enrolled`) from mirror-sync (`synced`) receipts.
-pub fn run_hook(
-    hook: &LazyForkEnroll,
-    project: &str,
-    success_status: &str,
-) -> LazyForkReceipt {
+pub fn run_hook(hook: &LazyForkEnroll, project: &str, success_status: &str) -> LazyForkReceipt {
     let receipt = |status: &str, exit_code: Option<i32>, detail: String| LazyForkReceipt {
         status: status.into(),
         project: project.into(),
@@ -900,7 +899,8 @@ fn check_mergeable(
     if pull.state != "open" {
         bail!(
             "pull request #{} is {} and unmerged; refusing to merge",
-            pull.number, pull.state
+            pull.number,
+            pull.state
         );
     }
     for (label, expected, actual) in [
@@ -925,31 +925,59 @@ fn map_pull(value: &serde_json::Value) -> Option<PullRequest> {
         state: value.get("state")?.as_str()?.to_owned(),
         head_ref: value.get("head")?.get("ref")?.as_str()?.to_owned(),
         base_ref: value.get("base")?.get("ref")?.as_str()?.to_owned(),
-        head_sha: value.get("head").and_then(|h| h.get("sha")).and_then(|v| v.as_str()).map(str::to_owned),
-        base_sha: value.get("base").and_then(|b| b.get("sha")).and_then(|v| v.as_str()).map(str::to_owned),
-        merged: value.get("merged").and_then(|v| v.as_bool()).unwrap_or(false)
+        head_sha: value
+            .get("head")
+            .and_then(|h| h.get("sha"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        base_sha: value
+            .get("base")
+            .and_then(|b| b.get("sha"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
+        merged: value
+            .get("merged")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
             || value.get("merged_at").is_some_and(|v| !v.is_null()),
-        merge_commit_sha: value.get("merge_commit_sha").and_then(|v| v.as_str()).map(str::to_owned),
+        merge_commit_sha: value
+            .get("merge_commit_sha")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
     })
 }
-
 
 fn map_repo(value: &serde_json::Value) -> Option<RepositoryInfo> {
     Some(RepositoryInfo {
         full_name: value.get("full_name")?.as_str()?.to_owned(),
         html_url: value.get("html_url")?.as_str()?.to_owned(),
         private: value.get("private")?.as_bool()?,
-        default_branch: value.get("default_branch").and_then(|v| v.as_str()).map(str::to_owned),
+        default_branch: value
+            .get("default_branch")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
     })
 }
 
 /// Append the secret-free receipt to the forge audit log (best effort).
 fn audit(receipt: &ForgeReceipt) {
-    let Some(home) = std::env::var_os("HOME") else { return };
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
     let dir = Path::new(&home).join(".local/state/gitmyc");
-    if std::fs::create_dir_all(&dir).is_err() { return; }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("forge-audit.jsonl")) {
-        let _ = writeln!(file, "{}", serde_json::to_string(receipt).unwrap_or_default());
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("forge-audit.jsonl"))
+    {
+        let _ = writeln!(
+            file,
+            "{}",
+            serde_json::to_string(receipt).unwrap_or_default()
+        );
     }
 }
 
@@ -966,9 +994,12 @@ fn run_git_with_lease(local: &Path, args: &[String], token: &[u8]) -> Result<Str
     let helper = format!("!{} forge-cred-helper", exe.display());
     let mut command = Command::new("git");
     command
-        .arg("-C").arg(local)
-        .arg("-c").arg(format!("credential.helper={helper}"))
-        .arg("-c").arg("credential.useHttpPath=false")
+        .arg("-C")
+        .arg(local)
+        .arg("-c")
+        .arg(format!("credential.helper={helper}"))
+        .arg("-c")
+        .arg("credential.useHttpPath=false")
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -990,9 +1021,15 @@ fn run_git_with_lease(local: &Path, args: &[String], token: &[u8]) -> Result<Str
     let mut written = 0;
     while written < token.len() {
         let n = unsafe {
-            libc::write(write_fd, token[written..].as_ptr() as *const libc::c_void, token.len() - written)
+            libc::write(
+                write_fd,
+                token[written..].as_ptr() as *const libc::c_void,
+                token.len() - written,
+            )
         };
-        if n <= 0 { break; }
+        if n <= 0 {
+            break;
+        }
         written += n as usize;
     }
     unsafe { libc::close(write_fd) };
@@ -1001,7 +1038,12 @@ fn run_git_with_lease(local: &Path, args: &[String], token: &[u8]) -> Result<Str
     if output.status.success() {
         Ok(detail)
     } else {
-        bail!("git {} failed ({}): {}", args.first().cloned().unwrap_or_default(), output.status, detail)
+        bail!(
+            "git {} failed ({}): {}",
+            args.first().cloned().unwrap_or_default(),
+            output.status,
+            detail
+        )
     }
 }
 
@@ -1026,7 +1068,9 @@ impl FromRawFdDup for std::fs::File {
     fn from_raw_fd_dup(fd: i32) -> Result<std::fs::File> {
         use std::os::unix::io::FromRawFd;
         let dup = unsafe { libc::dup(fd) };
-        if dup < 0 { bail!("dup credential fd"); }
+        if dup < 0 {
+            bail!("dup credential fd");
+        }
         Ok(unsafe { std::fs::File::from_raw_fd(dup) })
     }
 }
