@@ -192,6 +192,47 @@ impl SoilManifest {
                     }
                     web = Some(parsed);
                 }
+                // Spore v0 draft fields (soil-lang docs/spore-v0.md): accept
+                // and normalize instead of rejecting the whole manifest.
+                // `requires` is the signed grant request, same shape as
+                // `grants` but versioned capability names; strip the
+                // version/interface suffix to the grant namespace.
+                "kind" => {
+                    if string(items.get(1)).as_deref() != Some("spore") {
+                        return Err(Error::Invalid("spore kind must be \"spore\"".into()));
+                    }
+                }
+                "world" | "wit" | "distribution" | "source" | "docs" => {}
+                "requires" => {
+                    for grant in items.iter().skip(1) {
+                        let Sexp::List(pair) = grant else {
+                            return Err(Error::Invalid(
+                                "requires entry must be a (name reason) pair".into(),
+                            ));
+                        };
+                        let Some(name) = string(pair.first()) else {
+                            return Err(Error::Invalid("requires entry needs a name".into()));
+                        };
+                        // soil:records/records@0.1.0 -> soil:records;
+                        // wasi:cli -> wasi:cli (host-provided, still recorded)
+                        let namespace = name
+                            .split('@')
+                            .next()
+                            .unwrap_or(&name)
+                            .split('/')
+                            .take(2)
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        let namespace = match namespace.split_once(':') {
+                            Some((pkg, rest)) => {
+                                format!("{pkg}:{}", rest.split('/').next().unwrap_or(rest))
+                            }
+                            None => namespace,
+                        };
+                        let reason = string(pair.get(1)).unwrap_or_default();
+                        grants.entry(namespace).or_insert(reason);
+                    }
+                }
                 other => {
                     return Err(Error::Invalid(format!("unknown spore field {other:?}")));
                 }
@@ -860,6 +901,42 @@ mod tests {
             .expect("a soil manifest");
         assert_eq!(manifest.name, "probe");
         assert!(manifest.anycast.is_none());
+    }
+
+    #[test]
+    fn a_spore_v0_manifest_parses_and_normalizes_requires() {
+        // Shape from soil-lang docs/spore-v0.md (spores/marbles).
+        let manifest = SoilManifest::parse(
+            r#"(spore
+                 (schema 1)
+                 (kind "spore")
+                 (id "acme:marbles")
+                 (version "0.1.0")
+                 (world "root:component")
+                 (wit "wit/marbles.wit")
+                 (module "module.wasm")
+                 (distribution "both")
+                 (source "source/")
+                 (requires
+                   ("soil:records/records@0.1.0" "storage")
+                   ("wasi:cli" "command-line surface"))
+                 (docs (usage "marbles <command>")))"#,
+        )
+        .expect("a spore v0 manifest");
+        assert_eq!(manifest.id, "acme:marbles");
+        assert_eq!(manifest.name, "marbles");
+        assert!(manifest.grants.contains_key("soil:records"));
+        assert!(manifest.grants.contains_key("wasi:cli"));
+        // The namespace:name id also survives installed-manifest validation.
+        crate::spore::Manifest::from_soil(manifest)
+            .expect("normalize")
+            .validate()
+            .expect("namespace id validates");
+        assert!(
+            SoilManifest::parse(r#"(spore (kind "widget") (id "acme:x") (version "0.1.0"))"#)
+                .is_err(),
+            "a non-spore kind is refused"
+        );
     }
 
     #[test]
