@@ -527,9 +527,7 @@ enum Command {
     },
     /// Internal: git credential helper reading the lease from fd 3.
     #[command(hide = true)]
-    ForgeCredHelper {
-        action: String,
-    },
+    ForgeCredHelper { action: String },
 }
 
 #[tokio::main]
@@ -1190,9 +1188,27 @@ async fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }
-        Command::ForgePrMerge { config, desktop, repo, endpoint, pr, method, expected_head, expected_base, geode_socket } => {
+        Command::ForgePrMerge {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            pr,
+            method,
+            expected_head,
+            expected_base,
+            geode_socket,
+        } => {
             let forge = load_forge(&config, &geode_socket)?;
-            let receipt = forge.merge_pull(&desktop, &repo, &endpoint, pr, &method, expected_head.as_deref(), expected_base.as_deref())?;
+            let receipt = forge.merge_pull(
+                &desktop,
+                &repo,
+                &endpoint,
+                pr,
+                &method,
+                expected_head.as_deref(),
+                expected_base.as_deref(),
+            )?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }
@@ -1209,27 +1225,52 @@ async fn main() -> Result<()> {
             Ok(())
         }
 
-        Command::ForgeRepoCreate { config, desktop, repo, endpoint, description, public, geode_socket } => {
+        Command::ForgeRepoCreate {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            description,
+            public,
+            geode_socket,
+        } => {
             let forge = load_forge(&config, &geode_socket)?;
-            let receipt = forge.create_repo(&desktop, &repo, &endpoint, description.as_deref(), public)?;
+            let receipt =
+                forge.create_repo(&desktop, &repo, &endpoint, description.as_deref(), public)?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }
-        Command::ForgeFetch { config, desktop, repo, endpoint, local, geode_socket, refspecs } => {
+        Command::ForgeFetch {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            local,
+            geode_socket,
+            refspecs,
+        } => {
             let forge = load_forge(&config, &geode_socket)?;
-            let receipt = forge.git_fetch(&desktop, &repo, &endpoint, &expand_path(&local), &refspecs)?;
+            let receipt =
+                forge.git_fetch(&desktop, &repo, &endpoint, &expand_path(&local), &refspecs)?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }
-        Command::ForgePush { config, desktop, repo, endpoint, local, branch, geode_socket } => {
+        Command::ForgePush {
+            config,
+            desktop,
+            repo,
+            endpoint,
+            local,
+            branch,
+            geode_socket,
+        } => {
             let forge = load_forge(&config, &geode_socket)?;
-            let receipt = forge.git_push(&desktop, &repo, &endpoint, &expand_path(&local), &branch)?;
+            let receipt =
+                forge.git_push(&desktop, &repo, &endpoint, &expand_path(&local), &branch)?;
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             Ok(())
         }
-        Command::ForgeCredHelper { action } => {
-            soil_gitmyc::forge_github::cred_helper(&action)
-        }
+        Command::ForgeCredHelper { action } => soil_gitmyc::forge_github::cred_helper(&action),
         Command::Join {
             repo,
             expected,
